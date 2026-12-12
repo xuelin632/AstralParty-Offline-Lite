@@ -1,7 +1,6 @@
 ﻿[CmdletBinding()]
 param(
     [string]$GameRoot=$env:AP_LITE_GAME,
-    [string]$ToolsRoot=$env:AP_LITE_TOOLS,
     [string]$LoaderRoot=$env:AP_LITE_LOADER,
     [string]$ExtraCache=$env:AP_LITE_CACHE,
     [string]$RuntimeRoot=$env:AP_LITE_HOME,
@@ -39,22 +38,29 @@ $low="$env:USERPROFILE\AppData\LocalLow\feimo"
 $online="$low\AstralParty_CN"
 $version='catalog_3.3.0'
 $aa='AstralParty_CN_Data\StreamingAssets\aa'
-if(!$ToolsRoot){$ToolsRoot="$PSScriptRoot\.tools"}
-if(!$LoaderRoot){$LoaderRoot=$game}
-foreach($file in 'AssetsTools.NET.dll','AddressablesTools.dll'){Require-File "$ToolsRoot\$file"}
-$ToolsRoot=(Get-Item -LiteralPath $ToolsRoot).FullName
+$prebuilt=Test-Path -LiteralPath "$PSScriptRoot\Payload\Host\Prepare.exe" -PathType Leaf
+if($prebuilt){
+    $LoaderRoot="$PSScriptRoot\Payload\Loader"
+    $sdkVersion='4.2.0'
+    foreach($f in 'Host\AstralParty.OfflineServer.exe','Host\AstralParty.LocalCatalog.exe','Host\BugRegressionTests.exe','Mod\OfflineMod.dll','Mod\OfflineMod.json','Loader\CesiumLoader.dll'){
+        Require-File "$PSScriptRoot\Payload\$f"
+    }
+}else{
+    if(!$LoaderRoot){$LoaderRoot=$game}
+    $configText=Get-Content -LiteralPath "$LoaderRoot\AstralParty_ModLoader\doorstop_config.json" -Encoding UTF8 -Raw
+    if($configText -notmatch '"sdkVersion"\s*:\s*"([\d.]+)"'){throw '无法识别本机 CesiumLoader。'}
+    $sdkVersion=$Matches[1]
+}
 $loader="$LoaderRoot\AstralParty_ModLoader"
-foreach($file in 'version.dll','AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll','AstralParty_ModLoader\bootstrap\CesiumLoader.Bootstrap.dll','AstralParty_ModLoader\doorstop_config.json'){
+foreach($file in 'version.dll','AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll','AstralParty_ModLoader\bootstrap\CesiumLoader.Bootstrap.dll'){
     Require-File "$LoaderRoot\$file"
 }
-$original=Get-Content -LiteralPath "$loader\doorstop_config.json" -Encoding UTF8 -Raw | ConvertFrom-Json
-if(!$original.sdkVersion){throw '无法识别本机 CesiumLoader。'}
 foreach($file in 'AstralParty_CN.exe','UnityPlayer.dll','baselib.dll','GameAssembly.dll',"$aa\settings.json","$aa\catalog.bundle","AstralParty_CN_Data\app.info"){
     Require-File "$game\$file"
 }
 foreach($ext in 'json','hash'){Require-File "$online\com.unity.addressables\$version.$ext"}
 if($ExtraCache){$ExtraCache=(Get-Item -LiteralPath $ExtraCache).FullName}else{$ExtraCache='-'}
-if(!(Get-Command dotnet -ErrorAction SilentlyContinue) -or !(& dotnet --list-sdks | Where-Object {$_ -match '^10\.'})){throw '需要 .NET 10 SDK x64。'}
+if(!$prebuilt -and (!(Get-Command dotnet -ErrorAction SilentlyContinue) -or !(& dotnet --list-sdks | Where-Object {$_ -match '^10\.'}))){throw '需要 .NET 10 SDK x64。'}
 if(!$RuntimeRoot){$RuntimeRoot="$PSScriptRoot.local"}
 $build=[IO.Path]::GetFullPath($RuntimeRoot)
 $id='aplite'+[guid]::NewGuid().ToString('N').Substring(0,12)
@@ -75,25 +81,47 @@ foreach($base in @($game,$online,$loader,$PSScriptRoot)){
     if($build.StartsWith($base.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw '运行目录必须位于游戏、用户缓存和源码目录之外。'}
 }
 if(Test-Path -LiteralPath $build){throw "目标目录已存在，未覆盖。已装好请运行 Start.cmd。若需重建请选择新的 AP_LITE_HOME。 $build"}
-$null=New-Item -ItemType Directory -Path "$build\src"
-Write-Host "构建位置 $build"
-Get-ChildItem -LiteralPath "$PSScriptRoot\src" -File -Recurse | Where-Object {
-    $_.FullName -notmatch '\\(bin|obj)\\' -and ($_.Extension -in '.cs','.csproj' -or $_.Name -eq 'OfflineMod.json')
-} | ForEach-Object {
-    $to=Join-Path $build $_.FullName.Substring($PSScriptRoot.Length+1)
-    $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
-    Copy-Item -LiteralPath $_.FullName -Destination $to
+Write-Host "本地运行目录 $build"
+if($prebuilt){
+    $prep="$PSScriptRoot\Payload\Host\Prepare.exe"
+    # Only create a runtime after confirming that no required bundle is missing.
+    & $prep $game $online $build $userDir $ExtraCache $mode
+    if($LASTEXITCODE -ne 0){throw '资源准备失败。请检查国服热更新缓存，缺包时可设置 AP_LITE_CACHE 指向同版本备份的 AssetBundles 目录。'}
+    $null=[IO.Directory]::CreateDirectory("$build\Server")
+    Copy-Item -LiteralPath "$build\LocalCatalog\Snapshot" -Destination "$build\Server" -Recurse
+    Get-ChildItem -LiteralPath "$PSScriptRoot\Payload\Host" -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination "$build\Server"
+    }
+    Get-ChildItem -LiteralPath "$build\src\Protocol" -File -Filter '*.dll' | Where-Object {
+        $_.Name -notin 'mscorlib.dll','System.dll','System.Core.dll','Google.Protobuf.Runtime.dll'
+    } | ForEach-Object {Copy-Item -LiteralPath $_.FullName -Destination "$build\Server"}
+    $modSource="$PSScriptRoot\Payload\Mod"
+}else{
+    $null=New-Item -ItemType Directory -Path "$build\src"
+    Get-ChildItem -LiteralPath "$PSScriptRoot\src" -File -Recurse | Where-Object {
+        $_.FullName -notmatch '\\(bin|obj)\\' -and ($_.Extension -in '.cs','.csproj' -or $_.Name -eq 'OfflineMod.json')
+    } | ForEach-Object {
+        $to=Join-Path $build $_.FullName.Substring($PSScriptRoot.Length+1)
+        $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+        Copy-Item -LiteralPath $_.FullName -Destination $to
+    }
+    Build-Local 'Prepare' 'Tools'
+    & dotnet "$build\Tools\Prepare.dll" $game $online $build $userDir $ExtraCache $mode
+    if($LASTEXITCODE -ne 0){throw '资源预检失败。检查国服热更新或使用 -ExtraCache 指定本机备份。'}
+    Copy-Item -LiteralPath "$loader\sdk\CesiumLoader.SDK.dll" -Destination "$build\src\Protocol"
+    Build-Local 'OfflineServer' 'Server'
+    Build-Local 'LocalCatalog' 'LocalCatalog'
+    Build-Local 'OfflineMod' 'ModBuild'
+    $modSource="$build\ModBuild"
+    Copy-Item -LiteralPath "$build\src\OfflineMod\OfflineMod.json" -Destination $modSource
 }
-Build-Local 'Prepare' 'Tools' @("-p:ToolsRoot=$ToolsRoot")
-& dotnet "$build\Tools\Prepare.dll" $game $online $build $userDir $ExtraCache $mode
-if($LASTEXITCODE -ne 0){throw '资源预检失败。请确认安装和热更新缓存一致，或用 -ExtraCache 指向本机备份中的 AssetBundles 目录。'}
-Copy-Item -LiteralPath "$loader\sdk\CesiumLoader.SDK.dll" -Destination "$build\src\Protocol"
-Build-Local 'OfflineServer' 'Server'
-Build-Local 'LocalCatalog' 'LocalCatalog'
-Build-Local 'OfflineMod' 'ModBuild'
 if($Check){
-    Build-Local 'BugRegressionTests' 'Tests'
-    & dotnet "$build\Tests\BugRegressionTests.dll" $build *> "$build\tests.log"
+    if($prebuilt){
+        & "$build\Server\BugRegressionTests.exe" $build *> "$build\tests.log"
+    }else{
+        Build-Local 'BugRegressionTests' 'Tests'
+        & dotnet "$build\Tests\BugRegressionTests.dll" $build *> "$build\tests.log"
+    }
     $code=$LASTEXITCODE
     Get-Content -LiteralPath "$build\tests.log" | Select-String -Pattern 'FAIL|regression scenarios|Exception' | Select-Object -First 12
     if($code -ne 0){throw "验证失败，详见 $build\tests.log"}
@@ -124,12 +152,12 @@ foreach($file in 'sdk\CesiumLoader.SDK.dll','bootstrap\CesiumLoader.Bootstrap.dl
 $config=[ordered]@{
     enabled=$true; useManagedBootstrap=$false; bootstrapAssembly='CesiumLoader.Bootstrap.dll'
     bootstrapType='CesiumLoader.Bootstrap.Bootstrap';bootstrapMethod='Main'
-    sdkVersion=[string]$original.sdkVersion; profile=$id; profileWindowTitle=$false
+    sdkVersion=$sdkVersion; profile=$id; profileWindowTitle=$false
     consoleEnabled=$false;debugShell=$false;speedControlEnabled=$false
 }
 $utf8=New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText("$ml\doorstop_config.json",($config | ConvertTo-Json),$utf8)
-Copy-Item -LiteralPath "$build\ModBuild\OfflineMod.dll","$build\src\OfflineMod\OfflineMod.json" -Destination "$ml\mods\OfflineMod"
+Copy-Item -LiteralPath "$modSource\OfflineMod.dll","$modSource\OfflineMod.json" -Destination "$ml\mods\OfflineMod"
 [IO.File]::WriteAllText("$build\profile.id",$id,$utf8)
-Write-Host "本地构建完成。请按 README 配置本副本的出站限制，再运行 Start.cmd。"
+Write-Host "本地游戏文件已准备好。"
 

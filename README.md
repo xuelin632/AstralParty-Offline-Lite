@@ -1,38 +1,39 @@
 # Astral Party Offline Lite
 
-Windows 国服本地离线模组源码。项目不附带游戏客户端、模型、贴图、音乐、地图包、热更新包、运行库、第三方加载器或玩家数据。需要在本机拥有并安装相应的游戏和依赖。当前适配的资源目录版本为 3.3.0。
+[下载 Windows x64 免编译版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
-## 准备
+适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
-1. 在 Steam 里安装国服并完成资源更新，然后退出游戏。请保留本机的热更新缓存。客户端所在目录包含 AstralParty_CN.exe，一般为 Steam 游戏目录下的 8vJXn6CN。
-2. 安装 .NET 10 SDK x64，使用 Windows PowerShell 5.1。首次还原 NuGet 依赖可能需要联网。离线启动不调用 Steam 更新或远程资源下载。
-3. 准备支持独立 profile 的 CesiumLoader。可使用已经安装在国服目录的副本，也可以设置 AP_LITE_LOADER 指向独立的加载器根目录，其中应有 version.dll 和 AstralParty_ModLoader。请自行确认加载器来源和版本。构建验证使用了 4.2.0 的 SDK。
-4. 从可信的本地安装中取得匹配的 AssetsTools.NET.dll、AddressablesTools.dll，例如本机 AstralParty.Toys 程序目录。可设置 AP_LITE_TOOLS 指向该目录，或者将两个依赖放在本项目下的 .tools 目录中。不要提交这些文件。
-5. 将源码放在与国服相同的 NTFS 盘，建议使用较短的路径。默认在源码目录旁单独创建同名加 .local 后缀的运行目录。也可以设置 AP_LITE_HOME 为国服所在分区的新目录。目录不能位于游戏、源码或原用户缓存内。不要用管理员权限运行构建或游戏。
+## 开始游戏
 
-## 构建
+1. 先安装 Steam 国服，打开一次并完成资源更新，再退出游戏。请保留本机的热更新缓存。
+2. 下载名称以 **win-x64.zip** 结尾的文件。代码页的 Download ZIP 和 Release 中的 Source code 都是源码。若 Windows 阻止运行脚本，请先核对发布页的 SHA-256 并检查来源，确认可信后在 ZIP 的属性里选择“解除锁定”，再重新解压。
+3. 把整个压缩包解压到与国服相同的 NTFS 分区，建议使用较短路径，例如 D:\Games\APLite。请放在独立目录，不要覆盖 Steam 文件，也不要在压缩包里直接运行。
+4. 双击 **Play.cmd**。首次准备游戏文件后会弹出 Windows 管理员权限确认，只用于给副本中的客户端、本地目录服务和游戏服务添加出站限制。游戏本身用普通用户权限运行。以后仍双击同一文件。
 
-准备完成后双击 Setup.cmd。也可在本项目目录打开 Windows PowerShell，按本机实际路径运行以下命令。自动找不到 Steam 时可指定 -GameRoot。
+启动窗口需保持打开。请勿同时启动、更新或修复官服。模组会改变本地客户端行为，仅供个人离线环境使用，不要把加载器或模组装进联网客户端。本项目与官方无关。
 
-~~~powershell
-.\Setup.ps1 -GameRoot 'D:\SteamLibrary\steamapps\common\Astral Party' -ToolsRoot 'D:\Tools\AstralParty.Toys' -Check
-~~~
+## 常见问题
 
--Check 会单独创建带有 .check- 后缀的验证目录，检查本机资源，编译并运行内存测试。它不会安装、建立硬链接、启动游戏或修改防火墙。去掉 -Check 即可安装。安装完成后保留源码目录和运行目录。遇到脚本来源警告时先审查代码及依赖，不要全局关闭执行策略。
-
-若出现 Missing bundles，请先确认 Steam 文件和热更缓存来自同一版本。若自己保留了同版本备份，可加参数 -ExtraCache 'D:\Backup\Client\AstralParty_CN_Data\com.unity.addressables\AssetBundles'。只会按缺失的包标识查找。备份也需放在运行目录所在盘。不会用名称相近的包替代，不会从网络补包。
-
-配置也可用环境变量 AP_LITE_GAME、AP_LITE_TOOLS、AP_LITE_LOADER、AP_LITE_CACHE、AP_LITE_HOME。若指定 AP_LITE_HOME，后续步骤也须在相同设置下运行。构建不会覆盖已有目录。失败后先检查错误，再为重试选择新的空路径。
-
-## 首次启动
-
-仅设置防火墙时需要管理员权限。在同一用户的管理员 Windows PowerShell 中进入项目目录，检查 Firewall.ps1 后运行以下命令。
+**找不到游戏**　打开解压目录的 Windows PowerShell，指定实际国服路径。
 
 ~~~powershell
-.\Firewall.ps1
+.\Play.cmd -GameRoot 'D:\SteamLibrary\steamapps\common\Astral Party'
 ~~~
 
-脚本仅对这个副本的客户端、目录服务和游戏服务添加出站限制。它不会修改 Steam 客户端规则。随后用普通用户双击 Start.cmd。启动器检查防火墙与独立配置，使用回环端口 18842、8800 和 8801。若规则未生效、端口被占用或资源不可用，请查看运行目录的 ServerData\launch.log。游戏运行时请保持启动窗口打开，勿同时运行或更新官服。
+**出现 Missing bundles**　检查国服资源是否更新完整。若已有同版本备份，可指定备份中包含哈希子目录的 AssetBundles 文件夹。程序只按标识寻找缺包，不会向服务器下载或替换成其他版本。
+
+~~~powershell
+.\Play.cmd -ExtraCache 'D:\Backup\Client\AstralParty_CN_Data\com.unity.addressables\AssetBundles'
+~~~
+
+**只检查资源和运行环境**　在同一目录运行以下命令。预检会新建 .check- 验证目录，可在查看 tests.log 后自行移除。不会启动游戏、建立硬链接或配置防火墙。
+
+~~~powershell
+.\Play.cmd -Check
+~~~
+
+**目录或启动问题**　默认在解压目录旁创建同名加 .local 后缀的运行目录。AP_LITE_HOME 可指定国服所在盘的其他全新目录，AP_LITE_GAME 和 AP_LITE_CACHE 可指定游戏和备份。请保持设置一致。构建不会覆盖已有目录。若首次安装中断，请先检查并改名保留未完成的目录再重试。若防火墙规则缺失，在解压目录用管理员 Windows PowerShell 运行 .\Firewall.ps1。启动器使用本机端口 18842、8800 和 8801，详情见运行目录 ServerData\launch.log。
 
 ## 资源和存档
 
@@ -44,9 +45,19 @@ Windows 国服本地离线模组源码。项目不附带游戏客户端、模型
 
 ## 验证范围
 
-在一套 3.3.0 本地安装中，使用同版本备份补齐一个缺包后，读取 33 张地图、39 张配置表和 18 个程序集，编译通过，51 项内存回归测试通过。另对临时样本验证了硬链接写保护和独立缓存索引。预检只匹配资源标识并读取必要数据，不是所有文件的完整性校验。尚未进行服务联机自检、完整客户端启动或实战验证，其他版本与不同加载器组合可能需要适配。
+在一套 3.3.0 安装中，使用同版本备份补齐 1 个缺包，读取了 33 张地图、39 张配置表和 18 个程序集。免编译包在系统 dotnet 不可用的环境中通过了 51 项内存回归测试。另在隔离测试目录验证了安装、硬链接、私有索引和独立用户标记。预检按标识核对可用资源，不能证明每个文件内容完整。尚未验证真实客户端启动、管理员授权、服务通信及整局游玩。
 
-## 发布
+## 从源码构建
 
-只提交本源码目录中的 README、脚本、项目文件、模组描述和 C# 源码。不要把 .local、验证目录、Steam 安装目录、.tools 或个人缓存压缩进发布包。提交前请审查 git status 和 git diff --cached。此项目不附带任何第三方资产的再分发授权。
+开发者需要 .NET 10 SDK x64、Windows PowerShell 5.1 和支持独立 profile 的 CesiumLoader。将 AP_LITE_LOADER 设为可信加载器所在目录，其中应有 version.dll 和 AstralParty_ModLoader。默认检查本机国服目录。首次还原 NuGet 包可能需要联网。
 
+先运行 .\Setup.ps1 -Check 验证。运行 Setup.cmd 构建本地副本，然后在同一用户的管理员 Windows PowerShell 中运行 .\Firewall.ps1，最后以普通用户运行 Start.cmd。源码目录内的 Play.cmd 只提供下载提示。
+
+发布维护脚本 Publish.ps1 使用预检目录的 src\Protocol、上游原始 cesium-loader-4.2.0.zip、第三方声明目录和一个新工作目录。脚本只生成待测试的发行目录，不上传任何文件。请勿发布本地构建目录、开发用 Protocol、Steam 目录、.local 或玩家文件。
+
+## 第三方组件
+
+- [CesiumLoader 4.2.0 对应源码及构建文件](https://github.com/higashitaniyume/CesiumLoader/tree/79e9baa0edc903e8ef2eb5d51f2e131a607126f1) · [源码归档](https://github.com/higashitaniyume/CesiumLoader/archive/79e9baa0edc903e8ef2eb5d51f2e131a607126f1.zip) · [上游发布](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.2.0)。发行包只取原样的核心组件和 SDK。AGPL-3.0 许可证和声明见 Payload\Loader。SDK 使用 MIT 许可证。
+- [.NET](https://github.com/dotnet/runtime)、[ASP.NET Core](https://github.com/dotnet/aspnetcore)、[AssetsTools.NET](https://github.com/nesrak1/AssetsTools.NET)、[Google.Protobuf](https://github.com/protocolbuffers/protobuf) 等组件的许可证及声明见 Payload\Notices。
+
+请使用自己的合法游戏副本。项目不提供任何游戏资源的再分发授权。

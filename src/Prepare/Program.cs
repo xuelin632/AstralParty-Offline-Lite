@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using AddressablesTools;
-using AddressablesTools.Catalog;
 using AssetsTools.NET;
 using AssetsTools.NET.Extra;
 
@@ -60,19 +58,65 @@ internal static class Program
         Console.WriteLine($"{(fallback ? "Backup" : "Cache")} packages: {Links.Count-before}");
     }
 
-    private static IEnumerable<string> Resolve(ContentCatalogData catalog, ResourceLocation loc)
+    // The compact Unity catalog stores each key's resource entry indices in a
+    // bucket. Each entry has seven Int32 fields; field 2 points to the dependency bucket.
+    private static Dictionary<string, List<string>> BundleIndex(string catalogFile)
     {
-        var ids = new List<string>();
-        void Add(string path)
+        using var json = JsonDocument.Parse(File.ReadAllBytes(catalogFile));
+        var root = json.RootElement;
+        var ids = root.GetProperty("m_InternalIds");
+        var keys = root.GetProperty("m_KeyDataString").GetBytesFromBase64();
+        var entries = root.GetProperty("m_EntryDataString").GetBytesFromBase64();
+        var buckets = root.GetProperty("m_BucketDataString").GetBytesFromBase64();
+        int number = BitConverter.ToInt32(buckets,0);
+        int entryCount = BitConverter.ToInt32(entries,0);
+        if (number <= 0 || number > buckets.Length/8 || entryCount <= 0 || entries.Length != 4L + 28L*entryCount)
+            throw new InvalidDataException("Unsupported Addressables catalog layout.");
+        var offsets = new int[number];
+        int pos = 4;
+        for (int i=0; i<number; i++)
         {
-            if (path != null && path.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase))
-                ids.Add(Path.GetFileNameWithoutExtension(path));
+            offsets[i]=pos;
+            int n=BitConverter.ToInt32(buckets,pos+4);
+            if(n<0 || n>entryCount) throw new InvalidDataException("Invalid catalog bucket");
+            pos=checked(pos+8+4*n);
         }
-        Add(loc.DependencyKey as string);
-        if (loc.DependencyKey != null && catalog.Resources.TryGetValue(loc.DependencyKey,out var dependencies))
-            foreach(var d in dependencies) Add(d.InternalId);
-        if (loc.Dependencies != null) foreach(var d in loc.Dependencies) Add(d.InternalId);
-        return ids.Where(Files.ContainsKey).Select(x => Files[x]).Distinct();
+        if(pos!=buckets.Length) throw new InvalidDataException("Incomplete catalog buckets");
+        IEnumerable<int> Rows(int bucket)
+        {
+            int offset = offsets[bucket];
+            int count = BitConverter.ToInt32(buckets,offset+4);
+            for(int i=0; i<count; i++)
+            {
+                int index = BitConverter.ToInt32(buckets,offset+8+4*i);
+                if(index<0 || index>=entryCount)throw new InvalidDataException("Invalid catalog index");
+                yield return 4+index*28;
+            }
+        }
+        var found = new Dictionary<string,List<string>>();
+        for(int i=0;i<number;i++)
+        {
+            int p=BitConverter.ToInt32(buckets,offsets[i]);
+            if(keys[p]!=0)continue;
+            int size=BitConverter.ToInt32(keys,p+1);
+            if(size<1 || size>64)continue;
+            string name=System.Text.Encoding.ASCII.GetString(keys,p+5,size);
+            if(name is not ("GameData_CN" or "AstralParty.Runtime.dll" or "UnityEngine.CoreModule.dll") &&
+                !System.Text.RegularExpressions.Regex.IsMatch(name,@"^Map_[0-9]+$"))continue;
+            var paths=new List<string>();
+            foreach(int dep in Rows(i).Select(row=>BitConverter.ToInt32(entries,row+8)).Distinct())
+            {
+                if(dep<0)continue;
+                foreach(int row in Rows(dep))
+                {
+                    var path=ids[BitConverter.ToInt32(entries,row)].GetString();
+                    if(Files.TryGetValue(Path.GetFileNameWithoutExtension(path),out var file) && !paths.Contains(file))
+                        paths.Add(file);
+                }
+            }
+            found[name]=paths;
+        }
+        return found;
     }
 
     private static void ReadTables(AssetsManager am, string file, string root)
@@ -108,13 +152,13 @@ internal static class Program
 
     private static void Extract(string catalogFile,string root)
     {
-        var catalog=AddressablesCatalogFileParser.FromJsonString(File.ReadAllText(catalogFile));
+        var catalog=BundleIndex(catalogFile);
         var am=new AssetsManager();
         var bundles=new HashSet<string>();
         foreach(var key in new[]{"GameData_CN","AstralParty.Runtime.dll","UnityEngine.CoreModule.dll"})
         {
-            if(!catalog.Resources.TryGetValue(key,out var locations)) throw new InvalidDataException("Missing catalog entry: "+key);
-            foreach(var loc in locations) bundles.UnionWith(Resolve(catalog,loc));
+            if(!catalog.TryGetValue(key,out var locations)) throw new InvalidDataException("Missing catalog entry: "+key);
+            bundles.UnionWith(locations);
         }
         foreach(var dir in new[]{@"src\Protocol",@"ServerData\configs",@"ServerData\maps"})
             Directory.CreateDirectory(Path.Combine(root,dir));
@@ -124,11 +168,11 @@ internal static class Program
         foreach(string name in Tables)
             if(!File.Exists(Path.Combine(root,@"ServerData\configs",name+".bin"))) throw new InvalidDataException("Missing table: "+name);
         int count=0;
-        foreach(var entry in catalog.Resources)
+        foreach(var entry in catalog)
         {
             var key=entry.Key?.ToString() ?? "";
             if(!System.Text.RegularExpressions.Regex.IsMatch(key,@"^Map_[0-9]+$"))continue;
-            foreach(string path in entry.Value.SelectMany(x=>Resolve(catalog,x)).Distinct())
+            foreach(string path in entry.Value)
             {
                 try
                 {
@@ -169,17 +213,8 @@ internal static class Program
             var (game,profile,root,userDir,backup,mode)=(args[0],args[1],args[2],args[3],args[4],args[5]);
             var gameData=Path.Combine(game,Data);
             var clientData=Path.Combine(root,"Client",Data);
-            var snapshot=Directory.CreateDirectory(Path.Combine(root,@"LocalCatalog\Snapshot")).FullName;
-            var pins=new List<string>();
-            foreach(var suffix in new[]{".hash",".json"})
-            {
-                var name=Version+suffix;
-                var local=Path.Combine(snapshot,name);
-                File.Copy(Path.Combine(profile,Cache,name),local);
-                pins.Add(Sha(local));
-            }
-            File.WriteAllLines(Path.Combine(snapshot,"local.sha256"),pins);
-            var catalog=Path.Combine(snapshot,Version+".json");
+            var catalog=Path.Combine(profile,Cache,Version+".json");
+            var catalogHash=Sha(catalog);
             var needed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var builtIn=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using(var json=JsonDocument.Parse(File.ReadAllBytes(catalog)))
@@ -211,13 +246,25 @@ internal static class Program
             missing.AddRange(needed.Except(Files.Keys));
             if (missing.Count>0)throw new InvalidDataException($"Missing {missing.Count} bundles. Check Steam and cache versions. First IDs: "+string.Join(", ",missing.Take(6)));
             Console.WriteLine($"Shared resource data: {Links.Sum(x=>new FileInfo(x.Source).Length)/1048576} MiB");
-            Extract(catalog,root);
+            var snapshot=Directory.CreateDirectory(Path.Combine(root,@"LocalCatalog\Snapshot")).FullName;
+            var pins=new List<string>();
+            foreach(var suffix in new[]{".hash",".json"})
+            {
+                var name=Version+suffix;
+                var local=Path.Combine(snapshot,name);
+                File.Copy(Path.Combine(profile,Cache,name),local);
+                pins.Add(Sha(local));
+            }
+            if (pins[1]!=catalogHash) throw new InvalidDataException("Catalog changed during setup.");
+            File.WriteAllLines(Path.Combine(snapshot,"local.sha256"),pins);
+            Extract(Path.Combine(snapshot,Version+".json"),root);
             if (mode=="install")
             {
                 Directory.CreateDirectory(Path.Combine(userDir,Cache));
                 foreach(var ext in new[]{".hash",".json"})
                     File.Copy(Path.Combine(snapshot,Version+ext),Path.Combine(userDir,Cache,Version+ext));
                 LinkAll(root);
+                File.WriteAllText(Path.Combine(userDir,".seeded"),"");
             }
             return 0;
         }

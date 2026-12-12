@@ -6,11 +6,6 @@
     <Nullable>disable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="AssetsTools.NET">
-      <HintPath>$(ToolsRoot)\AssetsTools.NET.dll</HintPath>
-    </Reference>
-    <Reference Include="AddressablesTools">
-      <HintPath>$(ToolsRoot)\AddressablesTools.dll</HintPath>
-    </Reference>
+    <PackageReference Include="AssetsTools.NET" Version="3.0.6" />
   </ItemGroup>
 </Project>

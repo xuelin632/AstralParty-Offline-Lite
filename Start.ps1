@@ -7,6 +7,7 @@ $profileDir="$env:USERPROFILE\AppData\LocalLow\feimo\AstralParty_CN_profiles\$id
 $game="$root\Client\AstralParty_CN.exe"
 $server="$root\Server\AstralParty.OfflineServer.exe"
 $catalog="$root\LocalCatalog\AstralParty.LocalCatalog.exe"
+if(Test-Path -LiteralPath "$root\Server\AstralParty.LocalCatalog.exe"){$catalog="$root\Server\AstralParty.LocalCatalog.exe"}
 $ranges=@('0.0.0.1-126.255.255.255','127.0.0.2-255.255.255.254','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 
 $children=@()
@@ -49,13 +50,14 @@ function Wait-LocalPort($proc,[int]$port){
 }
 try {
     Confirm-Isolation
+    $env:CESIUM_PROFILE=$id
     Write-Status '检查本地资源并锁定共享文件，请勿在游戏运行中关闭此窗口。'
     foreach($file in [IO.File]::ReadLines("$root\shared-files.txt")){
         $locks.Add([IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read))
     }
     if($locks.Count -eq 0){throw '共享资源缺失。'}
     $env:HTTP_PROXY=$null; $env:HTTPS_PROXY=$null; $env:ALL_PROXY=$null; $env:NO_PROXY='127.0.0.1,localhost,::1'
-    $res=Start-Process -FilePath $catalog -WorkingDirectory "$root\LocalCatalog" -WindowStyle Hidden -PassThru
+    $res=Start-Process -FilePath $catalog -WorkingDirectory ([IO.Path]::GetDirectoryName($catalog)) -WindowStyle Hidden -PassThru
     $children+=$res
     Wait-LocalPort $res 18842
     $srv=Start-Process -FilePath $server -WorkingDirectory $root -ArgumentList '127.0.0.1 8800' -WindowStyle Hidden -PassThru
