@@ -1,0 +1,1459 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using OfflineServer.Data;
+using OfflineServer.Protocol;
+using party.model;
+using party.protocol;
+
+namespace OfflineServer.Game;
+
+/// <summary>
+/// GameRoom 全高频地块与交互协议扩展模块：
+/// 完整实装 RollGold(5049)、StopOrContinue(5077)、Hospital(5093)、Pursuit(5033)、
+/// MonsterPursuit(5213)、Battery(5063)、Destiny(5071)、Lottery(5041/1011)、
+/// Gamble(5081/5083/1022)、Divination(5069)、Vendor(5323)、Gimmick(5259)、
+/// MindTraining、AskReviveTeammate(5233)、SelectEvent(5317)。
+/// </summary>
+public sealed partial class GameRoom
+{
+    private readonly Dictionary<long, int> _hospitalSkipTurns = new();
+    private readonly Dictionary<long, int> _destinyNextDmgMod = new(); // 40003(-2) / 40004(+2)
+    private int _lotteryPoolGold = 15;
+    private int _lotteryTotalTickets;
+    private Gamble _activeGamble;
+    private long _activeGambleTriggerPlayerId;
+    private List<int> _pendingSelectEvents = new();
+    private int _pendingVendorPrice = 5;
+    private long _pendingReviveTeammateId;
+
+    private void ResetLandsAndEventsStateLocked()
+    {
+        _hospitalSkipTurns.Clear();
+        _destinyNextDmgMod.Clear();
+        _lotteryPoolGold = 15;
+        _lotteryTotalTickets = 0;
+        _activeGamble = null;
+        _activeGambleTriggerPlayerId = 0;
+        _pendingSelectEvents.Clear();
+        _pendingVendorPrice = 5;
+        _pendingReviveTeammateId = 0;
+    }
+
+    // ==================== 1. 摇星币格 (LandType.RollGold -> 5049/5050) ====================
+
+    private async Task TriggerRollGoldLandLockedAsync(Player player, MapNodeData node)
+    {
+        var table = _configs.GetLandParams(LandType.RollGold);
+        if (table.Count == 0) table = new[] { 2, 3, 4, 5, 10 };
+
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.RollGoldC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.RollGoldC2S, player.Id, sn, new RollGoldC2S());
+            return;
+        }
+
+        int idx = Random.Shared.Next(table.Count);
+        await _sink.SendPushAsync(CmdIds.RollGoldS2C, new RollGoldS2C { Point = idx });
+        int gain = table[idx];
+        _ = RunDelayedAsync(1100, () => FinishRollGoldAsync(player.Id, node.Id, gain));
+    }
+
+    public async Task HandleRollGoldAsync(long upSn, RollGoldC2S req, long playerId)
+    {
+        int gain = 3;
+        int nodeId = 0;
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room == null || Room.State != Room.Types.State.Running)
+            {
+                await _sink.SendAckAsync(CmdIds.RollGoldS2C, upSn, new RollGoldS2C { Point = 0 });
+                return;
+            }
+            var table = _configs.GetLandParams(LandType.RollGold);
+            if (table.Count == 0) table = new[] { 2, 3, 4, 5, 10 };
+            int idx = (req.DevPoint >= 0 && req.DevPoint < table.Count && req.DevPoint != 0)
+                ? req.DevPoint
+                : Random.Shared.Next(table.Count);
+            gain = table[idx];
+            nodeId = (_pending?.Context as MapNodeData)?.Id ?? GetPlayer(playerId)?.Hero?.NodeId ?? 0;
+
+            await _sink.SendAckAsync(CmdIds.RollGoldS2C, upSn, new RollGoldS2C { Point = idx });
+            Console.WriteLine($"[Land/RollGold] {GetPlayer(playerId)?.Nick} 摇星币下标={idx} -> +{gain} 星币");
+        }
+        finally { _gate.Release(); }
+
+        _ = RunDelayedAsync(1100, () => FinishRollGoldAsync(playerId, nodeId, gain));
+    }
+
+    private async Task FinishRollGoldAsync(long playerId, int nodeId, int gain)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room == null || Room.State != Room.Types.State.Running) return;
+            var p = GetPlayer(playerId);
+            if (p?.Hero != null)
+            {
+                int ori = p.Hero.Gold;
+                p.Hero.Gold += gain;
+                await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Land, nodeId, new[]
+                {
+                    new HeroAttrEffect
+                    {
+                        PlayerId = p.Id,
+                        Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = gain, OriGold = ori, CurrGold = p.Hero.Gold }
+                    }
+                });
+            }
+            await EndCurrentTurnLockedAsync();
+        }
+        finally { _gate.Release(); }
+    }
+
+    // ==================== 2. 路过停留询问 (Born / FillingStation / Gift -> 5077/5078) ====================
+
+    private async Task TriggerStopOrContinuePassLockedAsync(Player player, MapNodeData node)
+    {
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.StopOrContinueC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.StopOrContinueC2S, player.Id, sn, new StopOrContinueC2S());
+            return;
+        }
+
+        // Bot 决策：能升星、残血、或非对称礼物格可交/拿礼物时选择停留，否则继续前进
+        var hero = player.Hero;
+        var lt = (LandType)node.LandType;
+        int needGold = _configs.GetUpgradeGoldNeed(Room.UpgradePlan, hero.Lv);
+        bool wantStop = (lt == LandType.Gift)
+            || (hero.Lv < _currentWinStarTarget && hero.Gold >= needGold)
+            || (hero.Hp * 2 <= hero.MaxHp && hero.Hp < hero.MaxHp);
+
+        await _sink.SendPushAsync(CmdIds.StopOrContinueS2C, new StopOrContinueS2C { PlayerId = player.Id, Stop = wantStop });
+        if (wantStop)
+        {
+            _currentMoveRemaining = 0;
+            await ResolveStopOrContinueLandingLockedAsync(player, node);
+        }
+        else
+        {
+            await AdvanceMovementAfterDiceLockedAsync(player);
+        }
+    }
+
+    public async Task HandleStopOrContinueAsync(long upSn, StopOrContinueC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room == null || Room.State != Room.Types.State.Running)
+            {
+                await _sink.SendAckAsync(CmdIds.StopOrContinueS2C, upSn, new StopOrContinueS2C { PlayerId = playerId, Stop = req.Stop });
+                return;
+            }
+            var player = GetPlayer(playerId);
+            var node = _pending?.Context as MapNodeData ?? _board.GetNode(player?.Hero?.NodeId ?? 0);
+
+            await _sink.SendAckAsync(CmdIds.StopOrContinueS2C, upSn, new StopOrContinueS2C
+            {
+                PlayerId = playerId,
+                Stop = req.Stop
+            });
+
+            if (player == null || node == null)
+            {
+                await EndCurrentTurnLockedAsync();
+                return;
+            }
+
+            if (req.Stop)
+            {
+                _currentMoveRemaining = 0;
+                await ResolveStopOrContinueLandingLockedAsync(player, node);
+            }
+            else
+            {
+                await AdvanceMovementAfterDiceLockedAsync(player);
+            }
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ResolveStopOrContinueLandingLockedAsync(Player player, MapNodeData node)
+    {
+        var lt = (LandType)node.LandType;
+        if (lt == LandType.Gift && Room.MapType == 7)
+        {
+            await ResolveAsymmetricalGiftLandLockedAsync(player, node);
+            if (await CheckVictoryLockedAsync()) return;
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+        if (await ResolveBornUpgradeLockedAsync(player, node)) return;
+        if (await CheckVictoryLockedAsync()) return;
+        await EndCurrentTurnLockedAsync();
+    }
+
+    // ==================== 3. 医院检查格 (LandType.Hospital -> 5093/5094) ====================
+
+    private async Task TriggerHospitalLandLockedAsync(Player player, MapNodeData node)
+    {
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.TriggerHospitalC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.TriggerHospitalC2S, player.Id, sn, new TriggerHospitalC2S());
+            return;
+        }
+
+        bool inHospital = player.Hero.Hp < player.Hero.MaxHp || Random.Shared.Next(2) == 0;
+        await _sink.SendPushAsync(CmdIds.TriggerHospitalS2C, new TriggerHospitalS2C { PlayerId = player.Id, InHospital = inHospital });
+        _ = RunDelayedAsync(inHospital ? 1600 : 1200, () => FinishHospitalAsync(player.Id, node.Id, inHospital));
+    }
+
+    public async Task HandleTriggerHospitalAsync(long upSn, TriggerHospitalC2S req, long playerId)
+    {
+        bool inHospital = false;
+        int nodeId = 0;
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room == null || Room.State != Room.Types.State.Running)
+            {
+                await _sink.SendAckAsync(CmdIds.TriggerHospitalS2C, upSn, new TriggerHospitalS2C { PlayerId = playerId, InHospital = false });
+                return;
+            }
+            var p = GetPlayer(playerId);
+            nodeId = (_pending?.Context as MapNodeData)?.Id ?? p?.Hero?.NodeId ?? 0;
+            // 残血大概率住院回血，满血 40% 被留院观察 / 60% 健康领补助
+            inHospital = p?.Hero != null && (p.Hero.Hp < p.Hero.MaxHp ? Random.Shared.Next(100) < 70 : Random.Shared.Next(100) < 40);
+            await _sink.SendAckAsync(CmdIds.TriggerHospitalS2C, upSn, new TriggerHospitalS2C
+            {
+                PlayerId = playerId,
+                InHospital = inHospital
+            });
+            Console.WriteLine($"[Land/Hospital] {p?.Nick} 医院体检结果: {(inHospital ? "住院回血(停1回合)" : "身体健康(领星币)")}");
+        }
+        finally { _gate.Release(); }
+
+        // 客户端检查动画播放 3 秒（住院额外提示 2 秒）
+        _ = RunDelayedAsync(inHospital ? 3400 : 2800, () => FinishHospitalAsync(playerId, nodeId, inHospital));
+    }
+
+    private async Task FinishHospitalAsync(long playerId, int nodeId, bool inHospital)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room == null || Room.State != Room.Types.State.Running) return;
+            var p = GetPlayer(playerId);
+            if (p?.Hero != null)
+            {
+                var lp = _configs.GetLandParams(LandType.Hospital);
+                int healVal = lp.Count > 0 ? lp[0] : 3;
+                int goldVal = lp.Count > 1 ? lp[1] : 2;
+                var effects = new List<HeroAttrEffect>();
+
+                if (inHospital)
+                {
+                    _hospitalSkipTurns[p.Id] = 1;
+                    int heal = Math.Min(healVal, p.Hero.MaxHp - p.Hero.Hp);
+                    if (heal > 0)
+                    {
+                        int ori = p.Hero.Hp;
+                        p.Hero.Hp += heal;
+                        effects.Add(new HeroAttrEffect
+                        {
+                            PlayerId = p.Id,
+                            Hp = new HeroHpChangeS2C { PlayerId = p.Id, ChangeHp = heal, OriHp = ori, CurrHp = p.Hero.Hp, RealChangeHp = heal, RealHp = p.Hero.Hp, MaxHp = p.Hero.MaxHp }
+                        });
+                    }
+                }
+                else
+                {
+                    int ori = p.Hero.Gold;
+                    p.Hero.Gold += goldVal;
+                    effects.Add(new HeroAttrEffect
+                    {
+                        PlayerId = p.Id,
+                        Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = goldVal, OriGold = ori, CurrGold = p.Hero.Gold }
+                    });
+                }
+
+                if (effects.Count > 0)
+                {
+                    await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Land, nodeId, effects);
+                }
+            }
+            await EndCurrentTurnLockedAsync();
+        }
+        finally { _gate.Release(); }
+    }
+
+    // ==================== 4. PVP 追击格 (LandType.Pursuit -> 5033/5034) ====================
+
+    private async Task TriggerPursuitLandLockedAsync(Player player, MapNodeData node)
+    {
+        var targets = Room.Players
+            .Where(p => p.Id != player.Id && p.Hero != null && p.Hero.Hp > 0 && p.Hero.TeamId != player.Hero.TeamId)
+            .Where(p => (_board.GetNode(p.Hero.NodeId)?.LandType ?? 0) != (int)LandType.Hospital)
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.PursuitC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.PursuitC2S, player.Id, sn, new PursuitC2S());
+            return;
+        }
+
+        var chosen = targets.OrderBy(t => t.Hero.Hp).First();
+        await ExecutePursuitToTargetLockedAsync(player, chosen, upSn: 0, isMonsterPursuit: false);
+    }
+
+    public async Task HandlePursuitAsync(long upSn, PursuitC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var player = GetPlayer(playerId);
+            if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null)
+            {
+                await _sink.SendAckAsync(CmdIds.PursuitS2C, upSn, new PursuitS2C { PlayerId = playerId, Exit = true });
+                return;
+            }
+            var target = req.SelectPlayerId > 0 ? GetPlayer(req.SelectPlayerId) : null;
+            if (target?.Hero == null || target.Hero.Hp <= 0 || target.Id == playerId)
+            {
+                var exitResp = new PursuitS2C
+                {
+                    PlayerId = playerId,
+                    NodeId = player.Hero.NodeId,
+                    BackId = player.Hero.BackNodeId,
+                    Exit = true
+                };
+                exitResp.FrontIds.AddRange(player.Hero.FrontNodeIds);
+                await _sink.SendAckAsync(CmdIds.PursuitS2C, upSn, exitResp);
+                await EndCurrentTurnLockedAsync();
+                return;
+            }
+            await ExecutePursuitToTargetLockedAsync(player, target, upSn, isMonsterPursuit: false);
+        }
+        finally { _gate.Release(); }
+    }
+
+    // ==================== 5. PVE 怪物追击格 (LandType.MonsterPursuit -> 5213/5214) ====================
+
+    private async Task TriggerMonsterPursuitLandLockedAsync(Player player, MapNodeData node)
+    {
+        var aliveMonsters = Room.Monsters
+            .Where(m => m.Hero != null && m.Hero.Hp > 0)
+            .ToList();
+
+        if (aliveMonsters.Count == 0)
+        {
+            // 无存活怪物时给予赏金补贴并推进 1 点进度
+            int ori = player.Hero.Gold;
+            player.Hero.Gold += 5;
+            await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, node.Id, new[]
+            {
+                new HeroAttrEffect { PlayerId = player.Id, Gold = new HeroGoldChangeS2C { PlayerId = player.Id, ChangeGold = 5, OriGold = ori, CurrGold = player.Hero.Gold } }
+            });
+            if (IsPveRoom) await AdvancePveProgressLockedAsync(1);
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.MonsterPursuitC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.MonsterPursuitC2S, player.Id, sn, new MonsterPursuitC2S());
+            return;
+        }
+
+        var pick = aliveMonsters.OrderBy(m => m.Hero.Hp).First();
+        await ExecutePursuitToTargetLockedAsync(player, pick, upSn: 0, isMonsterPursuit: true);
+    }
+
+    public async Task HandleMonsterPursuitAsync(long upSn, MonsterPursuitC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var player = GetPlayer(playerId);
+            if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null)
+            {
+                await _sink.SendAckAsync(CmdIds.MonsterPursuitS2C, upSn, new MonsterPursuitS2C { PlayerId = playerId, Exit = true });
+                return;
+            }
+            var monster = req.SelectId > 0 ? GetActor(req.SelectId) : null;
+            if (monster?.Hero == null || monster.Hero.Hp <= 0 || !IsMonsterActor(monster))
+            {
+                var exitResp = new MonsterPursuitS2C
+                {
+                    PlayerId = playerId,
+                    NodeId = player.Hero.NodeId,
+                    BackId = player.Hero.BackNodeId,
+                    Exit = true
+                };
+                exitResp.FrontIds.AddRange(player.Hero.FrontNodeIds);
+                await _sink.SendAckAsync(CmdIds.MonsterPursuitS2C, upSn, exitResp);
+                await EndCurrentTurnLockedAsync();
+                return;
+            }
+            await ExecutePursuitToTargetLockedAsync(player, monster, upSn, isMonsterPursuit: true);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ExecutePursuitToTargetLockedAsync(Player player, Player target, long upSn, bool isMonsterPursuit)
+    {
+        int destNodeId = target.Hero.NodeId;
+        var destNode = _board.GetNode(destNodeId);
+        var (fronts, back) = destNode != null ? _board.GetInitialDirection(destNode) : (new List<int>(), -1);
+        player.Hero.NodeId = destNodeId;
+        player.Hero.BackNodeId = back;
+        player.Hero.FrontNodeIds.Clear();
+        player.Hero.FrontNodeIds.AddRange(fronts);
+
+        if (isMonsterPursuit)
+        {
+            var s2c = new MonsterPursuitS2C
+            {
+                PlayerId = player.Id,
+                NodeId = destNodeId,
+                BackId = back,
+                Exit = false
+            };
+            s2c.FrontIds.AddRange(fronts);
+            if (upSn != 0) await _sink.SendAckAsync(CmdIds.MonsterPursuitS2C, upSn, s2c);
+            else await _sink.SendPushAsync(CmdIds.MonsterPursuitS2C, s2c);
+        }
+        else
+        {
+            var s2c = new PursuitS2C
+            {
+                PlayerId = player.Id,
+                NodeId = destNodeId,
+                BackId = back,
+                Exit = false
+            };
+            s2c.FrontIds.AddRange(fronts);
+            if (upSn != 0) await _sink.SendAckAsync(CmdIds.PursuitS2C, upSn, s2c);
+            else await _sink.SendPushAsync(CmdIds.PursuitS2C, s2c);
+        }
+
+        Console.WriteLine($"[Land/Pursuit] {player.Nick} 传送追击 {target.Nick} @ 格子 {destNodeId}");
+
+        // 等待飞门传送动画播完后直接进入战斗！
+        _skipLandingAfterBattle = true;
+        _ = RunDelayedAsync(1300, async () =>
+        {
+            await _gate.WaitAsync();
+            try
+            {
+                if (Room == null || Room.State != Room.Types.State.Running) return;
+                if (player.Hero.Hp > 0 && target.Hero.Hp > 0)
+                {
+                    await StartFightLockedAsync(player, target);
+                }
+                else
+                {
+                    await EndCurrentTurnLockedAsync();
+                }
+            }
+            finally { _gate.Release(); }
+        });
+    }
+
+    // ==================== 6. 炮台格 (LandType.Battery -> 5063/5064) ====================
+
+    private async Task TriggerBatteryLandLockedAsync(Player player, MapNodeData node)
+    {
+        var targets = Room.Players
+            .Where(p => p.Id != player.Id && p.Hero != null && p.Hero.Hp > 0)
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            var data = new LandChoiceTargetC2S
+            {
+                LandType = (int)LandType.Battery,
+                TargetNum = 1
+            };
+            foreach (var t in targets) data.CanTargetIds[t.Id] = true;
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.LandChoiceTargetC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.LandChoiceTargetC2S, player.Id, sn, data);
+            return;
+        }
+
+        var pick = targets.OrderBy(t => t.Hero.Hp).First();
+        await ExecuteBatteryStrikeLockedAsync(player, node.Id, new[] { pick.Id }, upSn: 0, exit: false);
+    }
+
+    public async Task HandleLandChoiceTargetAsync(long upSn, LandChoiceTargetC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var player = GetPlayer(playerId);
+            int nodeId = (_pending?.Context as MapNodeData)?.Id ?? player?.Hero?.NodeId ?? 0;
+            if (Room == null || Room.State != Room.Types.State.Running || player == null)
+            {
+                await _sink.SendAckAsync(CmdIds.LandChoiceTargetS2C, upSn, new LandChoiceTargetS2C { PlayerId = playerId, Exit = true });
+                return;
+            }
+            await ExecuteBatteryStrikeLockedAsync(player, nodeId, req.TargetIds, upSn, req.Exit || req.TargetIds.Count == 0);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ExecuteBatteryStrikeLockedAsync(Player caster, int nodeId, IEnumerable<long> targetIds, long upSn, bool exit)
+    {
+        var idList = targetIds?.Distinct().ToList() ?? new List<long>();
+        var s2c = new LandChoiceTargetS2C { PlayerId = caster.Id, Exit = exit };
+        s2c.TargetIds.AddRange(idList);
+        if (upSn != 0) await _sink.SendAckAsync(CmdIds.LandChoiceTargetS2C, upSn, s2c);
+        else await _sink.SendPushAsync(CmdIds.LandChoiceTargetS2C, s2c);
+
+        if (!exit && idList.Count > 0)
+        {
+            var lp = _configs.GetLandParams(LandType.Battery);
+            int dmg = lp.Count > 0 ? Math.Max(1, Math.Abs(lp[0])) : 2;
+            var effects = new List<HeroAttrEffect>();
+            var killedMonsters = new List<Player>();
+            foreach (long tid in idList)
+            {
+                var target = GetActor(tid);
+                if (target?.Hero == null || target.Hero.Hp <= 0) continue;
+                int actualDmg = ApplyDirectDamageModsLocked(target, dmg, effects);
+                if (actualDmg <= 0) continue;
+                int ori = target.Hero.Hp;
+                target.Hero.Hp = Math.Max(0, ori - actualDmg);
+                effects.Add(new HeroAttrEffect
+                {
+                    PlayerId = target.Id,
+                    Hp = new HeroHpChangeS2C
+                    {
+                        PlayerId = target.Id,
+                        ChangeHp = target.Hero.Hp - ori,
+                        OriHp = ori,
+                        CurrHp = target.Hero.Hp,
+                        RealChangeHp = target.Hero.Hp - ori,
+                        RealHp = target.Hero.Hp,
+                        MaxHp = target.Hero.MaxHp,
+                        Killer = target.Hero.Hp == 0 ? caster.Id : 0
+                    }
+                });
+                if (target.Hero.Hp == 0)
+                {
+                    HandleHeroKilledLocked(caster, target, effects);
+                    if (IsMonsterActor(target)) killedMonsters.Add(target);
+                }
+                else if (target.Hero.Hp < ori)
+                {
+                    TryTriggerDamagedPassiveLocked(target, effects);
+                }
+            }
+            if (effects.Count > 0)
+            {
+                await PushHeroAttrsLockedAsync(caster.Id, CauseOrigin.Types.source.Land, nodeId, effects);
+            }
+            foreach (var km in killedMonsters)
+            {
+                await OnMonsterKilledInPveLockedAsync(caster, km);
+            }
+            if (await CheckVictoryLockedAsync()) return;
+        }
+        await EndCurrentTurnLockedAsync();
+    }
+
+    // ==================== 7. 命运格 (LandType.Destiny -> 5071/5072) ====================
+
+    private int PickRandomDestinyId()
+    {
+        if (_configs.Destiny != null && _configs.Destiny.Infos.Count > 0)
+        {
+            return _configs.Destiny.Infos[Random.Shared.Next(_configs.Destiny.Infos.Count)].Id;
+        }
+        return Random.Shared.Next(40001, 40013);
+    }
+
+    private async Task TriggerDestinyLandLockedAsync(Player player, MapNodeData node)
+    {
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.TriggerDestinyC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.TriggerDestinyC2S, player.Id, sn, new TriggerDestinyC2S());
+            return;
+        }
+
+        int destId = PickRandomDestinyId();
+        await _sink.SendPushAsync(CmdIds.TriggerDestinyS2C, new TriggerDestinyS2C { PlayerId = player.Id, Id = destId });
+        _ = RunDelayedAsync(1800, () => ResolveDestinyEffectAndEndTurnAsync(player.Id, destId));
+    }
+
+    public async Task HandleTriggerDestinyAsync(long upSn, TriggerDestinyC2S req, long playerId)
+    {
+        int destId;
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room == null || Room.State != Room.Types.State.Running)
+            {
+                await _sink.SendAckAsync(CmdIds.TriggerDestinyS2C, upSn, new TriggerDestinyS2C { PlayerId = playerId });
+                return;
+            }
+            destId = PickRandomDestinyId();
+            await _sink.SendAckAsync(CmdIds.TriggerDestinyS2C, upSn, new TriggerDestinyS2C
+            {
+                PlayerId = playerId,
+                Id = destId
+            });
+            Console.WriteLine($"[Land/Destiny] {GetPlayer(playerId)?.Nick} 抽到命运卡 {destId}");
+        }
+        finally { _gate.Release(); }
+
+        _ = RunDelayedAsync(2100, () => ResolveDestinyEffectAndEndTurnAsync(playerId, destId));
+    }
+
+    private async Task ResolveDestinyEffectAndEndTurnAsync(long playerId, int destId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room == null || Room.State != Room.Types.State.Running) return;
+            var p = GetPlayer(playerId);
+            if (p?.Hero == null)
+            {
+                await EndCurrentTurnLockedAsync();
+                return;
+            }
+            var h = p.Hero;
+            var effects = new List<HeroAttrEffect>();
+            bool needAbandonCheck = false;
+
+            switch (destId)
+            {
+                case 40001: // 回复 2 点生命
+                {
+                    int heal = Math.Min(2, h.MaxHp - h.Hp);
+                    if (heal > 0)
+                    {
+                        int ori = h.Hp;
+                        h.Hp += heal;
+                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C { PlayerId = p.Id, ChangeHp = heal, OriHp = ori, CurrHp = h.Hp, RealChangeHp = heal, RealHp = h.Hp, MaxHp = h.MaxHp } });
+                    }
+                    break;
+                }
+                case 40002: // 受到 2 点伤害
+                {
+                    int dmg = ApplyDirectDamageModsLocked(p, 2, effects);
+                    if (dmg > 0)
+                    {
+                        int ori = h.Hp;
+                        h.Hp = Math.Max(0, ori - dmg);
+                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C { PlayerId = p.Id, ChangeHp = h.Hp - ori, OriHp = ori, CurrHp = h.Hp, RealChangeHp = h.Hp - ori, RealHp = h.Hp, MaxHp = h.MaxHp } });
+                        if (h.Hp == 0) HandleHeroKilledLocked(null, p, effects);
+                        else if (h.Hp < ori) TryTriggerDamagedPassiveLocked(p, effects);
+                    }
+                    break;
+                }
+                case 40003: // 下次受伤 -2
+                    _destinyNextDmgMod[p.Id] = -2;
+                    break;
+                case 40004: // 下次受伤 +2
+                    _destinyNextDmgMod[p.Id] = +2;
+                    break;
+                case 40005: // 星币翻倍
+                {
+                    int gain = Math.Max(1, h.Gold);
+                    int ori = h.Gold;
+                    h.Gold += gain;
+                    effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = gain, OriGold = ori, CurrGold = h.Gold } });
+                    break;
+                }
+                case 40006: // 损失一半星币
+                {
+                    int loss = h.Gold / 2;
+                    if (loss > 0)
+                    {
+                        int ori = h.Gold;
+                        h.Gold -= loss;
+                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = -loss, OriGold = ori, CurrGold = h.Gold } });
+                    }
+                    break;
+                }
+                case 40007: // 抽 1 张卡
+                case 40008: // 抽 3 张卡
+                {
+                    int cnt = destId == 40008 ? 3 : 1;
+                    DrawCardsAllowOverflowLocked(p, cnt);
+                    effects.Add(BuildCardChangeEffect(p.Id, h));
+                    needAbandonCheck = true;
+                    break;
+                }
+                case 40009: // 丢 1 张牌
+                case 40010: // 丢 3 张牌
+                {
+                    int drop = Math.Min(destId == 40010 ? 3 : 1, h.Cards.Count);
+                    for (int i = 0; i < drop; i++) h.Cards.RemoveAt(Random.Shared.Next(h.Cards.Count));
+                    if (drop > 0) effects.Add(BuildCardChangeEffect(p.Id, h));
+                    break;
+                }
+                case 40011: // 获得 5 星币
+                {
+                    int ori = h.Gold;
+                    h.Gold += 5;
+                    effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = 5, OriGold = ori, CurrGold = h.Gold } });
+                    break;
+                }
+                case 40012: // 损失 5 星币
+                {
+                    int loss = Math.Min(5, h.Gold);
+                    if (loss > 0)
+                    {
+                        int ori = h.Gold;
+                        h.Gold -= loss;
+                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = -loss, OriGold = ori, CurrGold = h.Gold } });
+                    }
+                    break;
+                }
+            }
+
+            if (effects.Count > 0)
+            {
+                await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Destiny, destId, effects);
+            }
+            if (await CheckVictoryLockedAsync()) return;
+            if (needAbandonCheck && await TryPromptAbandonCardIfOverflowLockedAsync(p)) return;
+            await EndCurrentTurnLockedAsync();
+        }
+        finally { _gate.Release(); }
+    }
+
+    // ==================== 8. 彩票格 (LandType.Lottery -> 5041/5042 + 1011 开奖) ====================
+
+    private async Task TriggerLotteryLandLockedAsync(Player player, MapNodeData node)
+    {
+        int limit = _configs.GetGlobalInt("GAME_LAND_LOTTERY_NUMB_LIMIT", 12);
+        var available = Enumerable.Range(1, limit).Where(n => !player.Hero.Lotterys.GetValueOrDefault(n)).ToList();
+        if (available.Count == 0)
+        {
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.LotteryChoiceC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.LotteryChoiceC2S, player.Id, sn, new LotteryChoiceC2S { Num = 1 });
+            return;
+        }
+
+        int botPick = available[Random.Shared.Next(available.Count)];
+        await CommitLotteryChoiceLockedAsync(player, new[] { botPick }, upSn: 0);
+    }
+
+    public async Task HandleLotteryChoiceAsync(long upSn, LotteryChoiceC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var player = GetPlayer(playerId);
+            if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null)
+            {
+                await _sink.SendAckAsync(CmdIds.LotteryChoiceS2C, upSn, new LotteryChoiceS2C { PlayerId = playerId });
+                return;
+            }
+            await CommitLotteryChoiceLockedAsync(player, req.Vals, upSn);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task CommitLotteryChoiceLockedAsync(Player player, IEnumerable<int> vals, long upSn)
+    {
+        var chosen = vals?.Where(v => v >= 1 && v <= 12).Distinct().ToList() ?? new List<int>();
+        if (chosen.Count == 0) chosen.Add(Random.Shared.Next(1, 13));
+
+        var s2c = new LotteryChoiceS2C { PlayerId = player.Id };
+        s2c.Vals.AddRange(chosen);
+        if (upSn != 0) await _sink.SendAckAsync(CmdIds.LotteryChoiceS2C, upSn, s2c);
+        else await _sink.SendPushAsync(CmdIds.LotteryChoiceS2C, s2c);
+
+        var lotChange = new HeroLotteryChangeS2C { PlayerId = player.Id };
+        foreach (int v in chosen)
+        {
+            player.Hero.Lotterys[v] = true;
+            lotChange.Lotterys[v] = true;
+            _lotteryPoolGold += 5;
+            _lotteryTotalTickets++;
+        }
+        await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 0, new[]
+        {
+            new HeroAttrEffect { PlayerId = player.Id, Lottery = lotChange }
+        });
+
+        Console.WriteLine($"[Land/Lottery] {player.Nick} 购买彩票号码 [{string.Join(",", chosen)}]，当前奖池={_lotteryPoolGold}");
+
+        // 累计满 3 张或每逢 3 轮时直接触发开奖大转盘！
+        if (_lotteryTotalTickets >= 3)
+        {
+            await TriggerLotteryDrawLockedAsync();
+            _ = RunDelayedAsync(7500, async () =>
+            {
+                await _gate.WaitAsync();
+                try { if (Room != null && Room.State == Room.Types.State.Running) await EndCurrentTurnLockedAsync(); }
+                finally { _gate.Release(); }
+            });
+            return;
+        }
+
+        await EndCurrentTurnLockedAsync();
+    }
+
+    private async Task TriggerLotteryDrawLockedAsync()
+    {
+        int winningVal = Random.Shared.Next(1, 13);
+        int prize = Math.Max(15, _lotteryPoolGold);
+        var winners = Room.Players
+            .Where(p => p.Hero != null && p.Hero.Lotterys.GetValueOrDefault(winningVal))
+            .ToList();
+
+        var drawS2c = new LotteryDrawS2C { Val = winningVal, AwardGold = prize };
+        foreach (var w in winners) drawS2c.PlayerIds.Add(w.Id);
+        await _sink.SendPushAsync(CmdIds.LotteryDrawS2C, drawS2c);
+
+        Console.WriteLine($"[LotteryDraw] 彩票开奖号码={winningVal}, 奖池={prize}, 中奖者=[{string.Join(",", winners.Select(w => w.Nick))}]");
+
+        var effects = new List<HeroAttrEffect>();
+        if (winners.Count > 0)
+        {
+            int each = Math.Max(1, prize / winners.Count);
+            foreach (var w in winners)
+            {
+                int ori = w.Hero.Gold;
+                w.Hero.Gold += each;
+                effects.Add(new HeroAttrEffect { PlayerId = w.Id, Gold = new HeroGoldChangeS2C { PlayerId = w.Id, ChangeGold = each, OriGold = ori, CurrGold = w.Hero.Gold } });
+            }
+            _lotteryPoolGold = 15;
+        }
+        foreach (var p in Room.Players.Where(x => x.Hero != null))
+        {
+            p.Hero.Lotterys.Clear();
+        }
+        _lotteryTotalTickets = 0;
+
+        if (effects.Count > 0)
+        {
+            await PushHeroAttrsLockedAsync(winners[0].Id, CauseOrigin.Types.source.Unknown, 0, effects);
+        }
+    }
+
+    // ==================== 9. 赌场格 (LandType.Gamble -> 5081/5083/1022) ====================
+
+    private async Task TriggerGambleLandLockedAsync(Player triggerPlayer, MapNodeData node)
+    {
+        var lp = _configs.GetLandParams(LandType.Gamble);
+        int baseGold = lp.Count > 0 ? lp[0] : 6;
+        int betGold = lp.Count > 1 ? lp[1] : 3;
+
+        var hall = new Gamble
+        {
+            BaseGold = baseGold,
+            BetGold = betGold,
+            S = Gamble.Types.state.Guess
+        };
+
+        int joinableCount = 0;
+        foreach (var p in Room.Players.Where(x => x.Hero != null))
+        {
+            bool isDie = p.Hero.Hp <= 0;
+            bool lack = p.Hero.Gold < betGold;
+            if (!isDie && !lack) joinableCount++;
+            hall.Roles.Add(new GambleRole
+            {
+                PlayerId = p.Id,
+                HeroId = p.Hero.HeroId,
+                IsDie = isDie,
+                GoldLack = lack,
+                BetGold = (!isDie && !lack) ? betGold : 0,
+                GuessCode = 0
+            });
+        }
+
+        if (joinableCount == 0)
+        {
+            await _sink.SendPushAsync(CmdIds.NoGambleNotifyS2C, new NoGambleNotifyS2C());
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+
+        _activeGamble = hall;
+        _activeGambleTriggerPlayerId = triggerPlayer.Id;
+
+        // Bot 提前选好单(1)/双(2)，人类决定后切入掷骰
+        var human = Room.Players.FirstOrDefault(p => !p.IsBot);
+        var humanRole = human != null ? hall.Roles.FirstOrDefault(r => r.PlayerId == human.Id) : null;
+        bool humanCanJoin = humanRole != null && !humanRole.IsDie && !humanRole.GoldLack;
+
+        foreach (var role in hall.Roles)
+        {
+            if (human != null && role.PlayerId == human.Id) continue;
+            if (!role.IsDie && !role.GoldLack)
+            {
+                role.GuessCode = Random.Shared.Next(1, 3);
+            }
+        }
+
+        if (human != null && humanCanJoin)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.StartGambleC2S, PlayerId = human.Id };
+            await PushPredictActionLockedAsync(CmdIds.StartGambleC2S, human.Id, sn, new StartGambleC2S
+            {
+                Hall = hall,
+                IsExec = true
+            });
+            return;
+        }
+
+        // 人类不能参加（阵亡或钱不够）则直接播观战 + 自动结算
+        if (human != null)
+        {
+            await _sink.SendPushAsync(CmdIds.GambleObServeS2C, new GambleObServeS2C { Hall = hall });
+        }
+        await AdvanceGambleToResultLockedAsync();
+    }
+
+    public async Task HandleStartGambleAsync(long upSn, StartGambleC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            await _sink.SendAckAsync(CmdIds.StartGambleS2C, upSn, new StartGambleS2C());
+            if (_activeGamble == null || Room == null || Room.State != Room.Types.State.Running)
+            {
+                await EndCurrentTurnLockedAsync();
+                return;
+            }
+
+            var myRole = _activeGamble.Roles.FirstOrDefault(r => r.PlayerId == playerId);
+            if (myRole != null && !myRole.IsDie && !myRole.GoldLack)
+            {
+                myRole.GuessCode = (req.GuessCode == 1 || req.GuessCode == 2) ? req.GuessCode : 1;
+            }
+
+            // 切换到 Throw 阶段，让人类点击投掷赌场骰子！
+            _activeGamble.S = Gamble.Types.state.Throw;
+            foreach (var r in _activeGamble.Roles)
+            {
+                if (r.PlayerId != playerId && !r.IsDie && !r.GoldLack)
+                {
+                    r.Point = Random.Shared.Next(1, 7);
+                }
+            }
+            await _sink.SendPushAsync(CmdIds.GambleChangeS2C, new GambleChangeS2C { Hall = _activeGamble });
+
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.GambleThrowDicC2S, PlayerId = playerId };
+            await PushPredictActionLockedAsync(CmdIds.GambleThrowDicC2S, playerId, sn, new GambleThrowDicC2S());
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task HandleGambleThrowDiceAsync(long upSn, GambleThrowDicC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            int pt = (req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : Random.Shared.Next(1, 7);
+            await _sink.SendAckAsync(CmdIds.GambleThrowDicS2C, upSn, new GambleThrowDicS2C
+            {
+                PlayerId = playerId,
+                Point = pt
+            });
+
+            if (_activeGamble == null || Room == null || Room.State != Room.Types.State.Running)
+            {
+                await EndCurrentTurnLockedAsync();
+                return;
+            }
+
+            var myRole = _activeGamble.Roles.FirstOrDefault(r => r.PlayerId == playerId);
+            if (myRole != null) myRole.Point = pt;
+
+            await AdvanceGambleToResultLockedAsync();
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task AdvanceGambleToResultLockedAsync()
+    {
+        if (_activeGamble == null) return;
+        int totalPoint = 0;
+        int prizePool = _activeGamble.BaseGold;
+        foreach (var r in _activeGamble.Roles)
+        {
+            if (r.IsDie || r.GoldLack) continue;
+            if (r.Point == 0) r.Point = Random.Shared.Next(1, 7);
+            totalPoint += r.Point;
+            prizePool += r.BetGold;
+        }
+        bool isOdd = (totalPoint % 2) != 0;
+        _activeGamble.IsOdd = isOdd;
+        _activeGamble.S = Gamble.Types.state.Result;
+
+        var winners = _activeGamble.Roles
+            .Where(r => !r.IsDie && !r.GoldLack && ((r.GuessCode == 1 && isOdd) || (r.GuessCode == 2 && !isOdd)))
+            .ToList();
+        int share = winners.Count > 0 ? Math.Max(1, prizePool / winners.Count) : 0;
+
+        var effects = new List<HeroAttrEffect>();
+        foreach (var r in _activeGamble.Roles)
+        {
+            if (r.IsDie || r.GoldLack) continue;
+            var p = GetPlayer(r.PlayerId);
+            if (p?.Hero == null) continue;
+            bool won = winners.Contains(r);
+            int net = won ? (share - r.BetGold) : -r.BetGold;
+            r.GoldChange = won ? share : 0;
+            int ori = p.Hero.Gold;
+            p.Hero.Gold = Math.Max(0, ori + net);
+            effects.Add(new HeroAttrEffect
+            {
+                PlayerId = p.Id,
+                Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = p.Hero.Gold - ori, OriGold = ori, CurrGold = p.Hero.Gold }
+            });
+        }
+
+        Console.WriteLine($"[Land/Gamble] 赌场开奖总点={totalPoint}({(isOdd ? "单" : "双")}), 奖池={prizePool}, 赢家={winners.Count}人(各得 {share})");
+        await _sink.SendPushAsync(CmdIds.GambleChangeS2C, new GambleChangeS2C { Hall = _activeGamble });
+        _activeGamble = null;
+
+        if (effects.Count > 0)
+        {
+            await PushHeroAttrsLockedAsync(_activeGambleTriggerPlayerId, CauseOrigin.Types.source.Unknown, 0, effects);
+        }
+
+        _ = RunDelayedAsync(2600, async () =>
+        {
+            await _gate.WaitAsync();
+            try { if (Room != null && Room.State == Room.Types.State.Running) await EndCurrentTurnLockedAsync(); }
+            finally { _gate.Release(); }
+        });
+    }
+
+    // ==================== 10. 占卜格 (LandType.Divination -> 5069/5070) ====================
+
+    private async Task TriggerDivinationLandLockedAsync(Player player, MapNodeData node)
+    {
+        if (_configs.Divination == null || _configs.Divination.Infos.Count < 2)
+        {
+            // 若本地未导出 Divination.bin，降级为命运格弹窗确保交互完整不报错
+            await TriggerDestinyLandLockedAsync(player, node);
+            return;
+        }
+
+        var pool = _configs.Divination.Infos.OrderBy(_ => Random.Shared.Next()).Take(2).ToList();
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            var data = new TriggerDivinationC2S();
+            foreach (var d in pool) data.CanChoiceIds.Add(d.Id);
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.TriggerDivinationC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.TriggerDivinationC2S, player.Id, sn, data);
+            return;
+        }
+
+        await ExecuteDivinationChoiceLockedAsync(player, pool[0].Id, upSn: 0);
+    }
+
+    public async Task HandleTriggerDivinationAsync(long upSn, TriggerDivinationC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var player = GetPlayer(playerId);
+            if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null)
+            {
+                await _sink.SendAckAsync(CmdIds.TriggerDivinationS2C, upSn, new TriggerDivinationS2C { PlayerId = playerId });
+                return;
+            }
+            await ExecuteDivinationChoiceLockedAsync(player, req.Id, upSn);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ExecuteDivinationChoiceLockedAsync(Player player, int divId, long upSn)
+    {
+        int targetType = (_configs.Divination != null && _configs.Divination.TargetDict.Count > 0)
+            ? _configs.Divination.TargetDict.Keys.ElementAt(Random.Shared.Next(_configs.Divination.TargetDict.Count))
+            : 1;
+        var targets = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0).ToList();
+        var s2c = new TriggerDivinationS2C { PlayerId = player.Id, Id = divId, TargetType = targetType };
+        foreach (var t in targets) s2c.TargetIds.Add(t.Id);
+
+        if (upSn != 0) await _sink.SendAckAsync(CmdIds.TriggerDivinationS2C, upSn, s2c);
+        else await _sink.SendPushAsync(CmdIds.TriggerDivinationS2C, s2c);
+
+        _ = RunDelayedAsync(2600, async () =>
+        {
+            await _gate.WaitAsync();
+            try
+            {
+                if (Room == null || Room.State != Room.Types.State.Running) return;
+                var effects = new List<HeroAttrEffect>();
+                foreach (var t in targets)
+                {
+                    int delta = (divId % 2 == 0) ? 4 : 2;
+                    int ori = t.Hero.Gold;
+                    t.Hero.Gold += delta;
+                    effects.Add(new HeroAttrEffect { PlayerId = t.Id, Gold = new HeroGoldChangeS2C { PlayerId = t.Id, ChangeGold = delta, OriGold = ori, CurrGold = t.Hero.Gold } });
+                }
+                if (effects.Count > 0)
+                    await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Divination, divId, effects);
+                await EndCurrentTurnLockedAsync();
+            }
+            finally { _gate.Release(); }
+        });
+    }
+
+    // ==================== 11. 游商格 (LandType.Vendor -> 5323/5324) ====================
+
+    private async Task TriggerVendorLandLockedAsync(Player player, MapNodeData node)
+    {
+        var lp = _configs.GetLandParams(LandType.Vendor);
+        int price = lp.Count > 0 ? lp[0] : 5;
+        _pendingVendorPrice = price;
+
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.VendorBuyCardC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.VendorBuyCardC2S, player.Id, sn, new VendorBuyCardC2S { Gold = price });
+            return;
+        }
+
+        bool botBuy = player.Hero.Gold >= price;
+        await ExecuteVendorBuyLockedAsync(player, botBuy, upSn: 0);
+    }
+
+    public async Task HandleVendorBuyCardAsync(long upSn, VendorBuyCardC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var player = GetPlayer(playerId);
+            if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null)
+            {
+                await _sink.SendAckAsync(CmdIds.VendorBuyCardS2C, upSn, new VendorBuyCardS2C { PlayerId = playerId, IsBuy = false });
+                return;
+            }
+            await ExecuteVendorBuyLockedAsync(player, req.IsBuy, upSn);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ExecuteVendorBuyLockedAsync(Player player, bool isBuy, long upSn)
+    {
+        int price = _pendingVendorPrice;
+        bool bought = isBuy && player.Hero.Gold >= price;
+        var s2c = new VendorBuyCardS2C { PlayerId = player.Id, IsBuy = bought };
+        if (upSn != 0) await _sink.SendAckAsync(CmdIds.VendorBuyCardS2C, upSn, s2c);
+        else await _sink.SendPushAsync(CmdIds.VendorBuyCardS2C, s2c);
+
+        if (bought)
+        {
+            var lp = _configs.GetLandParams(LandType.Vendor);
+            int roll = Random.Shared.Next(100);
+            int cardId = roll < 40 ? (lp.Count > 1 ? lp[1] : 21014)
+                       : roll < 70 ? (lp.Count > 3 ? lp[3] : 21015)
+                       : (lp.Count > 5 ? lp[5] : 21016);
+
+            int ori = player.Hero.Gold;
+            player.Hero.Gold -= price;
+            player.Hero.Cards.Add(CreateCardInfo(cardId));
+            await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.ShopBuy, cardId, new[]
+            {
+                new HeroAttrEffect { PlayerId = player.Id, Gold = new HeroGoldChangeS2C { PlayerId = player.Id, ChangeGold = -price, OriGold = ori, CurrGold = player.Hero.Gold } },
+                BuildCardChangeEffect(player.Id, player.Hero)
+            });
+            Console.WriteLine($"[Land/Vendor] {player.Nick} 花费 {price} 星币从游商购得卡牌 {cardId}");
+            if (await TryPromptAbandonCardIfOverflowLockedAsync(player)) return;
+        }
+        await EndCurrentTurnLockedAsync();
+    }
+
+    // ==================== 12. 机关格 (LandType.Gimmick -> 5259/5260) & 心智训练格 ====================
+
+    private async Task TriggerGimmickLandLockedAsync(Player player, MapNodeData node)
+    {
+        if (!player.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.SelectMechanismC2S, PlayerId = player.Id, Context = node };
+            await PushPredictActionLockedAsync(CmdIds.SelectMechanismC2S, player.Id, sn, new SelectMechanismC2S());
+            return;
+        }
+        await ExecuteSelectMechanismLockedAsync(player, select: true, node, upSn: 0);
+    }
+
+    public async Task HandleSelectMechanismAsync(long upSn, SelectMechanismC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var player = GetPlayer(playerId);
+            var node = _pending?.Context as MapNodeData ?? _board.GetNode(player?.Hero?.NodeId ?? 0);
+            if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null || node == null)
+            {
+                await _sink.SendAckAsync(CmdIds.SelectMechanismS2C, upSn, new SelectMechanismS2C { PlayerId = playerId, Select = false });
+                return;
+            }
+            await ExecuteSelectMechanismLockedAsync(player, req.Select, node, upSn);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ExecuteSelectMechanismLockedAsync(Player player, bool select, MapNodeData node, long upSn)
+    {
+        var s2c = new SelectMechanismS2C { PlayerId = player.Id, Select = select };
+        if (upSn != 0) await _sink.SendAckAsync(CmdIds.SelectMechanismS2C, upSn, s2c);
+        else await _sink.SendPushAsync(CmdIds.SelectMechanismS2C, s2c);
+
+        if (select)
+        {
+            // 启动地图机关：传送至远处有利格（优先筹码/商店/随机非出生点）并推进 1 点进度
+            var destCandidates = _board.Nodes.Values.Where(n => n.Id != node.Id && n.LandType != (int)LandType.BloodLoss).ToList();
+            if (destCandidates.Count > 0)
+            {
+                var dest = destCandidates[Random.Shared.Next(destCandidates.Count)];
+                var (fronts, back) = _board.GetInitialDirection(dest);
+                player.Hero.NodeId = dest.Id;
+                player.Hero.BackNodeId = back;
+                player.Hero.FrontNodeIds.Clear();
+                player.Hero.FrontNodeIds.AddRange(fronts);
+                await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Land, node.Id, new[]
+                {
+                    new HeroAttrEffect { PlayerId = player.Id, Place = new HeroPlaceChangeS2C { PlayerId = player.Id, Place = BuildHeroPlace(player.Hero) } }
+                });
+            }
+            if (IsPveRoom) await AdvancePveProgressLockedAsync(1);
+        }
+        await EndCurrentTurnLockedAsync();
+    }
+
+    private async Task TriggerMindTrainingLandLockedAsync(Player player, MapNodeData node)
+    {
+        // 心智训练格（Params=[-2, 1]）：消耗 2 血（不致命）换取永久 +1 攻击力并摸 1 张牌
+        var h = player.Hero;
+        var lp = _configs.GetLandParams(LandType.MindTraining);
+        int hpCost = lp.Count > 0 ? Math.Abs(lp[0]) : 2;
+        int atkGain = lp.Count > 1 ? Math.Max(1, lp[1]) : 1;
+        var effects = new List<HeroAttrEffect>();
+
+        int actualLoss = IsAlanaDamageImmuneLocked(player) ? 0 : Math.Min(hpCost, Math.Max(0, h.Hp - 1));
+        if (actualLoss > 0)
+        {
+            int ori = h.Hp;
+            h.Hp -= actualLoss;
+            effects.Add(new HeroAttrEffect { PlayerId = player.Id, Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = -actualLoss, OriHp = ori, CurrHp = h.Hp, RealChangeHp = -actualLoss, RealHp = h.Hp, MaxHp = h.MaxHp } });
+        }
+        h.Attack += atkGain;
+        effects.Add(new HeroAttrEffect { PlayerId = player.Id, Atk = new HeroAtkChangeS2C { PlayerId = player.Id, CurrAtk = h.Attack } });
+        DrawCardsAllowOverflowLocked(player, 1);
+        effects.Add(BuildCardChangeEffect(player.Id, h));
+
+        await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, node.Id, effects);
+        if (await TryPromptAbandonCardIfOverflowLockedAsync(player)) return;
+        await EndCurrentTurnLockedAsync();
+    }
+
+    // ==================== 13. PVE 路过倒地队友施救 (5233/5234 AskReviveTeammate) ====================
+
+    private async Task TriggerAskReviveTeammateLockedAsync(Player rescuer, Player downedAlly)
+    {
+        _pendingReviveTeammateId = downedAlly.Id;
+        if (!rescuer.IsBot)
+        {
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.AskReviveTeammateC2S, PlayerId = rescuer.Id, Context = downedAlly };
+            await PushPredictActionLockedAsync(CmdIds.AskReviveTeammateC2S, rescuer.Id, sn, new AskReviveTeammateC2S
+            {
+                AskPlayerId = downedAlly.Id,
+                Gold = 0
+            });
+            return;
+        }
+        // Bot 100% 救助倒地队友
+        await ExecuteReviveTeammateLockedAsync(rescuer, downedAlly, isRevive: true, upSn: 0);
+    }
+
+    public async Task HandleAskReviveTeammateAsync(long upSn, AskReviveTeammateC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var rescuer = GetPlayer(playerId);
+            var ally = (_pending?.Context as Player) ?? GetPlayer(_pendingReviveTeammateId);
+            if (Room == null || Room.State != Room.Types.State.Running || rescuer == null || ally == null)
+            {
+                await _sink.SendAckAsync(CmdIds.AskReviveTeammateS2C, upSn, new AskReviveTeammateS2C { PlayerId = playerId, IsRevive = false });
+                return;
+            }
+            await ExecuteReviveTeammateLockedAsync(rescuer, ally, req.IsRevive, upSn);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ExecuteReviveTeammateLockedAsync(Player rescuer, Player ally, bool isRevive, long upSn)
+    {
+        var s2c = new AskReviveTeammateS2C
+        {
+            PlayerId = rescuer.Id,
+            AskPlayerId = ally.Id,
+            IsRevive = isRevive
+        };
+        if (upSn != 0) await _sink.SendAckAsync(CmdIds.AskReviveTeammateS2C, upSn, s2c);
+        else await _sink.SendPushAsync(CmdIds.AskReviveTeammateS2C, s2c);
+
+        _pendingReviveTeammateId = 0;
+
+        if (isRevive && ally.Hero != null && ally.Hero.Hp <= 0)
+        {
+            ally.Hero.ReviveRoundNum = 0;
+            int reviveHp = Math.Max(1, (ally.Hero.MaxHp + 1) / 2);
+            ally.Hero.Hp = reviveHp;
+            await PushHeroAttrsLockedAsync(rescuer.Id, CauseOrigin.Types.source.Unknown, 0, new[]
+            {
+                new HeroAttrEffect
+                {
+                    PlayerId = ally.Id,
+                    Hp = new HeroHpChangeS2C
+                    {
+                        PlayerId = ally.Id,
+                        ChangeHp = reviveHp,
+                        OriHp = 0,
+                        CurrHp = reviveHp,
+                        RealChangeHp = reviveHp,
+                        RealHp = reviveHp,
+                        MaxHp = ally.Hero.MaxHp
+                    }
+                }
+            });
+            Console.WriteLine($"[PVE/Revive] {rescuer.Nick} 成功拉起倒地队友 {ally.Nick} (HP={reviveHp}/{ally.Hero.MaxHp})");
+            _currentMoveRemaining = 0;
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+
+        // 放弃救助则继续走完剩余步数
+        await ResumeMovementOrLandLockedAsync(rescuer);
+    }
+
+    // ==================== 14. 多选事件协议 (5317/5318 SelectEvent) ====================
+
+    public async Task HandleSelectEventAsync(long upSn, SelectEventC2S req, long playerId)
+    {
+        int chosenEventId = 0;
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room == null || Room.State != Room.Types.State.Running)
+            {
+                await _sink.SendAckAsync(CmdIds.SelectEventS2C, upSn, new SelectEventS2C { PlayerId = playerId });
+                return;
+            }
+            var evts = req.Events.Count > 0 ? req.Events.ToList() : _pendingSelectEvents;
+            if (evts.Count > 0)
+            {
+                int idx = Math.Clamp(req.Idx, 0, evts.Count - 1);
+                chosenEventId = evts[idx];
+            }
+            else
+            {
+                chosenEventId = PickRandomEventId();
+            }
+            await _sink.SendAckAsync(CmdIds.SelectEventS2C, upSn, new SelectEventS2C
+            {
+                PlayerId = playerId,
+                EventId = chosenEventId
+            });
+            await _sink.SendPushAsync(CmdIds.TriggerEventS2C, BuildEventNoticeLocked(playerId, chosenEventId));
+        }
+        finally { _gate.Release(); }
+
+        if (chosenEventId > 0)
+        {
+            _ = RunDelayedAsync(2200, () => ResolveRandomEventAndEndTurnAsync(playerId, chosenEventId));
+        }
+    }
+
+    // ==================== 辅助：统一伤害免疫 / 命运增减 / 鼠鼠护盾过滤 ====================
+
+    private int ApplyDirectDamageModsLocked(Player target, int rawDamage, List<HeroAttrEffect> effects = null)
+    {
+        if (rawDamage <= 0 || target?.Hero == null) return 0;
+
+        // 1. 阿兰娜(103) 铁处女全免伤：免疫一切来源的伤害（不消耗命运卡/护盾）
+        if (IsAlanaDamageImmuneLocked(target))
+        {
+            Console.WriteLine($"[Skill/103] {target.Nick} 铁处女免伤生效，免疫 {rawDamage} 点伤害");
+            return 0;
+        }
+
+        // 标记层数参与筹码与技能计算，通用易伤固定为 1。
+        int dmg = rawDamage + (IsPveRoom && target.Hero.MarkNum > 0 ? 1 : 0);
+        // 2. 命运格下次受伤增减
+        if (_destinyNextDmgMod.Remove(target.Id, out int mod))
+        {
+            dmg = Math.Max(0, dmg + mod);
+        }
+
+        dmg = ApplySherryFriendGuardLocked(target, dmg);
+        dmg = ApplyLibrary82016TrueCulpritDamageModLocked(target, dmg);
+
+        // 3. 恋(107) 鼠鼠护盾：抵挡任意来源的下一次伤害并同步移除护盾 Buff 图标 1071102
+        if (dmg > 0 && _turnDamageShield.TryGetValue(target.Id, out int shield) && shield > 0)
+        {
+            int blocked = Math.Min(dmg, shield);
+            dmg = Math.Max(0, dmg - blocked);
+            _turnDamageShield.Remove(target.Id);
+            if (effects != null)
+            {
+                RemoveBuffByIdLocked(target, 1071102, effects);
+            }
+            else
+            {
+                var shieldBuff = target.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 1071102);
+                if (shieldBuff != null) target.Hero.Buffs.Remove(shieldBuff.UniqueId);
+            }
+            Console.WriteLine($"[Skill/107] {target.Nick} 鼠鼠护盾抵挡 {blocked} 点伤害 (剩余={dmg})");
+        }
+
+        return dmg;
+    }
+}

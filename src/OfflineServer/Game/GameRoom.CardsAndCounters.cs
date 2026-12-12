@@ -1,0 +1,814 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using OfflineServer.Data;
+using OfflineServer.Protocol;
+using party.model;
+using party.protocol;
+
+namespace OfflineServer.Game;
+
+/// <summary>
+/// GameRoom 反击牌拦截(5073)、手牌超上限弃牌(5075)、传递炸弹掷骰(5059)、
+/// 全部专属/活动/建筑效果牌(20025~21031)与诅咒手牌回合末结算模块。
+/// </summary>
+public sealed partial class GameRoom
+{
+    private sealed class PendingQuickCardContext
+    {
+        public long OriginalCasterId;
+        public long CurrentCasterId;
+        public long CurrentTargetId;
+        public int OriginalCardId;
+        public int PrevCardId;
+        public UseEffectCardC2S OriginalReq;
+        public bool ReturnToCasterTurnPrompt;
+    }
+
+    private PendingQuickCardContext _quickCardCtx;
+    private Func<Task> _afterAbandonCallback;
+    private readonly HashSet<int> _plantedLandNodeIds = new(); // 本局通过植物建筑牌(21026~21031)实际种植的地块 ID
+
+    private void ResetCardsAndCountersStateLocked()
+    {
+        _quickCardCtx = null;
+        _afterAbandonCallback = null;
+        _plantedLandNodeIds.Clear();
+    }
+
+    // ==================== 1. 反击/快捷牌拦截系统 (5073 UseQuickCardC2S / 5074) ====================
+
+    /// <summary>
+    /// 预判目标是否持有可反制当前效果牌的反制牌（用于提前设置 UseEffectCardS2C.EnterReverse）。
+    /// </summary>
+    private bool CanTargetCounterCardLocked(Player caster, Player target, int cardId)
+    {
+        if (caster == null || target == null || target.Id == caster.Id || IsMonsterActor(target))
+            return false;
+        if (target.Hero == null || target.Hero.Hp <= 0 || _configs.Card == null)
+            return false;
+        if (!_configs.Card.InfoDict.TryGetValue(cardId, out var cfg) || cfg.CardIds.Count == 0)
+            return false;
+        return target.Hero.Cards.Any(c => cfg.CardIds.Contains(c.CardId));
+    }
+
+    /// <summary>
+    /// 在单体敌对效果牌生效前，检查目标是否持有官方 CardIds 指定的反制牌（20003/20015/20017）。
+    /// 返回 true 表示进入反制等待流程（原效果暂挂），返回 false 表示无需反制可直接结算。
+    /// </summary>
+    private async Task<bool> TryInterceptWithQuickCardLockedAsync(
+        Player caster,
+        Player target,
+        UseEffectCardC2S req,
+        bool returnToCasterTurnPrompt,
+        bool alreadySentEnterReverse = false)
+    {
+        if (!CanTargetCounterCardLocked(caster, target, req.CardId))
+            return false;
+
+        var cfg = _configs.Card.InfoDict[req.CardId];
+        var counterCards = target.Hero.Cards
+            .Where(c => cfg.CardIds.Contains(c.CardId))
+            .ToList();
+
+        if (!alreadySentEnterReverse)
+        {
+            // 广播 UseEffectCardS2C(EnterReverse = true) 通知客户端进入反制堆叠视图
+            var usePush = new UseEffectCardS2C
+            {
+                PlayerId = caster.Id,
+                CardId = req.CardId,
+                EnterReverse = true
+            };
+            usePush.TargetIds.Add(target.Id);
+            await _sink.SendPushAsync(CmdIds.UseEffectCardS2C, usePush);
+        }
+
+        _quickCardCtx = new PendingQuickCardContext
+        {
+            OriginalCasterId = caster.Id,
+            CurrentCasterId = caster.Id,
+            CurrentTargetId = target.Id,
+            OriginalCardId = req.CardId,
+            PrevCardId = req.CardId,
+            OriginalReq = req.Clone(),
+            ReturnToCasterTurnPrompt = returnToCasterTurnPrompt
+        };
+
+        if (!target.IsBot)
+        {
+            long sn = NextSn();
+            var qData = new UseQuickCardC2S
+            {
+                PrevPlayerId = caster.Id,
+                PrevCardId = req.CardId,
+                PrevTargetId = target.Id
+            };
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.UseQuickCardC2S, PlayerId = target.Id };
+            await PushPredictActionLockedAsync(CmdIds.UseQuickCardC2S, target.Id, sn, qData);
+            Console.WriteLine($"[QuickCard] 提示 {target.Nick} 使用反制牌拦截 {caster.Nick} 的卡牌 {req.CardId}");
+            return true;
+        }
+
+        // Bot 持有反制牌时 70% 概率主动反制（优先 20015 以牙还牙 > 20003 保护屏障 > 20017 错误的目标）
+        int chosenCounter = 0;
+        if (Random.Shared.Next(100) < 70)
+        {
+            chosenCounter = counterCards.FirstOrDefault(c => c.CardId == 20015)?.CardId
+                         ?? counterCards.FirstOrDefault(c => c.CardId == 20003)?.CardId
+                         ?? counterCards[0].CardId;
+        }
+
+        await ResolveQuickCardDecisionLockedAsync(target, chosenCounter, upSn: 0);
+        return true;
+    }
+
+    public async Task HandleUseQuickCardAsync(long upSn, UseQuickCardC2S req, long playerId)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var actor = GetPlayer(playerId);
+            if (_quickCardCtx == null || Room == null || Room.State != Room.Types.State.Running || actor == null)
+            {
+                await _sink.SendAckAsync(CmdIds.UseQuickCardS2C, upSn, new UseQuickCardS2C { PlayerId = playerId, CardId = 0 });
+                return;
+            }
+            await ResolveQuickCardDecisionLockedAsync(actor, req.CardId, upSn);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ResolveQuickCardDecisionLockedAsync(Player responder, int counterCardId, long upSn)
+    {
+        var ctx = _quickCardCtx;
+        if (ctx == null) return;
+
+        bool playedCounter = false;
+        if (counterCardId > 0)
+        {
+            var cardInfo = responder.Hero.Cards.FirstOrDefault(c => c.CardId == counterCardId);
+            if (cardInfo != null)
+            {
+                responder.Hero.Cards.Remove(cardInfo);
+                playedCounter = true;
+            }
+        }
+
+        long finalTargetId = ctx.CurrentTargetId;
+        bool canceledOriginal = false;
+
+        if (playedCounter)
+        {
+            if (counterCardId == 20003) // 保护屏障：无效原效果牌
+            {
+                canceledOriginal = true;
+                finalTargetId = responder.Id;
+                Console.WriteLine($"[QuickCard] {responder.Nick} 打出【保护屏障】，无效了卡牌 {ctx.OriginalCardId}！");
+            }
+            else if (counterCardId == 20015) // 以牙还牙：反弹给施法者
+            {
+                finalTargetId = ctx.CurrentCasterId;
+                Console.WriteLine($"[QuickCard] {responder.Nick} 打出【以牙还牙】，将卡牌 {ctx.OriginalCardId} 反弹给 {GetActor(finalTargetId)?.Nick}！");
+            }
+            else if (counterCardId == 20017) // 错误的目标：随机转移给另一名存活敌对角色
+            {
+                var others = Room.Players
+                    .Where(p => p.Id != responder.Id && p.Hero != null && p.Hero.Hp > 0)
+                    .ToList();
+                if (others.Count > 0)
+                {
+                    finalTargetId = others[Random.Shared.Next(others.Count)].Id;
+                }
+                Console.WriteLine($"[QuickCard] {responder.Nick} 打出【错误的目标】，将卡牌 {ctx.OriginalCardId} 转移给 {GetActor(finalTargetId)?.Nick}！");
+            }
+        }
+
+        var s2c = new UseQuickCardS2C
+        {
+            PlayerId = responder.Id,
+            CardId = playedCounter ? counterCardId : 0,
+            OriginalCardId = ctx.OriginalCardId,
+            TargetId = finalTargetId
+        };
+        if (upSn != 0) await _sink.SendAckAsync(CmdIds.UseQuickCardS2C, upSn, s2c);
+        else await _sink.SendPushAsync(CmdIds.UseQuickCardS2C, s2c);
+
+        if (playedCounter)
+        {
+            await PushHeroAttrsLockedAsync(responder.Id, CauseOrigin.Types.source.Card, counterCardId, new[]
+            {
+                BuildCardChangeEffect(responder.Id, responder.Hero)
+            });
+        }
+
+        _quickCardCtx = null;
+
+        var originalCaster = GetPlayer(ctx.OriginalCasterId);
+        if (!canceledOriginal && originalCaster != null)
+        {
+            var finalReq = ctx.OriginalReq.Clone();
+            finalReq.TargetIds.Clear();
+            finalReq.TargetIds.Add(finalTargetId);
+            // 若是 20015 以牙还牙反弹给原施法者，由反制者作为新施法者执行结算，避免 target==caster 跳过敌对伤害
+            var effectiveCaster = (playedCounter && counterCardId == 20015) ? responder : originalCaster;
+            await ExecuteEffectCardPayloadLockedAsync(effectiveCaster, finalReq);
+        }
+
+        // 恢复原施法者的出牌/掷骰阶段（若未触发胜利）
+        if (Room != null && Room.State == Room.Types.State.Running && originalCaster != null && ctx.ReturnToCasterTurnPrompt)
+        {
+            if (originalCaster.IsBot)
+            {
+                // Bot 出牌结束后由其既有流程接管
+            }
+            else
+            {
+                await PromptPostEffectCardNextActionLockedAsync(originalCaster);
+            }
+        }
+    }
+
+    // ==================== 2. 手牌超上限弃牌系统 (5075 AbandonCardC2S / 5076) ====================
+
+    private void DrawCardsAllowOverflowLocked(Player player, int count, CardType? filterType = null)
+    {
+        if (player?.Hero == null || count <= 0) return;
+        int mapId = Room?.MapId ?? 0;
+        int mapType = Room?.MapType ?? 1;
+        var pool = _configs.GetPublicDeckCards(mapId, mapType, filterType);
+        if (pool.Count == 0) pool = _configs.GetPublicDeckCards(mapId, mapType, null);
+        if (pool.Count == 0) return;
+
+        for (int i = 0; i < count; i++)
+        {
+            var card = pool[Random.Shared.Next(pool.Count)];
+            player.Hero.Cards.Add(CreateCardInfo(card.Id));
+            OnPlayerGainCardRelicHookLocked(player);
+        }
+    }
+
+    /// <summary>
+    /// 检查玩家手牌是否超出模式上限；超出时人类弹 5075 AbandonCard 选牌弃置，Bot 自动弃牌。
+    /// 返回 true 表示已挂起等待人类弃牌（调用方应立即 return）。
+    /// </summary>
+    private async Task<bool> TryPromptAbandonCardIfOverflowLockedAsync(Player player, Func<Task> onAfterAbandon = null)
+    {
+        if (player?.Hero == null || Room == null || Room.State != Room.Types.State.Running)
+            return false;
+        int limit = _configs.GetHandCardLimit(Room.MapType);
+        int overflow = player.Hero.Cards.Count - limit;
+        if (overflow <= 0) return false;
+
+        if (!player.IsBot)
+        {
+            _afterAbandonCallback = onAfterAbandon;
+            long sn = NextSn();
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.AbandonCardC2S, PlayerId = player.Id };
+            await PushPredictActionLockedAsync(CmdIds.AbandonCardC2S, player.Id, sn, new AbandonCardC2S());
+            Console.WriteLine($"[AbandonCard] {player.Nick} 手牌 {player.Hero.Cards.Count}/{limit} 超上限，弹出弃牌窗口需弃 {overflow} 张");
+            return true;
+        }
+
+        // Bot 自动弃掉多余手牌
+        var droppedUids = new List<int>();
+        for (int i = 0; i < overflow && player.Hero.Cards.Count > limit; i++)
+        {
+            var drop = player.Hero.Cards[player.Hero.Cards.Count - 1];
+            player.Hero.Cards.RemoveAt(player.Hero.Cards.Count - 1);
+            droppedUids.Add(drop.UniqueId);
+        }
+        var push = new AbandonCardS2C { PlayerId = player.Id };
+        push.CardUniqueIds.AddRange(droppedUids);
+        await _sink.SendPushAsync(CmdIds.AbandonCardS2C, push);
+        await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 0, new[]
+        {
+            BuildCardChangeEffect(player.Id, player.Hero)
+        });
+        return false;
+    }
+
+    public async Task HandleAbandonCardAsync(long upSn, AbandonCardC2S req, long playerId)
+    {
+        Func<Task> nextAction = null;
+        await _gate.WaitAsync();
+        try
+        {
+            var player = GetPlayer(playerId);
+            var resp = new AbandonCardS2C { PlayerId = playerId };
+            if (Room != null && Room.State == Room.Types.State.Running && player?.Hero != null)
+            {
+                int limit = _configs.GetHandCardLimit(Room.MapType);
+                var uids = new HashSet<int>(req.CardUniqueIds);
+                var removed = new List<int>();
+                for (int i = player.Hero.Cards.Count - 1; i >= 0; i--)
+                {
+                    if (uids.Contains(player.Hero.Cards[i].UniqueId))
+                    {
+                        removed.Add(player.Hero.Cards[i].UniqueId);
+                        player.Hero.Cards.RemoveAt(i);
+                    }
+                }
+                // 若仍超上限（如超时传空），自动从末尾补弃到上限
+                while (player.Hero.Cards.Count > limit)
+                {
+                    var last = player.Hero.Cards[player.Hero.Cards.Count - 1];
+                    removed.Add(last.UniqueId);
+                    player.Hero.Cards.RemoveAt(player.Hero.Cards.Count - 1);
+                }
+                resp.CardUniqueIds.AddRange(removed);
+                await _sink.SendAckAsync(CmdIds.AbandonCardS2C, upSn, resp);
+                await PushHeroAttrsLockedAsync(playerId, CauseOrigin.Types.source.Unknown, 0, new[]
+                {
+                    BuildCardChangeEffect(playerId, player.Hero)
+                });
+                Console.WriteLine($"[AbandonCard] {player.Nick} 弃牌完成 ({removed.Count} 张)，当前手牌 {player.Hero.Cards.Count}/{limit}");
+                nextAction = _afterAbandonCallback;
+                _afterAbandonCallback = null;
+            }
+            else
+            {
+                await _sink.SendAckAsync(CmdIds.AbandonCardS2C, upSn, resp);
+                return;
+            }
+
+            if (nextAction != null)
+            {
+                await nextAction();
+            }
+            else
+            {
+                await EndCurrentTurnLockedAsync();
+            }
+        }
+        finally { _gate.Release(); }
+    }
+
+    // ==================== 3. 传递炸弹掷骰 (5059 BombThrowDiceC2S / 5060) ====================
+
+    public async Task HandleBombThrowDiceAsync(long upSn, BombThrowDiceC2S req, long playerId)
+    {
+        int pt = (req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : Random.Shared.Next(1, 7);
+        bool explodes = pt <= 2; // 1~2 点引爆，3~6 点传递给下一位玩家
+        await _gate.WaitAsync();
+        try
+        {
+            await _sink.SendAckAsync(CmdIds.BombThrowDiceS2C, upSn, new BombThrowDiceS2C
+            {
+                PlayerId = playerId,
+                Point = pt,
+                IsNext = !explodes
+            });
+
+            if (Room == null || Room.State != Room.Types.State.Running) return;
+            var holder = GetPlayer(playerId);
+            if (holder?.Hero == null) return;
+
+            var effects = new List<HeroAttrEffect>();
+            if (explodes)
+            {
+                _bombHolderPlayerId = 0;
+                int dmg = ApplyDirectDamageModsLocked(holder, 4, effects);
+                if (dmg > 0)
+                {
+                    int ori = holder.Hero.Hp;
+                    holder.Hero.Hp = Math.Max(0, ori - dmg);
+                    effects.Add(new HeroAttrEffect
+                    {
+                        PlayerId = holder.Id,
+                        Hp = new HeroHpChangeS2C { PlayerId = holder.Id, ChangeHp = holder.Hero.Hp - ori, OriHp = ori, CurrHp = holder.Hero.Hp, RealChangeHp = holder.Hero.Hp - ori, RealHp = holder.Hero.Hp, MaxHp = holder.Hero.MaxHp }
+                    });
+                    if (holder.Hero.Hp == 0) HandleHeroKilledLocked(null, holder, effects);
+                    else if (holder.Hero.Hp < ori) TryTriggerDamagedPassiveLocked(holder, effects);
+                }
+                if (effects.Count > 0) await PushHeroAttrsLockedAsync(holder.Id, CauseOrigin.Types.source.BombDie, 20021, effects);
+                Console.WriteLine($"[Bomb] {holder.Nick} 炸弹判定={pt} 点引爆！受到 {dmg} 点伤害");
+            }
+            else
+            {
+                var alive = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0).ToList();
+                var nextHolder = alive.FirstOrDefault(p => p.Id != holder.Id) ?? holder;
+                _bombHolderPlayerId = nextHolder.Id;
+                Console.WriteLine($"[Bomb] {holder.Nick} 炸弹判定={pt} 点安全！传递给了 {nextHolder.Nick}");
+            }
+
+            if (await CheckVictoryLockedAsync()) return;
+            await BeginTurnActionAfterBombLockedAsync(holder);
+        }
+        finally { _gate.Release(); }
+    }
+
+    // ==================== 4. 23 张专属/活动/建筑效果牌实装 ====================
+
+    /// <summary>
+    /// 处理 20025~21031 等专属、活动、诅咒与建筑效果牌。
+    /// 返回 true 表示已由本方法完成处理。
+    /// </summary>
+    private bool TryApplySpecialEffectCardLocked(
+        Player caster,
+        Player targetPlayer,
+        UseEffectCardC2S req,
+        CardInfoConfigure cfg,
+        List<HeroAttrEffect> effects,
+        Action<Player, int> applyDamage,
+        Action<Player, int> applyHeal,
+        Action<Player, int> teleportToNode,
+        Action<Player, int, int, int> applyTimedAtkDef,
+        ref bool waitingFollowup,
+        ref bool startQuickFight,
+        ref Player quickFightMonster)
+    {
+        var hero = caster.Hero;
+        var th = targetPlayer?.Hero;
+        int handLimit = _configs.GetHandCardLimit(Room?.MapType ?? 1);
+
+        switch (req.CardId)
+        {
+            case 20025: // 雪球攻击：1 点伤害 + 目标移速 -4 持续 1 回合
+                if (targetPlayer != null && targetPlayer.Id != caster.Id)
+                {
+                    applyDamage(targetPlayer, 1);
+                    _turnMoveBonus[targetPlayer.Id] = _turnMoveBonus.GetValueOrDefault(targetPlayer.Id) - 4;
+                }
+                return true;
+
+            case 20026: // 定向加速：移动速度 +3 持续 1 轮
+                _turnMoveBonus[caster.Id] = _turnMoveBonus.GetValueOrDefault(caster.Id) + 3;
+                return true;
+
+            case 20027: // 符卡-福：回复 2 血 + 本回合自身出牌数 +1
+                applyHeal(th != null && th.TeamId == hero.TeamId ? targetPlayer : caster, 2);
+                GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
+                return true;
+
+            case 20028: // 符卡-祸 (PVP)
+            case 20029: // 符卡-祸 (PVE)
+                if (targetPlayer != null && targetPlayer.Id != caster.Id)
+                {
+                    applyDamage(targetPlayer, 1);
+                }
+                return true;
+
+            case 20030: // 活体书页 (PVP)：2 伤害 + 1 层标记
+            case 20031: // 活体书页 (PVE)：2 伤害 + 1 层标记，标记 >= 3 时本回合出牌数 +1
+                if (targetPlayer != null && targetPlayer.Id != caster.Id)
+                {
+                    applyDamage(targetPlayer, 2);
+                    int marks = AddMarkStacksLocked(targetPlayer, 1, effects);
+                    if (req.CardId == 20031 && marks >= 3)
+                    {
+                        GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
+                    }
+                }
+                return true;
+
+            case 20032: // 命运的指引：1~6 自选步数 + 主动技能 CD -1 + 出牌数 +1
+                waitingFollowup = true;
+                ReduceHeroSkillCdLocked(caster, 1, effects);
+                GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
+                return true;
+
+            case 20033: // 强化拒止：放置路障并赋予踩中者下次移动 +2
+            {
+                int targetNode = req.TargetNodeIds.Count > 0 ? req.TargetNodeIds[0] : hero.NodeId;
+                if (_board.GetNode(targetNode) != null)
+                {
+                    PlaceLandTrapLocked(caster, targetNode, summonId: 2101);
+                }
+                return true;
+            }
+
+            case 21009: // 高升炮：3 伤害 + 移除目标防护/金鳞并禁反击
+                if (targetPlayer != null && targetPlayer.Id != caster.Id)
+                {
+                    applyDamage(targetPlayer, 3);
+                    if (th != null)
+                    {
+                        th.CanCounter = false;
+                        effects.Add(new HeroAttrEffect { PlayerId = targetPlayer.Id, CanCounter = new HeroCounterChangeS2C { PlayerId = targetPlayer.Id, CanCounter = false } });
+                    }
+                }
+                return true;
+
+            case 21010: // 是他干的：友方受到 1 伤并施加问题学生，自身 +3 星币
+                if (targetPlayer != null)
+                {
+                    applyDamage(targetPlayer, 1);
+                    AddCrimeStacksLocked(targetPlayer, 1, effects);
+                }
+                {
+                    int ori = hero.Gold;
+                    hero.Gold += 3;
+                    effects.Add(new HeroAttrEffect { PlayerId = caster.Id, Gold = new HeroGoldChangeS2C { PlayerId = caster.Id, ChangeGold = 3, OriGold = ori, CurrGold = hero.Gold } });
+                }
+                return true;
+
+            case 21014: // 支援口香糖：回复 2 血，移除改造，自身本回合出牌数 +1
+            {
+                var t = targetPlayer ?? caster;
+                applyHeal(t, 2);
+                RemoveBuffByIdLocked(t, 102001, effects);
+                GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
+                return true;
+            }
+
+            case 21015: // 能量补充棒：攻击 +3、移速 +2 持续 2 回合
+            {
+                var t = targetPlayer ?? caster;
+                applyTimedAtkDef(t, +3, 0, 2);
+                _turnMoveBonus[t.Id] = _turnMoveBonus.GetValueOrDefault(t.Id) + 2;
+                return true;
+            }
+
+            case 21016: // 大聪明软糖：目标抽 3 张牌并移除改造
+            {
+                var t = targetPlayer ?? caster;
+                DrawCardsAllowOverflowLocked(t, 3);
+                effects.Add(BuildCardChangeEffect(t.Id, t.Hero));
+                RemoveBuffByIdLocked(t, 102001, effects);
+                return true;
+            }
+
+            case 21017: // 古怪的附灵物：给手牌添 1 张释放赤魂 (21019) 并回 1 血
+                hero.Cards.Add(CreateCardInfo(21019));
+                effects.Add(BuildCardChangeEffect(caster.Id, hero));
+                applyHeal(caster, 1);
+                return true;
+
+            case 21018: // 释放青魂：指定怪物，降低怪物攻防各 3 点并立即开战
+                if (targetPlayer != null && IsMonsterActor(targetPlayer) && targetPlayer.Hero.Hp > 0)
+                {
+                    targetPlayer.Hero.Attack = Math.Max(0, targetPlayer.Hero.Attack - 3);
+                    targetPlayer.Hero.Defense = Math.Max(0, targetPlayer.Hero.Defense - 3);
+                    effects.Add(new HeroAttrEffect { PlayerId = targetPlayer.Id, Atk = new HeroAtkChangeS2C { PlayerId = targetPlayer.Id, CurrAtk = targetPlayer.Hero.Attack } });
+                    effects.Add(new HeroAttrEffect { PlayerId = targetPlayer.Id, Def = new HeroDefChangeS2C { PlayerId = targetPlayer.Id, CurrDef = targetPlayer.Hero.Defense } });
+                    startQuickFight = true;
+                    quickFightMonster = targetPlayer;
+                }
+                return true;
+
+            case 21019: // 释放赤魂：自身 -1 血，对怪物造成 3 伤害（每移除 1 个诅咒/毒额外打 1 次）
+                applyDamage(caster, 1);
+                if (targetPlayer != null && targetPlayer.Id != caster.Id)
+                {
+                    int hits = 1;
+                    if (RemoveBuffByIdLocked(caster, 10081102, effects)) hits++;
+                    if (RemoveBuffByIdLocked(caster, 10091202, effects)) hits++;
+                    for (int i = 0; i < hits; i++) applyDamage(targetPlayer, 3);
+                }
+                return true;
+
+            case 21020: // 彩羽：传送到目标格并回复 3 血
+            {
+                int dest = req.TargetNodeIds.Count > 0 ? req.TargetNodeIds[0] : hero.NodeId;
+                if (_board.GetNode(dest) != null) teleportToNode(caster, dest);
+                applyHeal(caster, 3);
+                return true;
+            }
+
+            case 21021: // 振作起来：全队恢复 2 血 + 抽 1 牌
+                foreach (var p in Room.Players.Where(x => x.Hero != null && x.Hero.Hp > 0))
+                {
+                    applyHeal(p, 2);
+                    if (p.Hero.Cards.Count < handLimit)
+                    {
+                        int beforeCnt = p.Hero.Cards.Count;
+                        DrawCardsIntoHero(p.Hero, 1, null);
+                        effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
+                        if (p.Id != caster.Id && p.Hero.Cards.Count > beforeCnt)
+                        {
+                            int drawnId = p.Hero.Cards[p.Hero.Cards.Count - 1].CardId;
+                            OnHero308GrantedCardToOtherLocked(caster, p, drawnId, effects);
+                        }
+                    }
+                }
+                return true;
+
+            case 21023: // 吉星高照：出牌数 +8、+888 星币、永久攻击 +8、全体满血
+            {
+                GrantExtraCardPlayThisTurnLocked(caster, 8, effects);
+                int ori = hero.Gold;
+                hero.Gold += 888;
+                hero.Attack += 8;
+                effects.Add(new HeroAttrEffect { PlayerId = caster.Id, Gold = new HeroGoldChangeS2C { PlayerId = caster.Id, ChangeGold = 888, OriGold = ori, CurrGold = hero.Gold } });
+                effects.Add(new HeroAttrEffect { PlayerId = caster.Id, Atk = new HeroAtkChangeS2C { PlayerId = caster.Id, CurrAtk = hero.Attack } });
+                foreach (var p in Room.Players.Where(x => x.Hero != null && x.Hero.Hp > 0)) applyHeal(p, 88);
+                return true;
+            }
+
+            case 21024: // 人机交融：目标回复 1 血/心智 + 自身出牌数 +1
+                applyHeal(targetPlayer ?? caster, 1);
+                GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
+                return true;
+
+            case 21025: // 罪证嫌疑：塞给友方 1 张罪证嫌疑
+                if (targetPlayer != null && targetPlayer.Hero != null)
+                {
+                    targetPlayer.Hero.Cards.Add(CreateCardInfo(21025));
+                    effects.Add(BuildCardChangeEffect(targetPlayer.Id, targetPlayer.Hero));
+                    if (targetPlayer.Id != caster.Id)
+                    {
+                        OnHero308GrantedCardToOtherLocked(caster, targetPlayer, 21025, effects);
+                    }
+                }
+                return true;
+
+            case 21026: // 疾行菇 -> 变更为 MoveAgain(12)
+            case 21027: // 仙品杨桃 -> 变更为 FillingStation(2)
+            case 21028: // 芳香蜜桃 -> 变更为 Heal(20)
+            case 21029: // 招财树 -> 变更为 Pveshop(22)
+            case 21030: // 开花仙人球 -> 变更为 MonsterPursuit(21)
+            case 21031: // 电流蒲公英 -> 变更为 DrawCard(14)
+            {
+                int targetNodeId = req.TargetNodeIds.Count > 0 ? req.TargetNodeIds[0] : hero.NodeId;
+                var targetNode = _board.GetNode(targetNodeId);
+                if (targetNode != null)
+                {
+                    int newLandType = req.CardId switch
+                    {
+                        21026 => (int)LandType.MoveAgain,
+                        21027 => (int)LandType.FillingStation,
+                        21028 => (int)LandType.Heal,
+                        21029 => (int)LandType.Pveshop,
+                        21030 => (int)LandType.MonsterPursuit,
+                        _ => (int)LandType.DrawCard
+                    };
+                    int oldLandType = targetNode.LandType;
+                    targetNode.LandType = newLandType;
+                    _plantedLandNodeIds.Add(targetNode.Id);
+                    effects.Add(new HeroAttrEffect
+                    {
+                        PlayerId = caster.Id,
+                        LandTypeChange = new LandTypeChangeS2C
+                        {
+                            NodeId = targetNodeId,
+                            OldLandType = oldLandType,
+                            NewLandType = newLandType
+                        }
+                    });
+                    AdvanceNonKillMissionsLocked(MapMissionTarget.Types.Type.BuildBuilding, 1, caster.Id);
+                }
+                GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 回合结束时结算滞留在手牌中的诅咒卡（20028/20029 符卡-祸、21010 是他干的、21025 罪证嫌疑）。
+    /// </summary>
+    private async Task ResolveEndOfTurnCurseCardsLockedAsync(Player player)
+    {
+        if (player?.Hero == null || player.Hero.Hp <= 0) return;
+        var h = player.Hero;
+        var effects = new List<HeroAttrEffect>();
+        int curseDmg = 0;
+        bool cardsModified = false;
+
+        for (int i = h.Cards.Count - 1; i >= 0; i--)
+        {
+            int cid = h.Cards[i].CardId;
+            if (cid == 20028 || cid == 20029 || cid == 21010)
+            {
+                curseDmg += 1;
+            }
+            else if (cid == 21025)
+            {
+                h.Cards.RemoveAt(i);
+                cardsModified = true;
+                AddCrimeStacksLocked(player, 1, effects);
+            }
+        }
+
+        if (curseDmg > 0)
+        {
+            int actualCurseDmg = ApplyDirectDamageModsLocked(player, curseDmg, effects);
+            if (actualCurseDmg > 0)
+            {
+                int ori = h.Hp;
+                h.Hp = Math.Max(0, ori - actualCurseDmg);
+                effects.Add(new HeroAttrEffect
+                {
+                    PlayerId = player.Id,
+                    Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = h.Hp - ori, OriHp = ori, CurrHp = h.Hp, RealChangeHp = h.Hp - ori, RealHp = h.Hp, MaxHp = h.MaxHp }
+                });
+                if (h.Hp == 0) HandleHeroKilledLocked(null, player, effects);
+                else if (h.Hp < ori) TryTriggerDamagedPassiveLocked(player, effects);
+            }
+        }
+        if (cardsModified)
+        {
+            effects.Add(BuildCardChangeEffect(player.Id, h));
+        }
+
+        if (effects.Count > 0)
+        {
+            await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.RoundEnd, 0, effects);
+        }
+        if (h.Hp <= 0)
+        {
+            await CheckVictoryLockedAsync();
+        }
+    }
+
+    private void GrantExtraCardPlayThisTurnLocked(Player player, int extra, List<HeroAttrEffect> effects)
+    {
+        if (player?.Hero == null || extra <= 0) return;
+        player.Hero.UseCardMaxNum += extra;
+        effects.Add(new HeroAttrEffect
+        {
+            PlayerId = player.Id,
+            UseCardNum = new HeroUseCardNumChangeS2C
+            {
+                PlayerId = player.Id,
+                UseCardNum = _turnCardUsedCount.GetValueOrDefault(player.Id),
+                UseCardMaxNum = player.Hero.UseCardMaxNum
+            }
+        });
+    }
+
+    private void ReduceHeroSkillCdLocked(Player player, int delta, List<HeroAttrEffect> effects)
+    {
+        if (player?.Hero == null || delta <= 0) return;
+        bool changed = false;
+        foreach (int k in player.Hero.SkillCds.Keys.ToList())
+        {
+            if (player.Hero.SkillCds[k] > 0)
+            {
+                player.Hero.SkillCds[k] = Math.Max(0, player.Hero.SkillCds[k] - delta);
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            int activeSk = GetPlayerActiveSkillId(player);
+            int curCd = activeSk > 0 ? player.Hero.SkillCds.GetValueOrDefault(activeSk, 0) : (player.Hero.SkillCds.Count > 0 ? player.Hero.SkillCds.Values.First() : 0);
+            effects.Add(new HeroAttrEffect { PlayerId = player.Id, Cd = new HeroCdChangeS2C { PlayerId = player.Id, Cd = curCd } });
+        }
+    }
+
+    private bool RemoveBuffByIdLocked(Player target, int buffId, List<HeroAttrEffect> effects)
+    {
+        if (target?.Hero == null) return false;
+        var b = target.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == buffId);
+        if (b == null) return false;
+        target.Hero.Buffs.Remove(b.UniqueId);
+        effects.Add(new HeroAttrEffect
+        {
+            PlayerId = target.Id,
+            Buff = new HeroBuffChangeS2C { PlayerId = target.Id, Buff = b.Clone(), Op = HeroBuffChangeS2C.Types.Oper.Delete }
+        });
+        return true;
+    }
+
+    private void PlaceLandTrapLocked(Player caster, int targetNodeId, int summonId)
+    {
+        _ = PlaceLandTrapLockedAsync(targetNodeId, summonId, caster.Id);
+    }
+
+    private async Task PromptPostEffectCardNextActionLockedAsync(Player player)
+    {
+        if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null) return;
+        if (player.Hero.Hp <= 0)
+        {
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+        int used = _turnCardUsedCount.GetValueOrDefault(player.Id);
+        var nextCards = used < player.Hero.UseCardMaxNum ? GetUsableEffectCardIds(player.Hero) : new List<int>();
+        bool canStillUseSkill = CanUseActiveSkill(player);
+        if (nextCards.Count > 0 || canStillUseSkill)
+        {
+            await PromptUseEffectCardLockedAsync(player, nextCards, canStillUseSkill);
+        }
+        else
+        {
+            await PromptThrowDiceLockedAsync(player);
+        }
+    }
+
+    private async Task ExecuteEffectCardPayloadLockedAsync(Player caster, UseEffectCardC2S req)
+    {
+        await ResolveEffectCardLockedAsync(caster, req, skipQuickCardCheck: true);
+    }
+
+    private async Task BeginTurnActionAfterBombLockedAsync(Player player)
+    {
+        if (player.Hero.Hp <= 0)
+        {
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+        if (player.IsBot)
+        {
+            _ = RunDelayedAsync(1200, () => ExecuteBotTurnAsync(player.Id));
+        }
+        else
+        {
+            await PromptPostEffectCardNextActionLockedAsync(player);
+        }
+    }
+}
