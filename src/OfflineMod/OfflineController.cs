@@ -57,7 +57,7 @@ public sealed class OfflineController : ModBase
     };
 
     public override string Name => "离线单机模式重定向";
-    public override string Version => "1.0.0";
+    public override string Version => "1.0.7";
     public override string Author => "AstralParty-Offline";
     public override string Description => "将游戏服务器重定向至本地离线服务端，跳过官服 SDK 校验并自动导出静态配置表。";
 
@@ -106,7 +106,7 @@ public sealed class OfflineController : ModBase
 
         if (string.Equals(_lastSceneName, "Login", StringComparison.OrdinalIgnoreCase))
         {
-            _noticeClosed = false;
+            _noticeVisible = false;
             _loginHooked = false;
             _autoLoginTriggered = false;
             _connecting = false;
@@ -139,6 +139,16 @@ public sealed class OfflineController : ModBase
             // Only dismiss these overlays on loopback. Never click login or accept terms.
             if (_serverIp == "127.0.0.1" && _autoLogin && (!_autoLoginTriggered || now < _loginSceneEnteredTime + 45f))
                 try { HideOnlineOverlays(); } catch (Exception ex) { Log.Warn("离线界面清理失败: " + ex.Message); }
+            if (_serverIp == "127.0.0.1" && SimpleSingletonProvider<UIManager>.hasInstance &&
+                SimpleSingletonProvider<UIManager>.inst.currentPanel is LoginPanel)
+            {
+                try { _noticeVisible = LoginNotice.Refresh(); }
+                catch (Exception ex)
+                {
+                    _noticeVisible = false;
+                    Log.Warn("离线公告显示失败 " + ex.Message);
+                }
+            }
             TryPatchLoginScene(now);
             RouteLocalRooms(now);
         }
@@ -207,7 +217,7 @@ public sealed class OfflineController : ModBase
         "SelectLoginCanvas(Clone)", "SelectLoginCanvas", "BulletinCanvas(Clone)", "BulletinCanvas"
     };
 
-    private bool _noticeClosed;
+    private bool _noticeVisible;
     private void HideOnlineOverlays()
     {
         foreach (var name in OnlineOverlays)
@@ -216,18 +226,6 @@ public sealed class OfflineController : ModBase
             if (view == null || !view.activeInHierarchy) continue;
             view.SetActive(false);
             Log.Info("已关闭在线界面 " + name);
-        }
-        if (_noticeClosed || !SimpleSingletonProvider<UIManager>.hasInstance ||
-            SimpleSingletonProvider<UIManager>.inst.currentPanel is not LoginPanel) return;
-        foreach (var item in UnityEngine.Object.FindObjectsOfType(typeof(MonoBehaviour)))
-        {
-            if (item == null || item.GetType().Name != "UGUINoticeWindow") continue;
-            var view = (Component)item;
-            if (!view.gameObject.activeInHierarchy) continue;
-            view.gameObject.SendMessage("CloseWindow", SendMessageOptions.DontRequireReceiver);
-            _noticeClosed = true;
-            Log.Info("已关闭离线启动时的空白公告");
-            break;
         }
     }
 
@@ -306,7 +304,7 @@ public sealed class OfflineController : ModBase
             }
 
             // 如果启用自动登录且配置表已就绪，延迟 1.2 秒后自动发起一次本地登录
-            if (_autoLogin && !_autoLoginTriggered && StaticConfigure.Character != null)
+            if (_autoLogin && !_noticeVisible && !_autoLoginTriggered && StaticConfigure.Character != null)
             {
                 if (_loginSceneEnteredTime < 0f) _loginSceneEnteredTime = now;
                 if (now - _loginSceneEnteredTime >= 1.2f)

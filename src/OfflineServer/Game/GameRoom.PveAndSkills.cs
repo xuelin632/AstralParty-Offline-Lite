@@ -399,6 +399,8 @@ public sealed partial class GameRoom
     private void InitPveMissionsAndMonstersLocked()
     {
         Room.Monsters.Clear();
+        ResetFestival();
+        ResetWaveBranches();
         Room.MapMissions.Clear();
         _pendingMissionIds.Clear();
         _monsterTurnQueue.Clear();
@@ -465,10 +467,13 @@ public sealed partial class GameRoom
                 .Select(m => m.Id));
         }
 
-        int activeLimit = Room.MapId is 82007 or 82017 ? missionIds.Count : 2;
+        int activeLimit = Room.MapId is 82007 or 82008 or 82013 or 82014 or 82015 or 82017 || AcademyElection
+            ? missionIds.Count : 2;
         var builtMissions = new List<(int Id, MapMission Mission, bool IsKillMonster)>();
         foreach (int mid in missionIds)
         {
+            if (Room.MapId is 82013 or 82015 && _configs.PVEMission.InfoDict.TryGetValue(mid, out var branch)
+                && branch.PveMissionTriggerType == PVEMissionTriggerType.VoteResult) continue;
             var mm = BuildMapMissionFromConfig(mid);
             if (mm == null) continue;
             bool isKillMon = mm.Targets.Any(t => t.TargetType == MapMissionTarget.Types.Type.KillMonster && t.TargetId.Count > 0);
@@ -491,6 +496,7 @@ public sealed partial class GameRoom
 
         // 2. 初始化开局地图怪物（严格按本图当前难度的进度 1 官方事件刷怪，绝不私自刷出小偷）
         SpawnInitialPveMonstersLocked(diffItem);
+        PlaceWaveObjects();
 
         Console.WriteLine($"[PVE] 初始化完成: MapId={Room.MapId}, Progress={Room.GameProgress}/{_pveProgressLimit}(MaxReached={Room.GameMaxProgress}), BossAwakened={_bossAwakened}, 初始怪物={Room.Monsters.Count}只, 初始任务={Room.MapMissions.Count}条(待触发={_pendingMissionIds.Count})");
     }
@@ -742,7 +748,7 @@ public sealed partial class GameRoom
         if (IsLibrary82016Room) InitLibrary82016MonsterSpawnStateLocked(monster);
         Room.Monsters.Add(monster);
         Console.WriteLine($"[PVE/怪物格] {player.Nick} 踩中怪物格 {node.Id}，刷出 {monster.Nick}(Cfg={monId}, HP={monster.Hero.Hp}, ATK={monster.Hero.Attack}, DEF={monster.Hero.Defense}) @ 格子 {spawnNodeId}");
-        await _sink.SendPushAsync(CmdIds.MonsterRefreshS2C, new MonsterRefreshS2C { Monster = monster });
+        await PublishMonsterSpawnLockedAsync(monster);
 
         if (spawnNodeId == node.Id && player.Hero != null && player.Hero.Hp > 0)
         {
@@ -825,7 +831,24 @@ public sealed partial class GameRoom
             MonsterType = protoMonsterType,
             MonsterIndex = _monsterIndexSeq++
         };
-        if (fronts.Length > 0) hero.FrontNodeIds.Add(fronts[Random.Shared.Next(fronts.Length)]);
+        if (Room.MapId == 82008) InitFestivalSpirit(hero);
+        int[] scripted = (Room.MapId, mon.Id, nodeId) switch
+        {
+            (82014,1037,22) => new[] { 23,21 },
+            (82015,1043,20) => new[] { 32 },
+            (82015,1043,19) => new[] { 31 },
+            (82016,1067,29) => new[] { 30 },
+            (82016,1068,26) => new[] { 25 },
+            (82016,1068,9) => new[] { 10 },
+            (82017,1071,4) => new[] { 5 },
+            (82017,1073,38) when _triggeredProgressEvents.Contains(32132) && !_inMonsterPhase => new[] { 39 },
+            (83001,1061,8) => new[] { 7 },
+            (83003,1065,0) => new[] { 1 },
+            _ => Array.Empty<int>()
+        };
+        hero.FrontNodeIds.AddRange(scripted.Where(fronts.Contains));
+        if (hero.FrontNodeIds.Count == 0 && fronts.Length > 0)
+            hero.FrontNodeIds.Add(fronts[Random.Shared.Next(fronts.Length)]);
 
         return new Player
         {
@@ -874,12 +897,22 @@ public sealed partial class GameRoom
         var diffItem = _configs.GetMapDifficultyItem(Room.MapId, Room.MapDifficultyId, Room.Difficulty);
         if (diffItem == null) return;
 
-        var due = diffItem.ProgressEvents
-            .Where(id => !_triggeredProgressEvents.Contains(id) && _configs.MapEvent.InfoDict.ContainsKey(id))
-            .Select(id => _configs.MapEvent.InfoDict[id])
-            .Where(e => e.Triggerparams.Count == 1 && e.Triggerparams[0] > prevProgress && e.Triggerparams[0] <= newProgress)
-            .OrderBy(e => e.Triggerparams[0]);
-        foreach (var e in due) await RunWaveEventLockedAsync(e.Id);
+        var events = Room.MapEventIds.Count > 0 ? Room.MapEventIds.ToArray() : diffItem.ProgressEvents.ToArray();
+        // Resolve crossed steps in order, including waves anchored to another event.
+        for (int step = prevProgress + 1; step <= newProgress; step++)
+        {
+            foreach (int id in events)
+            {
+                if (_triggeredProgressEvents.Contains(id) || !_configs.MapEvent.InfoDict.TryGetValue(id, out var e)) continue;
+                var p = e.Triggerparams;
+                if (p.Count == 1 && p[0] == step ||
+                    p.Count == 2 && _waveStart.TryGetValue(p[0], out int start) && step == start + p[1])
+                {
+                    await RunWaveEventLockedAsync(id);
+                    _waveStart[id] = step;
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -943,7 +976,7 @@ public sealed partial class GameRoom
         }
 
         // 兜底：若进度条已满且地图进度事件未召唤 Boss，则自动召唤本图 Boss
-        if (!_bossSpawned && limit > 0 && Room.GameProgress >= limit)
+        if (!_bossSpawned && limit > 0 && Room.GameProgress >= limit && Room.MapId is not (82012 or 82013 or 82015))
         {
             var diffItem = _configs.GetMapDifficultyItem(Room.MapId, Room.MapDifficultyId, Room.Difficulty);
             int bossId = PickBossMonsterId(diffItem);
@@ -969,6 +1002,8 @@ public sealed partial class GameRoom
     {
         if (!IsPveRoom || monster?.Hero == null) return;
 
+        if (Room.MapId is 82012 or 82013 or 82014 or 82015 && !_waveDefeats.Add(monster.Id)) return;
+        await OnBranchDefeatAsync(killer, monster);
         int cfgId = monster.Hero.HeroId;
         bool isBoss = monster.Hero.MonsterType == Hero.Types.MonsterType.PveBoss ||
                       monster.Hero.MonsterType == Hero.Types.MonsterType.Boss;
@@ -983,6 +1018,8 @@ public sealed partial class GameRoom
 
         // 0. 角色 PVE 击倒怪物专属被动与突破结算（Z3000 109 / 蓝海晴 114）
         var killPassiveEffects = new List<HeroAttrEffect>();
+        // Also handle direct skill deaths that skip the battle payout.
+        FestivalDefeat(killer, monster, killPassiveEffects);
         // 0.1 Z3000(109)：PVE 被动 10912 击倒怪物主动技 CD -2；突破 10901 每击倒 2 只怪物永久攻击力 +1
         if (killer?.Hero != null && !IsMonsterActor(killer) && killer.Hero.HeroId == 109)
         {
@@ -1049,7 +1086,7 @@ public sealed partial class GameRoom
 
             mm.LastProgressPlayerId = killer?.Id ?? 0;
             bool allDone = mm.Targets.All(t => t.TargetNum <= 0);
-            if (allDone)
+            if (allDone && Room.MapId != 82008)
             {
                 mm.MissionState = MapMission.Types.State.Complete;
                 newlyCompleted.Add(mm);
@@ -1118,6 +1155,7 @@ public sealed partial class GameRoom
             ? GetLibrary82016MonsterTurnOrderLocked()
             : Room.Monsters
                 .Where(m => m.Hero != null && m.Hero.Hp > 0)
+                .Where(m => !IsBranchAlly(m))
                 .Where(m => _bossAwakened || m.Hero.MonsterType != Hero.Types.MonsterType.PveBoss)
                 .OrderBy(m => m.Hero.ActionWeight)
                 .ThenBy(m => m.Hero.MonsterIndex)
@@ -1168,6 +1206,8 @@ public sealed partial class GameRoom
             }
 
             _actingMonsterId = monster.Id;
+            if (Room.MapId == 82014 && monster.Hero.HeroId == 1033)
+                await ReviveCreationAsync(monster);
             // 行动前先检查并释放 Boss/精英怪物真实主动技能
             await TryCastMonsterActiveSkillLockedAsync(monster);
             if (await CheckVictoryLockedAsync())
@@ -1302,6 +1342,8 @@ public sealed partial class GameRoom
 
     private async Task BeginNextRoundLockedAsync()
     {
+        if (await OfferFestivalRewardsLockedAsync()) return;
+        if (await OfferBranchVoteAsync()) return;
         await TickRoundEventsLockedAsync();
         Room.Round++;
         if (Room.Round > 50)
@@ -1525,6 +1567,12 @@ public sealed partial class GameRoom
         void HealActor(Player target, int amount)
         {
             if (target?.Hero == null || amount <= 0) return;
+            if (IsPveRoom && target.Hero.Hp > 0)
+            {
+                HealWithOverflowLocked(target, amount, effects);
+                SyncPaparaLowHpPassiveLocked(target, effects);
+                return;
+            }
             if (!IsPveRoom && target.Hero.HeroId == 110) amount += 2; // 潘大猛被动：所有回血 +2
             int ori = target.Hero.Hp;
             int newHp = Math.Min(target.Hero.MaxHp, ori + amount);
@@ -2375,9 +2423,7 @@ public sealed partial class GameRoom
                     var ally = selectedTargets.FirstOrDefault(t => t.Id != caster.Id && t.Hero.Hp > 0
                         && !IsMonsterActor(t) && t.Hero.TeamId == hero.TeamId);
                     if (ally == null) break;
-                    StartDorothyVisit(caster, ally, effects);
-                    HealActor(caster, 1);
-                    HealActor(ally, 1);
+                    await StartDorothyVisitLockedAsync(caster, ally, effects);
                 }
                 else
                 {
@@ -2717,7 +2763,9 @@ public sealed partial class GameRoom
             int healAmt = !IsPveRoom && hero.HeroId == 110 ? hot.HealPerTurn + 2 : hot.HealPerTurn;
             int oriHp = hero.Hp;
             hero.Hp = Math.Min(hero.MaxHp, oriHp + healAmt);
-            if (hero.Hp > oriHp)
+            if (IsPveRoom && hero.HeroId == 304 && hero.Hp == oriHp)
+                HealWithOverflowLocked(player, healAmt, effects);
+            else if (hero.Hp > oriHp)
             {
                 effects.Add(new HeroAttrEffect
                 {
@@ -3437,6 +3485,11 @@ public sealed partial class GameRoom
                 case 30008: // 天使降临：所有角色恢复 2 点生命值
                     foreach (var p in alivePlayers)
                     {
+                        if (IsPveRoom && p.Hero.HeroId == 304)
+                        {
+                            HealWithOverflowLocked(p, 2, effects);
+                            continue;
+                        }
                         int heal = !IsPveRoom && p.Hero.HeroId == 110 ? 4 : 2;
                         int ori = p.Hero.Hp;
                         p.Hero.Hp = Math.Min(p.Hero.MaxHp, ori + heal);
@@ -4027,6 +4080,7 @@ public sealed partial class GameRoom
                         Reroll = new HeroReRollChangeS2C { PlayerId = playerId, ReRollNum = hero.ReRollNum }
                     }
                 });
+                if (_festivalRelicTier > 0 && await PromptFestivalRelicLockedAsync(player, _festivalRelicTier, prevOffers)) return;
                 if (await TryHandleLibrary82016MissionRelicRerollLockedAsync(player, prevOffers)) return;
                 await PushRelicSelectionPromptLockedAsync(player, _currentRelicForUpgradeStar, prevOffers);
                 return;
@@ -4055,6 +4109,13 @@ public sealed partial class GameRoom
             {
                 _loopSelection = null;
                 await PromptAfterTurnEffectsAsync(player);
+                return;
+            }
+            if (_festivalRelicTier > 0)
+            {
+                _festivalRelicTier = 0;
+                _pending = null;
+                await BeginNextRoundLockedAsync();
                 return;
             }
             if (await TryHandleLibrary82016PostSelectRelicLockedAsync(player, picked)) return;

@@ -79,6 +79,214 @@ internal static partial class Program
                     ((int)LandType.Monster) and not ((int)LandType.MonsterPursuit)), "Ordinary tiles never selected");
                 break;
             }
+            case "SpiritLinks":
+            {
+                Init(82008);
+                var festivalBoss = room.Monsters.Single(x => x.Hero.HeroId == 1011);
+                Require(!Get<bool>(g, "_bossAwakened"), "Boss awake at start");
+                await Advance(5);
+                Require(Get<bool>(g, "_bossAwakened"), "Boss stayed asleep");
+                var sword = room.Monsters.Single(x => x.Hero.HeroId == 1009);
+                var spear = room.Monsters.Single(x => x.Hero.HeroId == 1010);
+                Require(B(sword).Contains(10091101) && B(sword).Contains(10091201) && B(spear).Contains(10101101)
+                    && B(room.Monsters.Single(x => x.Hero.HeroId == 1008)).Contains(10081101), "Missing spawn passives");
+                Require(festivalBoss.Hero.Attack == 7 && festivalBoss.Hero.Defense == 4, "Wave six aura");
+                var extra = (Player)Invoke(g, "CreateMonsterActor", 1010, 35);
+                room.Monsters.Add(extra);
+                await Call(g, "PublishMonsterSpawnLockedAsync", extra);
+                Require(festivalBoss.Hero.Attack == 9 && B(festivalBoss).Count(id => id == 10101102) == 2, "Stacked halberds");
+                Require(extra.Hero.Attack == 8 && extra.Hero.Defense == 9, "Late spawn growth");
+                spear.Hero.Hp = 0;
+                Invoke(g, "HandleHeroKilledLocked", p, spear, new List<HeroAttrEffect>());
+                await Call(g, "OnMonsterKilledInPveLockedAsync", p, spear);
+                Require(festivalBoss.Hero.Hp == 216 && festivalBoss.Hero.Attack == 7 && B(festivalBoss).Count(id => id == 10101102) == 1,
+                    "One defeat must remove exactly one link and 24 HP");
+                break;
+            }
+            case "SpiritAbsorb":
+            {
+                Init(82008);
+                await Advance(5);
+                var festivalBoss = room.Monsters.Single(x => x.Hero.HeroId == 1011);
+                var spear = room.Monsters.Single(x => x.Hero.HeroId == 1010);
+                spear.Hero.Hp = 0;
+                await Call(g, "OnMonsterKilledInPveLockedAsync", p, spear);
+                festivalBoss.Hero.Hp = 133;
+                Require(festivalBoss.Hero.Attack == 5 && festivalBoss.Hero.Defense == 4, "Before absorption");
+                int start = f.Sink.Pushes.Length;
+                await Advance(4);
+                var hp = f.Sink.Pushes.Skip(start).OfType<UpdateHeroAttrS2C>().SelectMany(x => x.EffectDatas)
+                    .Where(e => e.PlayerId == festivalBoss.Id && e.Hp != null).Select(e => e.Hp.CurrHp);
+                Require(hp.SequenceEqual(new[] { 109, 145 }), "Recorded round ten HP sequence");
+                Require(room.Monsters.Where(x => x.Hero.HeroId is 1009 or 1010).All(x => x.Hero.Hp == 0), "Spirit still alive");
+                Require(festivalBoss.Hero.Hp == 145 && festivalBoss.Hero.Attack == 8 && festivalBoss.Hero.Defense == 5 &&
+                    !B(festivalBoss).Contains(10091102), "Wrong round ten boss stats");
+                var red = (Player)Invoke(g, "CreateMonsterActor", 1008, 1);
+                Require(red.Hero.Attack == 9 && red.Hero.Defense == 9, "Late red spirit growth");
+                await Call(g, "RunWaveEventLockedAsync", 32026);
+                Require(festivalBoss.Hero.Hp == 145 && festivalBoss.Hero.Attack == 8, "Event applied twice");
+                break;
+            }
+            case "SpiritExtreme":
+            {
+                Init(82008, difficulty: 4);
+                await Advance(5);
+                var festivalBoss = room.Monsters.Single(x => x.Hero.HeroId == 1011);
+                var live = room.Monsters.Where(x => x.Hero.HeroId is 1009 or 1010).ToArray();
+                int atk = festivalBoss.Hero.Attack, def = festivalBoss.Hero.Defense;
+                festivalBoss.Hero.Hp = 120;
+                await Advance(4);
+                Require(live.Length == 3 && live.All(x => x.Hero.Hp > 0), "Extreme should keep spirits alive");
+                Require(festivalBoss.Hero.Hp == 120 + live.Length * (festivalBoss.Hero.MaxHp * 5 / 100)
+                    && festivalBoss.Hero.Attack == atk + 5 && festivalBoss.Hero.Defense == def + 5, "Extreme event parameters");
+                break;
+            }
+
+
+            case "ExtremeStats":
+            {
+                Init(82008, difficulty: 4);
+                Positions((1011, 48), (1007, 58), (1007, 32), (1007, 50), (1008, 8));
+                Require(room.MapMissions.Count == 4 && Get<int>(g, "_pveProgressLimit") == 17, "Extreme objectives");
+                foreach (var (config, blood, atk, def) in new[] { (1011,444,4,1), (1007,12,5,0), (1008,6,6,6),
+                    (1009,33,5,2), (1010,15,9,10), (1041,66,8,5), (1042,44,11,11) })
+                {
+                    var unit = (Player)Invoke(g, "CreateMonsterActor", config, 0);
+                    Require((unit.Hero.MaxHp, unit.Hero.Attack, unit.Hero.Defense) == (blood,atk,def), "Wrong base stats " + config);
+                }
+                await Advance(2);
+                Positions((1007,25), (1008,15), (1009,1));
+                await Advance(3);
+                Positions((1007, 6), (1008, 34), (1009, 60), (1010, 55));
+                await Advance(5);
+                Positions((1009,55), (1010,60));
+                await Advance(3);
+                Positions((1009, 63), (1010, 52));
+                Require(room.MonsterAtkAdd == 5 && room.MonsterDefAdd == 5, "Late growth");
+                break;
+            }
+            case "ExtremeSoul":
+            {
+                foreach (bool swords in new[] { true, false })
+                {
+                    Init(82008, difficulty: 4);
+                    p.Hero.Cards.Clear();
+                    var owner = room.Monsters.Single(x => x.Hero.HeroId == 1011);
+                    foreach (int cfg in swords ? new[] {1009,1009,1010} : new[] {1010,1010,1009})
+                    {
+                        var m = (Player)Invoke(g, "CreateMonsterActor", cfg, 4);
+                        room.Monsters.Add(m);
+                        await Call(g, "PublishMonsterSpawnLockedAsync", m);
+                        m.Hero.Hp = 0;
+                        Invoke(g, "HandleHeroKilledLocked", p, m, new List<HeroAttrEffect>());
+                        await Call(g, "OnMonsterKilledInPveLockedAsync", p, m);
+                    }
+                    Require(Cards(p).Count(i => i == 21017) == 3 && Count(1041) + Count(1042) == 0, "Reward once per kill");
+                    Require(Buff(owner, 10111202) == (swords ? 14 : 25), "Three spirit slots");
+                    await Call(g, "FestivalRoundStartLockedAsync");
+                    var advanced = room.Monsters.Last();
+                    Require(advanced.Hero.HeroId == (swords ? 1041 : 1042) && Buff(owner,10111202) == 0, "Majority and reset");
+                    int before = owner.Hero.Hp;
+                    advanced.Hero.Hp = 0;
+                    await Call(g, "OnMonsterKilledInPveLockedAsync", p, advanced);
+                    Require(owner.Hero.Hp == before - 44 && Cards(p).Count(i => i == 21017) == 3, "Advanced spirit death");
+                }
+                break;
+            }
+            case "ExtremeMission":
+            {
+                Init(82008, difficulty: 4);
+                var ally = Add(f, 102, 48);
+                ally.IsBot = true;
+                await Advance(5);
+                foreach (var m in room.Monsters.Where(x => x.Hero.HeroId == 1009).ToList())
+                {
+                    m.Hero.Hp = 0;
+                    await Call(g, "OnMonsterKilledInPveLockedAsync", p, m);
+                }
+                Require(Cards(p).Count(i => i == 21017) == 2 && !Cards(ally).Contains(21017), "Personal reward");
+                int oldRound = room.Round;
+                await Call(g, "BeginNextRoundLockedAsync");
+                Require(room.Round == oldRound && Get<int>(g, "_festivalRelicTier") == 2, "Reward selection");
+                Require(Cards(p).Count(i => i == 21017) == 3 && Cards(ally).Contains(21017), "Team reward");
+                p.Hero.ReRollNum = 1;
+                await g.HandleSelectRelicAsync(1, new SelectRelicC2S { IsReroll = true }, p.Id);
+                Require(room.Round == oldRound && Get<int>(g, "_festivalRelicTier") == 2, "Reroll kept reward tier");
+                await g.HandleSelectRelicAsync(2, new SelectRelicC2S { Idx = 0 }, p.Id);
+                Require(room.Round == oldRound + 1 && Get<int>(g, "_festivalRelicTier") == 0, "Resume after reward");
+                foreach (int cfg in new[] { 1010,1009,1010,1042 })
+                {
+                    var victim = (Player)Invoke(g, "CreateMonsterActor", cfg, 10);
+                    room.Monsters.Add(victim);
+                    victim.Hero.Hp = 0;
+                    await Call(g, "OnMonsterKilledInPveLockedAsync", p, victim);
+                }
+                int previous = room.GameProgress;
+                await Call(g, "BeginNextRoundLockedAsync");
+                Require(Get<int>(g, "_festivalRelicTier") == 2, "Elite mission");
+                await g.HandleSelectRelicAsync(3, new SelectRelicC2S { Idx = 0 }, p.Id);
+                Require(Get<int>(g, "_festivalRelicTier") == 3 && room.GameProgress == previous - 1,
+                    "Five mixed kills reduce progress exactly once, before advancing");
+                await g.HandleSelectRelicAsync(4, new SelectRelicC2S { Idx = 0 }, p.Id);
+                Require(room.Round == oldRound + 2 && Get<int>(g, "_festivalRelicTier") == 0, "Two rewards, one round");
+                break;
+            }
+            case "ExtremeBlue":
+            {
+                Init(82008, difficulty: 4);
+                var target = room.Monsters.Single(x => x.Hero.HeroId == 1008);
+                Card(f, p, 21017);
+                await g.HandleUseEffectCardAsync(1, new UseEffectCardC2S { CardId = 21017, TargetIds = {target.Id}, UseSelectCardIndex = 1 }, p.Id);
+                var strike = f.Sink.Pushes.OfType<BattleS2C>().Last().Battle;
+                Require(strike.Attacker.InitAtk == 3 && target.Hero.Attack == 6 && target.Hero.Defense == 6, "Monster strikes with -3");
+                await Call(g, "StartFightLockedAsync", p, target, true, false, 0);
+                Require(f.Sink.Pushes.OfType<BattleS2C>().Last().Battle.Defender.InitDef == 3, "Counter with -3 defense");
+                Invoke(g, "EndFestivalBattle", p, target, new List<HeroAttrEffect>());
+                Require(Get<long>(g, "_blueSoulAttacker") == 0 && !Cards(p).Contains(21017), "Challenge ended");
+                break;
+            }
+            case "ExtremeRed":
+            {
+                Init(82008, difficulty: 4);
+                var target = room.Monsters.Single(x => x.Hero.HeroId == 1011);
+                p.Hero.NodeId = 0;
+                Card(f, p, 21017);
+                var req = new UseEffectCardC2S { CardId = 21017, TargetIds = {target.Id}, UseSelectCardIndex = 2 };
+                await g.HandleUseEffectCardAsync(1, req, p.Id);
+                Require(Cards(p).Contains(21017) && p.Hero.Hp == 10, "Range check before consumption");
+                p.Hero.NodeId = 49;
+                Seed(f, 10081102, 1);
+                Seed(f, 10091202, 1);
+                await g.HandleUseEffectCardAsync(2, req, p.Id);
+                Require(p.Hero.Hp == 9 && target.Hero.Hp == 435 && !Cards(p).Contains(21017) &&
+                    !B(p).Contains(10081102) && !B(p).Contains(10091202), "Red deals 3x3, removes both statuses");
+                break;
+            }
+            case "ExtremeElite":
+            {
+                Init(82008, difficulty: 4);
+                var owner = room.Monsters.Single(x => x.Hero.HeroId == 1011);
+                owner.Hero.Hp = 300;
+                var war = (Player)Invoke(g, "CreateMonsterActor", 1041, 1);
+                var poison = (Player)Invoke(g, "CreateMonsterActor", 1042, 2);
+                room.Monsters.Add(war);
+                room.Monsters.Add(poison);
+                p.Hero.NodeId = 1;
+                await Call(g, "FestivalRoundStartLockedAsync");
+                Require(Buff(p, 10081102) == 1, "Poison aura");
+                var fx = new List<HeroAttrEffect>();
+                Invoke(g,"PutHeroStatus",war,10410101,104101,4,0,fx,buff_source.Types.source.Skill);
+                await Call(g, "TryCastMonsterActiveSkillLockedAsync", war);
+                Require(owner.Hero.Hp == 344 && Buff(p,10091202) == 1, "Heal boss, not elite");
+                await Call(g, "TryCastMonsterActiveSkillLockedAsync", poison);
+                Require(p.Hero.Hp == 7, "Highest HP target and poison follow-up");
+                Require(Buff(war,10410101) == 5, "Healing threshold does not consume the curse");
+                Invoke(g, "EndFestivalBattle", war, p, fx);
+                Require(Buff(war,10410101) == 4, "One stack lost on battle end");
+                await Call(g, "StartFightLockedAsync", p, war, false, true, 0);
+                Require(f.Sink.Pushes.OfType<BattleS2C>().Last().Battle.Defender.InitDef == 8, "Challenged elite defense");
+                break;
+            }
             case "SpiritSkill":
             {
                 Init(82008);
@@ -290,6 +498,229 @@ internal static partial class Program
                 Init(83003, 8300301);
                 Require(Count(1065) == 1 && Count(1061) == 1 && Count(1062) == 3 && Count(1003) == 0, "Extra boss from substring");
                 break;
+            case "SceneRoutes":
+            {
+                foreach (var (map,first,second,extra) in new[]{ (82012,8201201,8201202,0), (83001,8300101,8300102,3005), (83002,8300201,8300202,3006) })
+                {
+                    Init(map,first);
+                    Invoke(g,"PickRoomWaveRoute");
+                    int route = room.MapDifficultyId;
+                    Require(route == first || route == second, "Unknown branch");
+                    Invoke(g,"InitPveMissionsAndMonstersLocked");
+                    Require(room.MapDifficultyId == route && room.MapEventIds.SequenceEqual(
+                        _configs.GetMapDifficultyItem(map,route,room.Difficulty).ProgressEvents),"Lost branch after initialization");
+                    if (extra == 0) continue;
+                    Init(map,first);
+                    room.RoomTerms.Clear();
+                    room.RoomTerms.Add(map==83001 ? 60103 : 60108);
+                    Invoke(g,"AddTermSpawns");
+                    await Advance(4);
+                    Require(Count(extra)==1 && room.Monsters.Single(m=>m.Hero.HeroId==extra).Hero.MonsterType==Hero.Types.MonsterType.PveEliteMonster,
+                        "Event companion substituted for a boss");
+                    room.RoomTerms.Clear();
+                }
+                break;
+            }
+            case "AllMaps":
+            {
+                int tested = 0;
+                var openings = new Dictionary<int,int[]> {
+                    [82007]=new[]{4,4,4,4,5}, [82008]=new[]{3,3,3,3,5}, [82010]=new[]{4,4,4,4,6},
+                    [8201201]=new[]{4,4,4,4,5}, [8201202]=new[]{3,3,3,3,5}, [82013]=new[]{6,6,6,6},
+                    [82014]=new[]{5,5,5,5}, [82015]=new[]{4,4,4,4}, [82016]=new[]{5,5,5,5},
+                    [82017]=new[]{4,4,4,4}, [8300101]=new[]{4,4,4,4}, [8300102]=new[]{4,4,4,4},
+                    [8300201]=new[]{3,3,3,3}, [8300202]=new[]{3,3,3,3}, [8300301]=new[]{5,5,5,5}
+                };
+                foreach (var (key, expected) in openings)
+                for (int difficulty = 0; difficulty < expected.Length; difficulty++)
+                {
+                    int map = key > 100000 ? key / 100 : key;
+                    Init(map,key,difficulty);
+                    var board = Get<BoardMap>(g, "_board");
+                    Require(room.Monsters.Count == expected[difficulty], $"Opening {key}/{difficulty} got {room.Monsters.Count}");
+                    await Advance(12);
+                    Require(room.Monsters.Select(m => m.Id).Distinct().Count() == room.Monsters.Count, "Duplicate actor");
+                    foreach (var m in room.Monsters)
+                    {
+                        var h = m.Hero;
+                        var node = board.GetNode(h.NodeId);
+                        Require(h.MaxHp > 0 && node != null && h.FrontNodeIds.Count != 0 &&
+                            h.FrontNodeIds.All(i => node.NeighborLandIds.Contains(i)), $"Invalid spawn {map}/{difficulty}/{h.HeroId}");
+                    }
+                    Require(Count(1003) == 0, "Unexpected fallback boss");
+                    tested++;
+                }
+                Require(tested == 65, "Coverage");
+                break;
+            }
+            case "SceneTown":
+                Init(82010, difficulty:4, occupied:33);
+                Positions((1016,3),(1016,13),(1016,33),(1017,24),(1016,42),(1015,51));
+                await Advance(12);
+                Positions((1013,33),(1014,42),(1015,51),(1054,53),(1017,34),(1054,22),
+                    (1015,41),(1054,26),(1017,9),(1015,6),(1054,8),(1017,11));
+                Require(room.Monsters.Count == 18 && room.MonsterAtkAdd == 2, "Town count and growth");
+                break;
+            case "SceneSports":
+            {
+                Init(83001,8300101);
+                await Advance(8);
+                Positions((3002,23),(1022,35),(1040,31),(1040,15),(1022,20),(1021,4));
+                Init(83001,8300102);
+                await Advance(8);
+                Positions((1022,35),(3001,12),(1021,10),(1021,26),(1021,24),(1022,11));
+                Init(83002,8300201);
+                await Advance(8);
+                Positions((1028,33),(1028,37),(3003,2),(1029,30),(1002,24),(1002,8),(1029,18),(1025,4));
+                Init(83002,8300202);
+                await Advance(8);
+                Positions((1002,20),(1002,12),(3004,16),(3051,22),(1002,10),(3051,26),(1002,6),(1025,35));
+                Init(83003,8300301);
+                await Advance(9);
+                Positions((1061,15),(1062,20),(1062,27),(1065,0),(1062,6),(1064,4),
+                    (1063,18),(1064,20),(1063,4),(1064,29),(1064,39));
+                break;
+            }
+            case "BranchAlley":
+            {
+                Init(82014);
+                Positions((1033,5),(1037,22),(1034,12),(1034,32),(1035,38));
+                var scientist = room.Monsters.First();
+                Require(Buff(scientist,10331101) == 3 && (int)Invoke(g,"LimitBranchDamage",scientist,100) == 0,"Initial immunity");
+                foreach (int id in new[]{1037,1038,1039})
+                {
+                    var unit = room.Monsters.Single(m => m.Hero.HeroId == id);
+                    unit.Hero.Hp = 0;
+                    await Call(g,"OnMonsterKilledInPveLockedAsync",p,unit);
+                    await Call(g,"OnMonsterKilledInPveLockedAsync",p,unit);
+                    if (id == 1037) Positions((1036,5),(1035,35));
+                    if (id == 1038) Positions((1035,35),(1036,30),(1036,14));
+                    scientist.Hero.NodeId = 7;
+                    await Call(g,"ReviveCreationAsync",scientist);
+                    await Call(g,"ReviveCreationAsync",scientist);
+                    if (id < 1039) Positions((id+1,7));
+                }
+                Require(Buff(scientist,10331101) == 0 && (int)Invoke(g,"LimitBranchDamage",scientist,12) == 12,"No permanent immunity");
+                await Advance(9);
+                Positions((1034,2),(1034,8),(1034,38),(1035,22),(1040,5),(1040,22),(1036,35),(1034,0),(1034,10));
+                break;
+            }
+            case "BranchAcademy":
+            {
+                foreach (bool guardWins in new[]{true,false})
+                {
+                    Init(82012,8201201,4);
+                    await Advance(2);
+                    room.Round = 4;
+                    if (guardWins) room.Monsters.First(m => m.Hero.HeroId == 1022).Hero.Hp = 0;
+                    await Call(g,"BranchRoundStartAsync");
+                    var head = room.Monsters.Last();
+                    Require(head.Hero.HeroId == (guardWins ? 1018 : 1019),"Election winner");
+                    int floor = guardWins ? 140 : 156;
+                    head.Hero.Hp -= (int)Invoke(g,"LimitBranchDamage",head,999);
+                    Require(head.Hero.Hp == floor, "Deputy threshold");
+                    room.Round++;
+                    await Call(g,"BranchRoundStartAsync");
+                    await Call(g,"BranchRoundStartAsync");
+                    Require(Count(guardWins ? 1077 : 1078) == 1 && (int)Invoke(g,"LimitBranchDamage",head,99)==99,"Deputy once");
+                    int guards=Count(1021);
+                    await Advance(3);
+                    Require(Count(1021) == guards + (guardWins ? 2 : 1), "First election reinforcement");
+                    await Advance(5);
+                    Require(room.MonsterAtkAdd == 3 && Count(1018)+Count(1019)==1,"Only elected branch active");
+                }
+                break;
+            }
+            case "BranchDragon":
+            {
+                foreach (int allyId in new[]{2026,2027})
+                {
+                    Init(82013);
+                    foreach (var m in room.Monsters.Where(m => m.Hero.HeroId is 1031 or 1032).ToArray())
+                    {
+                        m.Hero.Hp = 0;
+                        await Call(g,"OnMonsterKilledInPveLockedAsync",p,m);
+                    }
+                    await Call(g,"BeginNextRoundLockedAsync");
+                    Require(PendingCommand(g)==5309 && room.VoteIds.Count==2,"Vote not offered");
+                    await g.HandleBranchVoteAsync(1,p.Id,allyId,false);
+                    await g.HandleBranchVoteAsync(2,p.Id,0,true);
+                    await g.HandleBranchVoteAsync(3,p.Id,0,true);
+                    var head = room.Monsters.Single(m=>m.Hero.HeroId is 1026 or 1027);
+                    Require(room.CampId==allyId && head.Hero.NodeId==47 && head.Hero.HeroId != allyId - 1000 &&
+                        room.Monsters.Single(m=>m.Hero.HeroId==allyId).Hero.NodeId==27,"Wrong camp");
+                    int prior=room.Monsters.Count;
+                    head.Hero.Hp = head.Hero.MaxHp/2+1;
+                    await Call(g,"CheckDragonHealthAsync");
+                    Require(room.Monsters.Count==prior,"Too early");
+                    head.Hero.Hp--;
+                    await Call(g,"CheckDragonHealthAsync");
+                    await Call(g,"CheckDragonHealthAsync");
+                    Require(room.Monsters.Count==prior+(allyId==2026?3:2),"HP wave skipped or doubled");
+                }
+                break;
+            }
+            case "BranchGarden":
+            case "BranchPhoenix":
+            {
+                Init(82015);
+                Positions((1044,28),(1043,20),(1043,19),(1043,23));
+                var waiter=room.Monsters[0];
+                waiter.Hero.Hp=0;
+                await Call(g,"OnMonsterKilledInPveLockedAsync",p,waiter);
+                await Call(g,"BeginNextRoundLockedAsync");
+                Require(Cards(p).Contains(21020) && room.VoteIds.SequenceEqual(new[]{1046,1053}),"Garden vote");
+                bool investigate=name=="BranchPhoenix";
+                await g.HandleBranchVoteAsync(1,p.Id,investigate?1053:1046,false);
+                await g.HandleBranchVoteAsync(2,p.Id,0,true);
+                if (investigate)
+                {
+                    Require(Count(1053)==0 && room.CampId==0,"Investigation should not summon phoenix yet");
+                    foreach(int tile in new[]{11,11,12})
+                    {
+                        p.Hero.NodeId=tile;
+                        await Call(g,"CollectGardenEggAsync",p);
+                    }
+                    await Call(g,"OfferBranchVoteAsync");
+                    Positions((1053,23),(1046,28),(1043,31),(1043,32));
+                    await Advance(7);
+                    Require(Count(1053)==1 && Count(1047)==3 && Count(1046)==2,"Phoenix reinforcement");
+                }
+                else
+                {
+                    Positions((1046,23),(1043,16),(1043,15));
+                    var peacock=room.Monsters.Single(m=>m.Hero.HeroId==1046);
+                    peacock.Hero.Hp=0;
+                    await Call(g,"OnMonsterKilledInPveLockedAsync",p,peacock);
+                    Positions((1049,0),(1045,3));
+                    await Advance(3);
+                    Positions((1046,10),(1045,9));
+                }
+                break;
+            }
+            case "BranchDucks":
+            {
+                Init(82015);
+                foreach(int node in new[]{11,12})
+                {
+                    p.Hero.NodeId=node;
+                    await Call(g,"CollectGardenEggAsync",p);
+                }
+                await Call(g,"BeginNextRoundLockedAsync");
+                Require(room.VoteIds.SequenceEqual(new[]{1047,1053}),"Egg route");
+                await g.HandleBranchVoteAsync(1,p.Id,1047,false);
+                await g.HandleBranchVoteAsync(2,p.Id,0,true);
+                Positions((1047,13),(1047,14),(1043,27),(1043,26));
+                foreach(var m in room.Monsters.Where(m=>m.Hero.HeroId==1047).ToArray())
+                {
+                    m.Hero.Hp=0;
+                    await Call(g,"OnMonsterKilledInPveLockedAsync",p,m);
+                }
+                Positions((1048,0),(1045,3));
+                await Advance(3);
+                Positions((1047,13),(1047,14),(1045,28));
+                break;
+            }
             case "ExtremeWaves":
                 Init(82010, 0, 4);
                 await Advance(2);

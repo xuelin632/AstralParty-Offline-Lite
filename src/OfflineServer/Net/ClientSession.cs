@@ -338,6 +338,19 @@ public sealed class ClientSession : GameRoom.IPushSink
                     break;
                 }
 
+                case CmdIds.VoteSelectC2S:
+                {
+                    var vote = req.Parse(VoteSelectC2S.Parser);
+                    if (_room != null) await _room.HandleBranchVoteAsync(upSn, _accounts.Profile.PlayerId, vote.SelectId, false);
+                    break;
+                }
+                case CmdIds.VoteC2S:
+                {
+                    var vote = req.Parse(VoteC2S.Parser);
+                    if (_room != null) await _room.HandleBranchVoteAsync(upSn, _accounts.Profile.PlayerId, 0, true, vote.Info?.Sn ?? 0);
+                    break;
+                }
+
                 case CmdIds.SelectRelicC2S:
                 {
                     var sr = req.Parse(SelectRelicC2S.Parser);

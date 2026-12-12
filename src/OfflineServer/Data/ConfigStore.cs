@@ -275,7 +275,7 @@ public sealed class ConfigStore
         {
             return null;
         }
-        // 客户端 Room.Difficulty 为 0-based 难度索引（0=简单, 1=普通, 2=困难, 3=疯狂）
+        // 客户端 Room.Difficulty 为 0-based 难度索引（0=简单, 1=普通, 2=噩梦, 3=疯狂, 4=极限）
         int idx = Math.Clamp(difficulty, 0, gd.MapGameDifficultyConfigureItems.Count - 1);
         return gd.MapGameDifficultyConfigureItems.FirstOrDefault(x => x.Index == idx)
                ?? gd.MapGameDifficultyConfigureItems[idx];
@@ -430,7 +430,7 @@ public sealed class ConfigStore
     }
 
     /// <summary>
-    /// 读取指定怪物在当前难度下标（0=简单, 1=普通, 2=困难, 3=疯狂, 4=梦魇）下的完整难度配置项（含血攻防与 PVE 技能表）。
+    /// 读取指定怪物在当前难度下标（0=简单, 1=普通, 2=噩梦, 3=疯狂, 4=极限）下的完整难度配置项（含血攻防与 PVE 技能表）。
     /// </summary>
     public MonsterAttributeConfigureItem GetMonsterAttributeForDifficulty(int monsterId, int difficultyIndex)
     {
@@ -444,7 +444,7 @@ public sealed class ConfigStore
     }
 
     /// <summary>
-    /// 读取指定怪物在当前难度下标（0=简单, 1=普通, 2=困难, 3=疯狂, 4=梦魇）下的官方真实血量/攻击/防御。
+    /// 读取指定怪物在当前难度下标（0=简单, 1=普通, 2=噩梦, 3=疯狂, 4=极限）下的官方真实血量/攻击/防御。
     /// </summary>
     public (int Blood, int Attack, int Defense) GetMonsterStatsForDifficulty(int monsterId, int difficultyIndex)
     {

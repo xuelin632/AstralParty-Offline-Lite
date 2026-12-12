@@ -422,7 +422,7 @@ public sealed partial class GameRoom
         var th = targetPlayer?.Hero;
         int handLimit = _configs.GetHandCardLimit(Room?.MapType ?? 1);
 
-        switch (req.CardId)
+        switch (SpiritCard(req))
         {
             case 20025: // 雪球攻击：1 点伤害 + 目标移速 -4 持续 1 回合
                 if (targetPlayer != null && targetPlayer.Id != caster.Id)
@@ -535,19 +535,9 @@ public sealed partial class GameRoom
                 return true;
             }
 
-            case 21017: // 古怪的附灵物：给手牌添 1 张释放赤魂 (21019) 并回 1 血
-                hero.Cards.Add(CreateCardInfo(21019));
-                effects.Add(BuildCardChangeEffect(caster.Id, hero));
-                applyHeal(caster, 1);
-                return true;
-
-            case 21018: // 释放青魂：指定怪物，降低怪物攻防各 3 点并立即开战
+            case 21018: // 青魂的攻防修正只用于这一次交战。
                 if (targetPlayer != null && IsMonsterActor(targetPlayer) && targetPlayer.Hero.Hp > 0)
                 {
-                    targetPlayer.Hero.Attack = Math.Max(0, targetPlayer.Hero.Attack - 3);
-                    targetPlayer.Hero.Defense = Math.Max(0, targetPlayer.Hero.Defense - 3);
-                    effects.Add(new HeroAttrEffect { PlayerId = targetPlayer.Id, Atk = new HeroAtkChangeS2C { PlayerId = targetPlayer.Id, CurrAtk = targetPlayer.Hero.Attack } });
-                    effects.Add(new HeroAttrEffect { PlayerId = targetPlayer.Id, Def = new HeroDefChangeS2C { PlayerId = targetPlayer.Id, CurrDef = targetPlayer.Hero.Defense } });
                     startQuickFight = true;
                     quickFightMonster = targetPlayer;
                 }

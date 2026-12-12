@@ -467,6 +467,7 @@ public sealed partial class GameRoom
 
     private async Task EnterReadyLoadingStateLockedAsync()
     {
+        PickRoomWaveRoute();
         _board = new BoardMap(_configs.GetMapTopology(Room.MapId, Room.MapIndex));
         Room.State = Room.Types.State.Ready1;
         Room.Round = 1;
@@ -532,6 +533,11 @@ public sealed partial class GameRoom
             }
 
             // 角色开局专属被动初始化：
+            if (IsPveRoom && hero.HeroId == 304)
+            {
+                var warmth = CreateBuff(3041201, 0, 0, buff_source.Types.source.Skill, 30412);
+                hero.Buffs[warmth.UniqueId] = warmth;
+            }
             // 1) 美咲(115) 装备潜能突破 11501 时挂载名刀减费被动 Buff 1151201
             if (hero.HeroId == 115 && pveStrengthen?.Talent?.Contains(11501) == true)
             {
@@ -717,6 +723,8 @@ public sealed partial class GameRoom
 
             // PVE 房间每回合同步进度/任务并动态补怪
             await MaintainPveMonstersOnRoundStartLockedAsync();
+            await FestivalRoundStartLockedAsync();
+            await BranchRoundStartAsync();
 
             _currentTurnIndex = 0;
         }
@@ -1100,7 +1108,12 @@ public sealed partial class GameRoom
         void ApplyCardHeal(Player target, int amount)
         {
             if (target?.Hero == null || target.Hero.Hp <= 0 || amount <= 0) return;
-            if (!IsPveRoom && target.Hero.HeroId == 110) amount += 2;
+            if (IsPveRoom)
+            {
+                HealWithOverflowLocked(target, amount, effects);
+                return;
+            }
+            if (target.Hero.HeroId == 110) amount += 2;
             int ori = target.Hero.Hp;
             target.Hero.Hp = Math.Min(target.Hero.MaxHp, ori + amount);
             int real = target.Hero.Hp - ori;
@@ -1556,6 +1569,7 @@ public sealed partial class GameRoom
         {
             await OnMonsterKilledInPveLockedAsync(caster, km);
         }
+        if (Room.MapId == 82013) await CheckDragonHealthAsync();
         if (killedMonsters.Count > 0 && await CheckVictoryLockedAsync())
         {
             return true;
@@ -1570,8 +1584,17 @@ public sealed partial class GameRoom
         // 21014 速战牌：直接发起对怪物战斗
         if (startQuickFight && quickFightMonster != null && Room != null && Room.State == Room.Types.State.Running)
         {
-            _skipLandingAfterBattle = true;
-            await StartFightLockedAsync(caster, quickFightMonster, allowCounter: true);
+            if (SpiritCard(req) == 21018)
+            {
+                _blueSoulAttacker = quickFightMonster.Id;
+                _returnToPreMovePhaseAfterRemoteBattle = true;
+                await StartFightLockedAsync(quickFightMonster, caster, allowCounter: true);
+            }
+            else
+            {
+                _skipLandingAfterBattle = true;
+                await StartFightLockedAsync(caster, quickFightMonster, allowCounter: true);
+            }
             return true;
         }
 
@@ -1794,6 +1817,8 @@ public sealed partial class GameRoom
         var path = new List<int>();
         Player encounteredEnemy = null;
         Player encounteredDownedAlly = null;
+        var visits = IsPveRoom && hero.HeroId == 304 ? new HeroSkillMoveEffectS2C { PlayerId = player.Id } : null;
+        var visitStats = visits == null ? null : new List<HeroAttrEffect>();
         bool stoppedAtFork = false;
         bool stoppedByRoadblock = false;
         bool stoppedAtPassableLand = false;
@@ -1841,7 +1866,8 @@ public sealed partial class GameRoom
             }
 
             // 检查是否经过 20010 路障（SummonId=2100）：撞上路障立刻停止移动并移除路障（阿兰娜铁处女免疫）
-            await VisitAlliesLockedAsync(player);
+            if (Room.MapId == 82015) await CollectGardenEggAsync(player);
+            if (visits != null) CollectDorothyVisits(player, visits, visitStats);
             if (charge != null) CollectChargeMonsters(player, charge);
             if (!IsFloating(player) && !IsAlanaIronMaidenActiveLocked(player) && await CrossRoadblockLockedAsync(player, charge))
             {
@@ -1874,7 +1900,7 @@ public sealed partial class GameRoom
             Player enemy;
             if (IsPveRoom)
             {
-                enemy = Room.Monsters.FirstOrDefault(m => m.Hero != null && m.Hero.Hp > 0 && m.Hero.NodeId == hero.NodeId);
+                enemy = Room.Monsters.FirstOrDefault(m => m.Hero != null && m.Hero.Hp > 0 && !SkipBranchEncounter(m) && m.Hero.NodeId == hero.NodeId);
             }
             else
             {
@@ -1886,7 +1912,7 @@ public sealed partial class GameRoom
                 {
                     // 星魅琉华「无可阻挡」：移动时不触发战斗，直接对经过目标造成撞击伤害（受统一免伤与护盾过滤）
                     var ramTargets = IsPveRoom
-                        ? Room.Monsters.Where(m => m.Hero != null && m.Hero.Hp > 0 && m.Hero.NodeId == hero.NodeId).ToList()
+                        ? Room.Monsters.Where(m => m.Hero != null && m.Hero.Hp > 0 && !SkipBranchEncounter(m) && m.Hero.NodeId == hero.NodeId).ToList()
                         : new List<Player> { enemy };
                     foreach (var ramTarget in ramTargets)
                     {
@@ -1943,7 +1969,11 @@ public sealed partial class GameRoom
 
         Console.WriteLine($"[Battle] {player.Nick} 移动路径: [{string.Join(" -> ", path)}] (剩余步数={_currentMoveRemaining}, 遭遇={encounteredEnemy?.Nick ?? "无"}, 倒地队友={encounteredDownedAlly?.Nick ?? "无"}, 路过格={stoppedAtPassableLand})");
         // 注意：必须以 UPSN = 0 推送广播（客户端 OnMoveS2CServerCallBack 检查 isDispatch == (upsn == 0)）！
+        if (visits?.EffectData.Count > 0)
+            await _sink.SendPushAsync(CmdIds.HeroSkillMoveEffectS2C, visits);
         await _sink.SendPushAsync(CmdIds.MoveS2C, moveBroadcast);
+        if (visitStats?.Count > 0)
+            await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Skill, 30412, visitStats);
 
         if (cangliDrinkNodeId > 0)
         {
@@ -2192,6 +2222,16 @@ public sealed partial class GameRoom
         initAtk = Math.Max(0, initAtk + fanBonus);
         if (isFightBack && _pandaRetaliation.Remove(attacker.Id, out int bonus)) initAtk += bonus;
         int initDef = dh.Defense + defRelicBonus;
+        if (_blueSoulAttacker != 0)
+        {
+            if (attacker.Id == _blueSoulAttacker) initAtk = Math.Max(0, initAtk - 3);
+            if (defender.Id == _blueSoulAttacker) initDef = Math.Max(0, initDef - 3);
+        }
+        if (ExtremeFestival)
+        {
+            if (!isFightBack && dh.HeroId == 1041) initDef += 3;
+            if (isFightBack && ah.HeroId == 1041) initAtk += 3;
+        }
 
         // 角色战斗被动增攻：
         // 娜蒂斯(116)「威压」：攻击时每比敌方多 1 张手牌，攻击力 +1（最多 +3）
@@ -3074,6 +3114,8 @@ public sealed partial class GameRoom
             // 连携仍独立计算并结算；展示合并为本次受击，避免客户端连携动画提前退出后遗留战斗窗口。
             var (chainAllyId, chainDmg) = TryResolvePveChainAttackLocked(curAtk, curDef, damage);
             defRole.Dodge = dodge;
+            damage = LimitBranchDamage(curDef, damage);
+            chainDmg = Math.Min(chainDmg, Math.Max(0, LimitBranchDamage(curDef, damage + chainDmg) - damage));
             defRole.IncHp = -(damage + chainDmg);
             defRole.ChainAttacker = 0;
             defRole.ChainAttackDamage = 0;
@@ -3082,6 +3124,7 @@ public sealed partial class GameRoom
             int newHp = Math.Max(0, curDef.Hero.Hp - totalPreviewDmg);
             bool defAlive = newHp > 0;
             bool needFightBack = !_battle.IsFightBackPhase && defAlive && curDef.Hero.CanCounter && _battle.AllowCounter;
+            if (_blueSoulAttacker == curAtk.Id && !_battle.IsFightBackPhase && defAlive) needFightBack = true;
             needFightBack = TryApplyRelic50103ForceCounterLocked(curDef, _battle.IsFightBackPhase, defAlive, needFightBack);
             if (!needFightBack && ShouldEnableCounterFrom10014PreviewLocked(dodge, damage, defAlive))
             {
@@ -3276,6 +3319,8 @@ public sealed partial class GameRoom
                 }
             }
 
+            if (!needFightBack || !defAlive || curAtk.Hero.Hp <= 0)
+                EndFestivalBattle(curAtk, curDef, effects);
             if (IsPveRoom && curAtk.Hero.HeroId == 120 && !_battle.IsFightBackPhase &&
                 !_returnToPreMovePhaseAfterRemoteBattle) DiscardFirewallCard(curAtk, effects);
             await PushHeroAttrsLockedAsync(curAtk.Id, CauseOrigin.Types.source.Battle, 0, effects);
@@ -3461,6 +3506,14 @@ public sealed partial class GameRoom
 
             case LandType.Heal:
             {
+                if (IsPveRoom && hero.HeroId == 304)
+                {
+                    var heals = new List<HeroAttrEffect>();
+                    HealWithOverflowLocked(player, 2, heals);
+                    await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Land, node.Id, heals);
+                    await EndCurrentTurnLockedAsync();
+                    break;
+                }
                 int heal = Math.Min(2, hero.MaxHp - hero.Hp);
                 if (heal > 0)
                 {
@@ -3685,7 +3738,9 @@ public sealed partial class GameRoom
         int healVal = bornParams.Count > 0 ? Math.Max(1, bornParams[0]) : 2;
         int needGold = _configs.GetUpgradeGoldNeed(Room.UpgradePlan, hero.Lv);
 
-        if (hero.Hp < hero.MaxHp)
+        if (IsPveRoom && hero.HeroId == 304)
+            HealWithOverflowLocked(player, healVal, effects);
+        else if (hero.Hp < hero.MaxHp)
         {
             int oriHp = hero.Hp;
             hero.Hp = Math.Min(hero.MaxHp, hero.Hp + healVal);
@@ -4169,6 +4224,7 @@ public sealed partial class GameRoom
     private int HandleHeroKilledLocked(Player killer, Player victim, List<HeroAttrEffect> effects)
     {
         bool victimIsMonster = IsMonsterActor(victim);
+        if (victimIsMonster) FestivalDefeat(killer, victim, effects);
         OnChipDeath(killer, victim, effects);
         if (!victimIsMonster)
         {
@@ -4246,6 +4302,7 @@ public sealed partial class GameRoom
             }
             if (Room.MapId == 82017 && _libPendingDeathProgressDelta > 0)
                 await FlushLibrary82016PendingDeathProgressLockedAsync();
+            if (Room.MapId == 82013) await CheckDragonHealthAsync();
             if (!_bossDefeated) return false;
             var mvp = Room.Players
                 .OrderByDescending(p => _playerDamage.GetValueOrDefault(p.Id))
@@ -4473,7 +4530,7 @@ public sealed partial class GameRoom
             ResolveLinkContact(GetPlayer(id), effList);
             if (placed?.Hero != null && IsMonsterActor(placed)) EnterAbyss(placed, effList);
         }
-        OnRealHealingLocked(effList);
+        OnHealingLocked(effList, causeId);
         // 安全兜底：确保所有推送给客户端的 Buff 都带有非空 Source，防止客户端 DestroyBuffEffect 读取 Buff.Source.S 报 NullReferenceException
         foreach (var eff in effList)
         {

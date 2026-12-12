@@ -39,6 +39,11 @@ public static class CmdIds
     public const int MapIndexChangeS2C = 1086;
     public const int GamePassMapSuccessS2C = 1088;
     public const int MapEventCrabS2C = 1092;
+    public const int PkAfterVoteS2C = 1093;
+    public const int VoteC2S = 5309;
+    public const int VoteS2C = 5310;
+    public const int VoteSelectC2S = 5311;
+    public const int VoteSelectS2C = 5312;
     public const int UnLockDifficultyS2C = 1095;
     public const int HeroSkillMoveEffectS2C = 1096;
     public const int DelayProgressMapEventS2C = 1103;

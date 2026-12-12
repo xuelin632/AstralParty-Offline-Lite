@@ -336,6 +336,95 @@ internal static partial class Program
         Require(Buff(x.Player, 3021101) == 2 && x.Player.Hero.Attack == 3 && x.Player.Hero.Defense == 2, "Initial love stats");
     }
 
+    static async Task DorothyHealing()
+    {
+        using var f = F(304);
+        await Init(f);
+        var p = f.Player;
+        var h = p.Hero;
+        Require(B(p).Contains(3041201) && Buff(p, 3041201) == 0, "Passive at start");
+        var initial = h.Defense;
+        h.Hp = h.MaxHp;
+        await GiveChips(f, 50009);
+        Require(Buff(p, 3041201) == 0, "Capacity gain counted as healing");
+        h.Gold = 0;
+        await Call(f.Game, "ResolveBornUpgradeLockedAsync", p, new OfflineServer.Data.MapNodeData { Id = 0 });
+        Require(Buff(p, 3041201) == 1 && h.Defense == initial + 1, "Full HP station");
+        await Call(f.Game, "ResolveRandomEventAndEndTurnAsync", p.Id, 30008);
+        Require(Buff(p, 3041201) == 2 && h.Defense == initial + 2 && h.Hp == h.MaxHp, "Full HP event");
+    }
+
+    static async Task DorothyTeleport()
+    {
+        using var f = F(304);
+        var p = f.Player;
+        var a = Add(f, 303, 4);
+        var b = Add(f, 115, 4);
+        a.Hero.BackNodeId = 3;
+        a.Hero.FrontNodeIds.Add(5);
+        var h = p.Hero;
+        h.Hp = 9;
+        a.Hero.Hp = 7;
+        b.Hero.Hp = 6;
+        Seed(f, 3041201, 2);
+        h.Defense = 3;
+        await GiveChips(f, 50041);
+        await Cast(f, target: a.Id);
+        Require(h.Hp == 10 && a.Hero.Hp == 8 && b.Hero.Hp == 7, "Two contacts");
+        Require(h.CureNum == 4 && a.Hero.CureNum == 2 && b.Hero.CureNum == 2, "Two badge triggers");
+        Require(Buff(p, 3041201) == 4 && h.Defense == 5, "Contact at full HP");
+        Require(h.Attack == 3 && a.Hero.Attack == 3 && b.Hero.Attack == 3, "Team attack");
+        var place = f.Sink.Pushes.OfType<UpdateHeroAttrS2C>().SelectMany(x => x.EffectDatas)
+            .First(e => e.Place != null).Place.Place;
+        Require(place.NodeId == 4 && place.BackNodeId == -1 && place.FrontNodeIds.SequenceEqual(new[] { 5 }), "Teleport route");
+        Require(B(p).Contains(3040201) && B(a).Contains(3040202) && !B(p).Contains(3040203), "Skill states");
+        await PlayChipCard(f, 21006, a);
+        Require(Buff(p, 3041201) == 5 && h.Defense == 6 && h.CureNum == 8, "Full HP group card");
+        await End(f);
+        Require(h.Attack == 2 && a.Hero.Attack == 2 && b.Hero.Attack == 2 && !B(a).Contains(3040202), "Team cleanup");
+    }
+
+    static async Task DorothyMovement()
+    {
+        using var f = F(304);
+        f.Game.Room.Monsters.Clear();
+        var p = f.Player;
+        var a = Add(f, 102, 2);
+        var b = Add(f, 303, 2);
+        Add(f, 115, 2).Hero.Hp = 0;
+        p.Hero.Hp = 9;
+        Seed(f, 3041201, 3);
+        p.Hero.Defense = 4;
+        await GiveChips(f, 50041);
+        Set(f.Game, "_currentMoveRemaining", 1);
+        await Call(f.Game, "ExecuteMoveStepsLockedAsync", p, 2);
+        var pushes = f.Sink.Pushes;
+        var move = pushes.OfType<HeroSkillMoveEffectS2C>().Single();
+        Require(move.EffectData[2].Effects.Count == 2 && Array.IndexOf(pushes, move) < Array.FindIndex(pushes, x => x is MoveS2C), "Two on-tile effects before movement");
+        Require(p.Hero.CureNum == 4 && a.Hero.CureNum == 2 && b.Hero.CureNum == 2, "Passing full allies");
+        Require(Buff(p, 3041201) == 5 && p.Hero.Defense == 6 && p.Hero.Attack == 2, "Passive without active");
+    }
+
+    static async Task DorothyCharged()
+    {
+        using var f = F(304);
+        var p = f.Player;
+        var ally = Add(f, 303, 4);
+        var h = p.Hero;
+        h.Defense = 7;
+        h.Attack = 5;
+        h.Hp = 9;
+        Seed(f, 3041201, 5);
+        var uid = h.Buffs.Values.Single(x => x.BuffId == 3041201).UniqueId;
+        await Cast(f, target: ally.Id);
+        Require(h.Hp == 10 && h.Attack == 13 && h.Defense == 2 && h.Buffs[uid].Progress == 0, "Round 3 conversion");
+        Require(B(p).Contains(3040203) && B(p).Contains(3040202), "Charged marker");
+        await End(f);
+        Require(h.Attack == 5 && h.Defense == 2 && B(p).All(x => x / 100 != 30402), "Charged cleanup");
+    }
+
+
+
     static async Task DorothyTests()
     {
         using var f = F(304);
@@ -345,20 +434,20 @@ internal static partial class Program
         f.Game.Room.Monsters.Clear();
         p.Hero.Hp = a.Hero.Hp = b.Hero.Hp = 1;
         await Cast(f, target: a.Id);
-        Require(p.Hero.NodeId == 4 && p.Hero.Hp == 2 && a.Hero.Hp == 2 && p.Hero.Attack == 2 && a.Hero.Attack == 2, "Teleport");
+        Require(p.Hero.NodeId == 4 && p.Hero.Hp == 2 && a.Hero.Hp == 2 && p.Hero.Attack == 3 && a.Hero.Attack == 3, "Teleport contact grants immediate attack");
         Set(f.Game, "_currentMoveRemaining", 2);
         await Call(f.Game, "ExecuteMoveStepsLockedAsync", p, 5);
         Require(p.Hero.Hp == 3 && b.Hero.Hp == 2 && p.Hero.Attack == 3 && b.Hero.Attack == 3 && Buff(p, 3041201) == 2, "Pass-through");
         p.Hero.NodeId = 5;
         for (int i = 0; i < 3; i++)
-            await Call(f.Game, "VisitAlliesLockedAsync", p);
+            Invoke(f.Game, "CollectDorothyVisits", p, new HeroSkillMoveEffectS2C(), new List<HeroAttrEffect>());
         Require(p.Hero.Attack == 3 && b.Hero.Attack == 3 && p.Hero.Defense == 6, "Visit stacking");
         await End(f);
         Require(p.Hero.Attack == 2 && b.Hero.Attack == 2, "Visit bonus leaked");
         p.Hero.SkillCds.Clear();
         p.Hero.Hp = 10;
         await Cast(f, target: a.Id);
-        Require(Buff(p, 3041201) == 0 && p.Hero.Defense == 1 && p.Hero.Attack == 8, "Warmth conversion");
+        Require(Buff(p, 3041201) == 0 && p.Hero.Defense == 1 && p.Hero.Attack == 9, "Warmth conversion and contact");
         await End(f);
         Require(p.Hero.Attack == 2, "Warmth attack leaked");
     }

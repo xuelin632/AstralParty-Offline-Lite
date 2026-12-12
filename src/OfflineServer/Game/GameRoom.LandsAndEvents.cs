@@ -1454,6 +1454,6 @@ public sealed partial class GameRoom
             Console.WriteLine($"[Skill/107] {target.Nick} 鼠鼠护盾抵挡 {blocked} 点伤害 (剩余={dmg})");
         }
 
-        return ApplyRelicDefenderDamageModLocked(target, dmg, effects ?? new List<HeroAttrEffect>());
+        return LimitBranchDamage(target, ApplyRelicDefenderDamageModLocked(target, dmg, effects ?? new List<HeroAttrEffect>()));
     }
 }

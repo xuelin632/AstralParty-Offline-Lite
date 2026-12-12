@@ -64,7 +64,8 @@ public sealed partial class GameRoom
         bool isBoss = monster.Hero.MonsterType == Hero.Types.MonsterType.PveBoss || monCfg.MonsterType == MonsterType.Boss;
 
         // 递减怪物技能冷却
-        int cd = _monsterSkillCd.GetValueOrDefault(monster.Id, isBoss ? 1 : 2);
+        bool spiritSkill = Room.MapId == 82008 && skillId is 101001 or 104101 or 104201;
+        int cd = _monsterSkillCd.GetValueOrDefault(monster.Id, spiritSkill ? 0 : isBoss ? 1 : 2);
         if (cd > 0)
         {
             _monsterSkillCd[monster.Id] = cd - 1;
@@ -76,7 +77,7 @@ public sealed partial class GameRoom
 
         SkillInfoConfigure skillCfg = (skillId > 0 && _configs.Skill != null && _configs.Skill.InfoDict.TryGetValue(skillId, out var sc)) ? sc : null;
         int nextCd = Math.Max(1, skillCfg?.Round ?? 3);
-        _monsterSkillCd[monster.Id] = nextCd;
+        _monsterSkillCd[monster.Id] = spiritSkill ? nextCd - 1 : nextCd;
 
         var alivePlayers = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0).ToList();
         if (alivePlayers.Count == 0) return false;
@@ -240,8 +241,9 @@ public sealed partial class GameRoom
                 int layers = Layers(monster, 10410101) + alivePlayers.Count(p => Layers(p, 10091202) > 0);
                 if (layers >= 5)
                 {
-                    HealWithOverflowLocked(monster, Math.Max(1, monster.Hero.MaxHp / 10), effects);
-                    layers -= 5;
+                    if (FestivalBoss() is { } owner)
+                        HealWithOverflowLocked(owner, Math.Max(1, owner.Hero.MaxHp / 10), effects);
+                    // 10410101 checks the threshold without clearing. 104111 removes one layer after combat.
                 }
                 if (layers > 0) PutHeroStatus(monster, 10410101, skillId, layers, 0, effects);
                 else RemoveBuffByIdLocked(monster, 10410101, effects);
@@ -547,7 +549,14 @@ public sealed partial class GameRoom
         if (Room.MapType == 12 && _configs.Mutator != null && _configs.Mutator.Infos.Count > 0)
         {
             Room.RoomTerms.Clear();
-            var picked = _configs.Mutator.Infos.OrderBy(_ => Random.Shared.Next()).Take(2).ToList();
+            var diff = _configs.GetMapDifficultyItem(Room.MapId,Room.MapDifficultyId,Room.Difficulty);
+            IEnumerable<MutatorInfoConfigure> pool = _configs.Mutator.Infos;
+            if (diff != null && _configs.Mutator.PoolDict.TryGetValue(diff.MutatorPool, out var allowed))
+            {
+                var ids = allowed.MutatorPoolConfigureItems.Select(x => x.MutatorId).ToHashSet();
+                pool = pool.Where(m => ids.Contains(m.Id));
+            }
+            var picked = pool.OrderBy(_ => Random.Shared.Next()).Take(2).ToList();
             foreach (var mt in picked)
             {
                 Room.RoomTerms.Add(mt.Id);
@@ -560,6 +569,7 @@ public sealed partial class GameRoom
             }
             Console.WriteLine($"[Mode/Mutator] 异变词条已生效: [{string.Join(",", Room.RoomTerms)}]");
         }
+        if (IsPveRoom) AddTermSpawns();
     }
 
     private async Task ResolveAsymmetricalGiftLandLockedAsync(Player player, MapNodeData node)

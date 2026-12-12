@@ -29,7 +29,7 @@ public sealed partial class GameRoom
         _movementEncounterNodeId = player.Hero.NodeId;
         foreach (var monster in Room.Monsters)
         {
-            if (monster.Id != firstEnemy.Id && monster.Hero != null && monster.Hero.Hp > 0
+            if (monster.Id != firstEnemy.Id && monster.Hero != null && monster.Hero.Hp > 0 && !SkipBranchEncounter(monster)
                 && monster.Hero.NodeId == _movementEncounterNodeId && !IsAlanaIronMaidenActiveLocked(monster))
             {
                 _movementEncounterQueue.Enqueue(monster.Id);
@@ -50,7 +50,7 @@ public sealed partial class GameRoom
         {
             var monster = GetActor(_movementEncounterQueue.Dequeue());
             if (monster?.Hero == null || monster.Hero.Hp <= 0 || monster.Hero.NodeId != _movementEncounterNodeId
-                || IsAlanaIronMaidenActiveLocked(monster))
+                || SkipBranchEncounter(monster) || IsAlanaIronMaidenActiveLocked(monster))
                 continue;
 
             await TriggerEncounterLockedAsync(player, monster);

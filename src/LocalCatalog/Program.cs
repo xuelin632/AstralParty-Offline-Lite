@@ -29,6 +29,14 @@ var info = JsonSerializer.SerializeToUtf8Bytes(new {
     serverUrl = "127.0.0.1:8800", noticeUrl = origin,
     isAuditMode = false, isAngelMode = false, EnableHttps = false, EnableLogUpload = false
 });
+// The 3.3 launcher requests localized notice data only from this loopback endpoint.
+static object LocalText(string value) => new { cn=value, en=value, jp=value, cht=value, ko=value };
+var notice = JsonSerializer.SerializeToUtf8Bytes(new {
+    server = new { state = 0, hint = LocalText("") },
+    notices = new[] { new { id = 107, sort = 1, title = LocalText(OfflineMod.ProjectNotice.Title),
+        items = new[] { new { stencil = "text", banner = "", content = LocalText(OfflineMod.ProjectNotice.RichBody) } } } }
+});
+app.MapGet("/api/data/get", () => Results.Bytes(notice,"application/json"));
 app.MapGet("/api/hotaddressExtend/get", () => Results.Bytes(info,"application/json"));
 app.MapGet("/api/hotaddressServer/get", () => Results.Bytes(info,"application/json"));
 app.MapGet("/catalog_3.3.0.hash", () => Results.Bytes(hash,"text/plain"));

@@ -5,4 +5,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>AstralParty.LocalCatalog</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\OfflineMod\ProjectNotice.cs" Link="ProjectNotice.cs" />
+  </ItemGroup>
 </Project>

@@ -72,32 +72,40 @@ public sealed partial class GameRoom
                     for (int j = 0; j < count; j++) wave.Add(new(e.Params1[i]));
                 }
                 break;
-            case 32060: Units(1033); break;
-            case 32061: Units(1034, 1034, 1034, 1035); break;
-            case 32062: Units(1034, 1034, 1036); break;
-            case 32063: Units(1036, 1035); break;
-            case 32064: case 32065: Units(1036, 1036, 1035); break;
-            case 32066: case 35003: Units(1040, 1040); break;
-            case 32067: Units(1011, 1007, 1007, 1007, 1008); break;
-            case 32068: Units(1007, 1008, 1009); break;
-            case 32069: Units(1007, 1008, 1009, 1010); break;
-            case 32071: case 32072: Units(1009, 1010); break;
-            case 32081: Units(1046, 1043, 1043); break;
-            case 32082: Units(1047, 1047, 1043, 1043); break;
-            case 32083: Units(1049, 1045); break;
-            case 32084: Units(1048, 1045); break;
-            case 32085: Units(1046, 1045); break;
-            case 32086: Units(1047, 1047, 1045); break;
-            case 32087: Units(1043, 1043, 1045, 1045); break;
-            case 32088: Units(1053, 1046, 1043, 1043); break;
-            case 32089: Units(1047, 1047); break;
-            case 32090: Units(1046, 1047); break;
-            case 32101: Units(1015, 1017, 1016, 1016, 1016, 1016); break;
-            case 32102: Units(1013, 1014); break;
-            case 32103: Units(1015, 1017, 1054, 1054); break;
-            case 32104: case 32105: Units(1015, 1017, 1054); break;
-            case 32111: Units(1056, 1057); break;
-            case 32112: Units(1056, 1058); break;
+            // BWIKI MediaWiki:Map/016, 017, 010, 019, 022 and 020.json.
+            // Type 1 groups describe actors. Type 2 groups are board objects.
+            case 32060: Fixed((1033, 5), (1037, 22), (1034, 12), (1034, 32), (1035, 38)); break;
+            case 32061: Fixed((1034, 2), (1034, 8), (1034, 38), (1035, 22)); break;
+            case 32062: Fixed((1036, 35), (1034, 0), (1034, 10)); break;
+            case 32063: Fixed((1036, 5), (1035, 35)); break;
+            case 32064: Fixed((1035, 35), (1036, 30), (1036, 14)); break;
+            case 32065: Fixed((1035, 35), (1036, 30), (1036, 14)); break;
+            case 35003: Fixed((1040, 31), (1040, 15)); break;
+            case 32066: Fixed((1040, 5), (1040, 22)); break;
+            // Festival Extreme, BWIKI MediaWiki:Map/008.json units 11-16 use native node IDs.
+            case 32067: Fixed((1011, 48), (1007, 58), (1007, 32), (1007, 50), (1008, 8)); break;
+            case 32068: Fixed((1007, 25), (1008, 15), (1009, 1)); break;
+            case 32069: Fixed((1007, 6), (1008, 34), (1009, 60), (1010, 55)); break;
+            case 32071: Fixed((1009, 55), (1010, 60)); break;
+            case 32072: Fixed((1009, 63), (1010, 52)); break;
+            case 32080: Fixed((1044, 28), (1043, 20), (1043, 19), (1043, 23)); break;
+            case 32081: Fixed((1046, 23), (1043, 16), (1043, 15)); break;
+            case 32082: Fixed((1047, 13), (1047, 14), (1043, 27), (1043, 26)); break;
+            case 32083: Fixed((1049, 0), (1045, 3)); break;
+            case 32084: Fixed((1048, 0), (1045, 3)); break;
+            case 32085: Fixed((1046, 10), (1045, 9)); break;
+            case 32086: Fixed((1047, 13), (1047, 14), (1045, 28)); break;
+            case 32087: Fixed((1045, 0), (1045, 8), (1043, 2), (1043, 3)); break;
+            case 32088: Fixed((1053, 23), (1046, 28), (1043, 31), (1043, 32)); break;
+            case 32089: Fixed((1047, 13), (1047, 14)); break;
+            case 32090: Fixed((1046, 23), (1047, 28)); break;
+            case 32101: Fixed((1016, 3), (1016, 13), (1016, 33), (1017, 24), (1016, 42), (1015, 51)); break;
+            case 32102: Fixed((1013, 33), (1014, 42)); break;
+            case 32103: Fixed((1015, 51), (1054, 53), (1017, 34), (1054, 22)); break;
+            case 32104: Fixed((1015, 41), (1054, 26), (1017, 9)); break;
+            case 32105: Fixed((1015, 6), (1054, 8), (1017, 11)); break;
+            case 32111: Fixed((1056, 5), (1057, 17)); break;
+            case 32112: Fixed((1056, 17), (1058, 5)); break;
             case 32121: case 32122: case 32123: case 32124:
                 Fixed(GetLibraryEventFixedSpawns(id).ToArray());
                 break;
@@ -107,30 +115,37 @@ public sealed partial class GameRoom
             case 32133: Fixed((1075, 31),(1073, 15),(1072, 23)); break;
             case 32134: Fixed((1072, 37),(1075, 9),(1072, 19),(1073, 27)); break;
             case 32141: Units(1021, 1022, 1023, 1023, 1023); break;
-            case 32142: case 32152: case 32162: case 35004: case 35014: Units(1021, 1022); break;
-            case 32151: case 35021: Units(1018); break;
+            case 32152: Units(1021, 1021); break;
+            case 32142: case 32162: Units(1021, 1022); break;
+            case 35014: Fixed((1021, 24), (1022, 11)); break;
+            case 35004: Fixed((1022, 20), (1021, 4)); break;
+            case 32151: Units(1018); break;
+            case 35021: Units(3005); break;
             case 32153: Units(1020, 1022); break;
             case 32154: Units(1020, 1021); break;
             case 32161: Units(1019); break;
             case 32163: Units(1022, 1022, 1023, 1023); break;
             case 32164: Units(1021, 1022, 1022); break;
-            case 35001: Units(1061, 1023, 1023, 1020); break;
-            case 35002: Units(1019, 1022); break;
-            case 35011: Units(1061, 1021, 1021, 1023); break;
-            case 35012: Units(1018, 1022); break;
-            case 35013: Units(1021, 1021); break;
-            case 35031: case 35041: Units(1061, 1031, 1032); break;
-            case 35032: Units(1026, 1028, 1028); break;
-            case 35033: Units(1029, 1002, 1002); break;
-            case 35034: Units(1025, 1029); break;
-            case 35042: Units(1027, 1002, 1002); break;
-            case 35043: Units(1030, 1002); break;
-            case 35044: Units(1025, 1030, 1002); break;
-            case 35051: Units(1027); break;
-            case 35061: Units(1065, 1061, 1062, 1062, 1062); break;
-            case 35062: Units(1064); break;
-            case 35063: Units(1063, 1064); break;
-            case 35064: Units(1063, 1064, 1064); break;
+            case 35001: Fixed((1023, 20), (1023, 28), (1020, 24), (1061, 8)); break;
+            case 35002: Fixed((3002, 23), (1022, 35)); break;
+            case 35011: Fixed((1021, 4), (1021, 20), (1023, 23), (1061, 8)); break;
+            case 35012: Fixed((1022, 35), (3001, 12)); break;
+            case 35013: Fixed((1021, 10), (1021, 26)); break;
+            case 35031: Fixed((1031, 20), (1032, 12), (1061, 35)); break;
+            case 35041: Fixed((1031, 20), (1032, 12), (1061, 35)); break;
+            case 35032: Fixed((1028, 33), (1028, 37), (3003, 2)); break;
+            case 35033: Fixed((1029, 30), (1002, 24), (1002, 8)); break;
+            case 35034: Fixed((1029, 18), (1025, 4)); break;
+            case 35042: Fixed((1002, 20), (1002, 12), (3004, 16)); break;
+            case 35043: Fixed((3051, 22), (1002, 10)); break;
+            case 35044: Fixed((3051, 26), (1002, 6), (1025, 35)); break;
+            case 35051: Units(3006); break;
+            case 35061: Fixed((1061, 15), (1062, 20), (1062, 27), (1065, 0), (1062, 6)); break;
+            // Current event definitions omit the extra pitcher and replace two pitchers
+            // with a single monitor. Keep the known pad, never mix the old and new counts.
+            case 35062: Fixed((1064, 4)); break;
+            case 35063: Fixed((1063, 18), (1064, 20)); break;
+            case 35064: Fixed((1063, 4), (1064, 29), (1064, 39)); break;
             // Wake-up, reinforcement and absorption events do not create any monsters.
         }
         return wave;
@@ -150,6 +165,12 @@ public sealed partial class GameRoom
             }
             var mon = CreateMonsterActor(entry.Id, tile.Value);
             if (mon == null) continue;
+            if (IsBranchAlly(mon)) mon.Hero.TeamId = 10;
+            if (eventId == 32060 && entry.Id == 1033)
+            {
+                var shield = CreateBuff(10331101, 0, 3, buff_source.Types.source.Skill, 103311);
+                mon.Hero.Buffs[shield.UniqueId] = shield;
+            }
             Room.Monsters.Add(mon);
             added.Add(mon);
             if (mon.Hero.MonsterType == Hero.Types.MonsterType.PveBoss) _bossSpawned = true;
@@ -157,15 +178,554 @@ public sealed partial class GameRoom
         return added;
     }
 
+    // Room creation has no branch selector. Pick once at the start of a match, before
+    // building missions, and reuse the selected ID for every subsequent lookup.
+    private void PickRoomWaveRoute()
+    {
+        if (!IsPveRoom || Room.MapId is not (82012 or 83001 or 83002) || AcademyElection) return;
+        if (!_configs.Map.InfoDict.TryGetValue(Room.MapId, out var map) || map.DifficultyIds.Count < 2) return;
+        Room.MapDifficultyId = map.DifficultyIds[Random.Shared.Next(map.DifficultyIds.Count)];
+        var route = _configs.GetMapDifficultyItem(Room.MapId,Room.MapDifficultyId,Room.Difficulty);
+        Room.MapEventIds.Clear();
+        Room.MapEventIds.AddRange(route.ProgressEvents);
+    }
+
+    private void AddTermSpawns()
+    {
+        foreach (int term in Room.RoomTerms.Distinct())
+        {
+            int eventId = (Room.MapId,term) switch
+            {
+                (83001,60103) => 35021,
+                (83002,60108) => 35051,
+                (82007,60001 or 60002) => 32112,
+                (82007,60003) => 32111,
+                _ => 0
+            };
+            if (eventId != 0 && !Room.MapEventIds.Contains(eventId)) Room.MapEventIds.Add(eventId);
+            if (!AcademyElection || term is not (60201 or 60202)) continue;
+            var free = PickFreeMonsterSpawnNodes(1);
+            if (free.Count == 0) continue;
+            var extra = CreateMonsterActor(term == 60201 ? 1021 : 1022,free[0]);
+            if (extra != null) Room.Monsters.Add(extra);
+        }
+    }
+
+    // Progress events can be anchored to a vote, a kill objective, or a previous event.
+    private readonly Dictionary<int, int> _waveStart = new();
+    private readonly HashSet<long> _waveDefeats = new();
+    private int _nextCreation, _branchChoice, _academyWinner;
+    private bool _investigatingPhoenix, _deputySummoned;
+    private bool AcademyElection => Room?.MapId == 82012 && Room.Difficulty == 4;
+
+    private void ResetWaveBranches()
+    {
+        _waveStart.Clear();
+        _waveDefeats.Clear();
+        _nextCreation = _branchChoice = _academyWinner = 0;
+        _investigatingPhoenix = _deputySummoned = false;
+        Room.CampId = 0;
+        Room.VoteIds.Clear();
+        Room.VoteInfo.Clear();
+        foreach (var array in Room.LandBuffs.Values)
+            foreach (var b in array.Buffs.Values.Where(b => b.BuffId is 260001 or 240001).ToList())
+                array.Buffs.Remove(b.UniqueId);
+    }
+
+    private void PlaceWaveObjects()
+    {
+        if (Room.MapId is not (82014 or 82015)) return;
+        int id = Room.MapId == 82014 ? 2400 : 2600;
+        foreach (int node in id == 2400 ? new[] {37,38,39,40,41} : new[] {11,12})
+        {
+            if (_board.GetNode(node) == null) continue;
+            if (!Room.LandBuffs.TryGetValue(node, out var arr)) Room.LandBuffs[node] = arr = new BuffArray();
+            var b = CreateBuff(id * 100 + 1, 0, 1, buff_source.Types.source.Summon, id);
+            b.NodeId = node;
+            b.BuffIndex = ++_landBuffIndexCounter;
+            b.Chain.Add(b.Source.Clone());
+            arr.Buffs[b.UniqueId] = b;
+        }
+    }
+
+    private bool IsBranchAlly(Player unit) => Room?.MapId == 82013 && unit?.Hero?.HeroId is 2026 or 2027;
+    private bool SkipBranchEncounter(Player unit) => IsBranchAlly(unit) ||
+        (Room.MapId == 82014 && unit.Hero.HeroId == 1033 && Layers(unit,10331101) > 0);
+
+    private int LimitBranchDamage(Player target, int amount)
+    {
+        if (amount <= 0 || !IsMonsterActor(target) || target.Hero == null) return amount;
+        if (SkipBranchEncounter(target)) return 0;
+        if (!AcademyElection || _deputySummoned || target.Hero.HeroId is not (1018 or 1019)) return amount;
+        int floor = target.Hero.MaxHp * (target.Hero.HeroId == 1018 ? 70 : 60) / 100;
+        return Math.Clamp(target.Hero.Hp - floor, 0, amount);
+    }
+
+    private async Task OnBranchDefeatAsync(Player killer, Player unit)
+    {
+        int id = unit.Hero.HeroId;
+        var effects = new List<HeroAttrEffect>();
+        if (Room.MapId == 82014 && id is 1037 or 1038 or 1039)
+        {
+            var scientist = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId == 1033 && m.Hero.Hp > 0);
+            if (scientist == null) return;
+            int layers = Layers(scientist,10331101);
+            if (layers <= 0 || id != 1040 - layers) return;
+            _nextCreation = id == 1039 ? 0 : id + 1;
+            if (layers > 1) PutHeroStatus(scientist,10331101,103311,layers - 1,0,effects);
+            else RemoveBuffByIdLocked(scientist,10331101,effects);
+            await PushHeroAttrsLockedAsync(scientist.Id, CauseOrigin.Types.source.Skill,103711,effects);
+        }
+        if (Room.MapId == 82015 && id == 1044 && killer?.Hero != null && !IsMonsterActor(killer))
+        {
+            killer.Hero.Cards.Add(CreateCardInfo(21020));
+            effects.Add(BuildCardChangeEffect(killer.Id,killer.Hero));
+            await PushHeroAttrsLockedAsync(unit.Id,CauseOrigin.Types.source.Skill,104411,effects);
+        }
+    }
+
+    private async Task ReviveCreationAsync(Player scientist)
+    {
+        if (_nextCreation == 0 || scientist.Hero.Hp <= 0) return;
+        var next = CreateMonsterActor(_nextCreation, scientist.Hero.NodeId);
+        if (next == null) return;
+        _nextCreation = 0;
+        Room.Monsters.Add(next);
+        await PublishMonsterSpawnLockedAsync(next);
+    }
+
+    private async Task CheckDragonHealthAsync()
+    {
+        foreach (int id in new[] { 32053, 32054 })
+        {
+            if (!Room.MapEventIds.Contains(id) || _triggeredProgressEvents.Contains(id)) continue;
+            var p = _configs.MapEvent.InfoDict[id].Triggerparams;
+            if (p.Count == 2 && Room.Monsters.Any(m => m.Hero?.HeroId == p[0] && m.Hero.Hp > 0 &&
+                m.Hero.Hp * 100 <= m.Hero.MaxHp * p[1])) await RunWaveEventLockedAsync(id);
+        }
+    }
+
+    private bool ObjectiveDone(int id) => Room.MapMissions.Any(m => m.MissionId == id &&
+        m.MissionState == MapMission.Types.State.Complete);
+
+    private async Task CollectGardenEggAsync(Player player)
+    {
+        if (Room.CampId != 0 || player?.Hero?.Hp is not > 0 || IsMonsterActor(player)) return;
+        int node = player.Hero.NodeId;
+        if (!Room.LandBuffs.TryGetValue(node, out var arr)) return;
+        var egg = arr.Buffs.Values.FirstOrDefault(b => b.BuffId == 260001);
+        var mission = Room.MapMissions.FirstOrDefault(m => m.MissionId == 320810 && m.MissionState == MapMission.Types.State.Accept);
+        if (egg == null || mission == null || mission.Targets.Count == 0) return;
+        arr.Buffs.Remove(egg.UniqueId);
+        await BroadcastLandBuffNodeLockedAsync(node);
+        var effects = new List<HeroAttrEffect>();
+        PutHeroStatus(player,260002,2600,Layers(player,260002)+1,0,effects,buff_source.Types.source.Summon);
+        await PushHeroAttrsLockedAsync(player.Id,CauseOrigin.Types.source.Mission,320810,effects);
+        mission.LastProgressPlayerId = player.Id;
+        if (--mission.Targets[0].TargetNum <= 0) mission.MissionState = MapMission.Types.State.Complete;
+        await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission = mission });
+    }
+
+    private async Task ActivateBranchMissionAsync(int id)
+    {
+        if (Room.MapMissions.Any(m => m.MissionId == id)) return;
+        var m = BuildMapMissionFromConfig(id);
+        if (m == null) return;
+        m.MissionState = MapMission.Types.State.Accept;
+        Room.MapMissions.Add(m);
+        await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission = m });
+    }
+
+    private async Task<bool> OfferBranchVoteAsync()
+    {
+        if (Room.MapId is not (82013 or 82015) || Room.CampId != 0) return false;
+        if (_pending?.CmdId == CmdIds.VoteC2S) return true;
+        var ids = new List<int>();
+        if (Room.MapId == 82013)
+        {
+            if (!ObjectiveDone(320500)) return false;
+            ids.AddRange(new[] {2026,2027});
+        }
+        else
+        {
+            if (ObjectiveDone(320800)) ids.Add(1046);
+            if (ObjectiveDone(320810)) ids.Add(1047);
+            if (_investigatingPhoenix)
+            {
+                if (ids.Count == 2) await ResolveBranchVoteAsync(1053);
+                return false;
+            }
+            if (ids.Count == 0) return false;
+            ids.Add(1053);
+        }
+        var human = Room.Players.FirstOrDefault(p => !p.IsBot && p.Hero != null);
+        if (human == null)
+        {
+            await ResolveBranchVoteAsync(ids[0]);
+            return false;
+        }
+        _branchChoice = ids[0];
+        Room.VoteIds.Clear();
+        Room.VoteIds.AddRange(ids);
+        long sn = NextSn();
+        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.VoteC2S, PlayerId = human.Id };
+        var vote = new VoteC2S();
+        vote.VoteIds.AddRange(ids);
+        await PushPredictActionLockedAsync(CmdIds.VoteC2S,human.Id,sn,vote);
+        return true;
+    }
+
+    public async Task HandleBranchVoteAsync(long upSn, long playerId, int selected, bool confirm, long sn = 0)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            bool valid = Room?.State == Room.Types.State.Running && _pending?.CmdId == CmdIds.VoteC2S
+                && _pending.PlayerId == playerId && (sn == 0 || sn == _pending.Sn);
+            if (!confirm)
+            {
+                if (valid && Room.VoteIds.Contains(selected)) _branchChoice = selected;
+                await _sink.SendAckAsync(CmdIds.VoteSelectS2C,upSn,new VoteSelectS2C
+                    { PlayerId = playerId, SelectId = valid ? _branchChoice : 0 });
+                return;
+            }
+            await _sink.SendAckAsync(CmdIds.VoteS2C,upSn,new VoteS2C
+                { PlayerId = playerId, SelectId = valid ? _branchChoice : 0 });
+            if (!valid) return;
+            _pending = null;
+            // Offline bots follow the local player's choice, so no tie roll is needed.
+            foreach (var bot in Room.Players.Where(p => p.IsBot))
+                await _sink.SendPushAsync(CmdIds.VoteS2C,new VoteS2C { PlayerId = bot.Id, SelectId = _branchChoice });
+            await _sink.SendPushAsync(CmdIds.PkAfterVoteS2C,new PkAfterVoteS2C { CampId = _branchChoice });
+            await ResolveBranchVoteAsync(_branchChoice);
+            await BeginNextRoundLockedAsync();
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task ResolveBranchVoteAsync(int id)
+    {
+        if (Room.CampId != 0) return;
+        Room.VoteIds.Clear();
+        if (id == 1053 && (!ObjectiveDone(320800) || !ObjectiveDone(320810)))
+        {
+            _investigatingPhoenix = true;
+            return;
+        }
+        int eventId = id switch { 2026 => 32052, 2027 => 32051, 1046 => 32081, 1047 => 32082, 1053 => 32088, _ => 0 };
+        if (!Room.MapEventIds.Contains(eventId)) return;
+        Room.CampId = id;
+        var diff = _configs.GetMapDifficultyItem(Room.MapId, Room.MapDifficultyId, Room.Difficulty);
+        foreach (int mid in diff.PveMissions)
+        {
+            var m = _configs.PVEMission.InfoDict[mid];
+            if (m.PveMissionTriggerType == PVEMissionTriggerType.VoteResult && m.Triggerparams.Contains(id))
+                await ActivateBranchMissionAsync(mid);
+        }
+        if (Room.MapId == 82015)
+        {
+            foreach (var m in Room.MapMissions.Where(m => m.MissionId is 320800 or 320810 && m.MissionState == MapMission.Types.State.Accept))
+            {
+                m.MissionState = MapMission.Types.State.Remove;
+                await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission = m });
+            }
+            foreach (var pair in Room.LandBuffs.ToArray())
+            {
+                var egg = pair.Value.Buffs.Values.FirstOrDefault(b => b.BuffId == 260001);
+                if (egg != null && pair.Value.Buffs.Remove(egg.UniqueId)) await BroadcastLandBuffNodeLockedAsync(pair.Key);
+            }
+        }
+        await RunWaveEventLockedAsync(eventId);
+    }
+
+    private async Task BranchRoundStartAsync()
+    {
+        if (!AcademyElection) return;
+        var rules = _configs.PVEMission.S4ConfigDict;
+        if (_academyWinner == 0 && Room.Round >= rules[1].Params[0])
+        {
+            int Votes(int id) => Room.Monsters.Count(m => m.Hero?.HeroId == id && m.Hero.Hp > 0);
+            // Client ElectionWindow gives a tie to the dessert party.
+            _academyWinner = Votes(1021) > Votes(1022) ? 1021 : 1022;
+            var config = rules[_academyWinner].RewardConfigs;
+            await _sink.SendPushAsync(CmdIds.S4ElectionResultS2C,new S4ElectionResultS2C());
+            foreach (int id in config[13].Values) await ActivateBranchMissionAsync(id);
+            foreach (int id in config[12].Values) await RunWaveEventLockedAsync(id);
+        }
+        if (_deputySummoned || _academyWinner == 0) return;
+        var boss = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId is 1018 or 1019 && m.Hero.Hp > 0);
+        if (boss == null) return;
+        bool shield = boss.Hero.HeroId == 1018;
+        if (Room.Round < 8 && boss.Hero.Hp > boss.Hero.MaxHp * (shield ? 70 : 60) / 100) return;
+        int tile = PickFreeMonsterSpawnNodes(1).FirstOrDefault(-1);
+        if (tile < 0) return;
+        var deputy = CreateMonsterActor(shield ? 1077 : 1078,tile);
+        if (deputy == null) return;
+        _deputySummoned = true;
+        Room.Monsters.Add(deputy);
+        await PublishMonsterSpawnLockedAsync(deputy);
+    }
+
+    // Each spirit grants a separate, removable bonus, even when several have the same type.
+    private readonly Dictionary<long, long> _spiritLinks = new();
+
+    private Player FestivalBoss() => Room.Monsters.FirstOrDefault(m =>
+        m.Hero?.HeroId == 1011 && m.Hero.Hp > 0);
+
+    private bool ExtremeFestival => Room?.MapId == 82008 && Room.Difficulty == 4;
+    private readonly HashSet<long> _retiredSpirits = new();
+    private readonly List<int> _spiritSlots = new(3);
+    private int _festivalRelicTier;
+    private long _blueSoulAttacker;
+
+    private void ResetFestival()
+    {
+        _spiritLinks.Clear();
+        _retiredSpirits.Clear();
+        _spiritSlots.Clear();
+        _festivalRelicTier = 0;
+        _blueSoulAttacker = 0;
+    }
+
+    private void FestivalDefeat(Player killer, Player victim, List<HeroAttrEffect> effects)
+    {
+        if (Room.MapId != 82008 || victim.Hero.HeroId is not (1009 or 1010 or 1041 or 1042)
+            || !_retiredSpirits.Add(victim.Id)) return;
+        if (victim.Hero.HeroId is 1041 or 1042)
+        {
+            if (FestivalBoss() is { } owner)
+            {
+                effects.Add(FestivalHp(owner, -Math.Max(1, owner.Hero.MaxHp / 10), 11));
+                if (owner.Hero.Hp == 0) _bossDefeated = true;
+            }
+            return;
+        }
+        ReleaseSpiritLink(victim, effects);
+        if (!ExtremeFestival) return;
+        if (killer?.Hero != null && !IsMonsterActor(killer))
+        {
+            killer.Hero.Cards.Add(CreateCardInfo(21017));
+            effects.Add(BuildCardChangeEffect(killer.Id, killer.Hero));
+        }
+        if (FestivalBoss() is not { } boss || _spiritSlots.Count >= 3) return;
+        _spiritSlots.Add(victim.Hero.HeroId == 1009 ? 1 : 2);
+        int code = _spiritSlots[0] * 9 + _spiritSlots.ElementAtOrDefault(1) * 3 + _spiritSlots.ElementAtOrDefault(2);
+        PutHeroStatus(boss, 10111202, 101112, code, 0, effects);
+    }
+
+    private async Task FestivalRoundStartLockedAsync()
+    {
+        if (!ExtremeFestival || FestivalBoss() is not { } boss) return;
+        int tile = _spiritSlots.Count == 3 ? PickFreeMonsterSpawnNodes(1).FirstOrDefault(-1) : -1;
+        if (tile >= 0)
+        {
+            // The client encodes three slots in base 3. A majority of swords summons 1041, halberds summon 1042.
+            var config = _configs.Skill.InfoDict[101112];
+            int id = config.Params[_spiritSlots.Count(x => x == 1) >= 2 ? 2 : 3];
+            var summon = CreateMonsterActor(id, tile);
+            if (summon != null)
+            {
+                _spiritSlots.Clear();
+                var effects = new List<HeroAttrEffect>();
+                PutHeroStatus(boss, 10111202, 101112, 0, 0, effects);
+                await PushHeroAttrsLockedAsync(boss.Id, CauseOrigin.Types.source.Skill, 101112, effects);
+                Room.Monsters.Add(summon);
+                await PublishMonsterSpawnLockedAsync(summon);
+            }
+        }
+        foreach (var spirit in Room.Monsters.Where(m => m.Hero?.HeroId == 1042 && m.Hero.Hp > 0))
+        {
+            var poison = new List<HeroAttrEffect>();
+            foreach (var p in Room.Players.Where(p => p.Hero?.Hp > 0 &&
+                _board.GetDistance(spirit.Hero.NodeId, p.Hero.NodeId) <= 3))
+                PutHeroStatus(p, 10081102, 104211, 1, 3, poison);
+            if (poison.Count > 0) await PushHeroAttrsLockedAsync(spirit.Id, CauseOrigin.Types.source.Skill, 104211, poison);
+        }
+    }
+
+    private void EndFestivalBattle(Player a, Player b, List<HeroAttrEffect> effects)
+    {
+        _blueSoulAttacker = 0;
+        if (!ExtremeFestival) return;
+        var spirit = a.Hero.HeroId == 1041 ? a : b.Hero.HeroId == 1041 ? b : null;
+        if (spirit == null || spirit.Hero.Hp <= 0) return;
+        int count = Layers(spirit, 10410101);
+        if (count > 1) PutHeroStatus(spirit, 10410101, 104101, count - 1, 0, effects);
+        else if (count == 1) RemoveBuffByIdLocked(spirit, 10410101, effects);
+    }
+
+    // Mission choices are offered after the monster phase. A single turn may finish multiple objectives.
+    private async Task<bool> OfferFestivalRewardsLockedAsync()
+    {
+        if (Room.MapId != 82008) return false;
+        foreach (var mission in Room.MapMissions)
+        {
+            if (mission.MissionState != MapMission.Types.State.Accept || mission.Targets.Count == 0 ||
+                mission.Targets.Any(t => t.TargetNum > 0)) continue;
+            var reward = _configs.PVEMission.InfoDict[mission.MissionId].RewardParam;
+            mission.MissionState = MapMission.Types.State.Complete;
+            await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission });
+            await ApplyMissionProgressLockedAsync(mission.MissionId);
+            if (reward.Count < 1) continue;
+            var effects = new List<HeroAttrEffect>();
+            foreach (var player in Room.Players.Where(p => p.Hero != null))
+            {
+                if (reward.Count == 3 && reward[1] == 21017)
+                {
+                    for (int i = 0; i < reward[2]; i++) player.Hero.Cards.Add(CreateCardInfo(21017));
+                    effects.Add(BuildCardChangeEffect(player.Id, player.Hero));
+                }
+                if (!player.IsBot) continue;
+                int pick = PickLibraryMissionRelicForTierLocked(player, reward[0]);
+                if (pick <= 0) continue;
+                await _sink.SendPushAsync(CmdIds.SelectRelicS2C, new SelectRelicS2C { PlayerId = player.Id, RelicId = pick });
+                await GrantAndApplyRelicLockedAsync(player, pick);
+            }
+            if (effects.Count > 0) await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Mission, mission.MissionId, effects);
+            var human = Room.Players.FirstOrDefault(p => !p.IsBot && p.Hero != null);
+            if (human != null && await PromptFestivalRelicLockedAsync(human, reward[0], null)) return true;
+        }
+        return false;
+    }
+
+    private async Task<bool> PromptFestivalRelicLockedAsync(Player p, int tier, HashSet<int> exclude)
+    {
+        var offers = PickLibraryRelicOffersForTierLocked(p, 3, tier, exclude);
+        if (offers.Count == 0 && exclude != null) offers = PickLibraryRelicOffersForTierLocked(p, 3, tier, null);
+        if (offers.Count == 0) return false;
+        _festivalRelicTier = tier;
+        _currentRelicOffers = offers;
+        long sn = NextSn();
+        var data = new SelectRelicC2S { Lv = tier };
+        data.Relics.AddRange(offers);
+        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.SelectRelicC2S, PlayerId = p.Id, Context = "FestivalMission" };
+        await PushPredictActionLockedAsync(CmdIds.SelectRelicC2S, p.Id, sn, data);
+        return true;
+    }
+
+    private static int SpiritCard(UseEffectCardC2S req) => req.CardId == 21017
+        ? req.UseSelectCardIndex switch { 1 => 21018, 2 => 21019, _ => 0 }
+        : req.CardId;
+
+
+    private void InitFestivalSpirit(Hero h)
+    {
+        void Passive(int id)
+        {
+            var b = CreateBuff(id, 0, 0, buff_source.Types.source.Skill, id / 100);
+            h.Buffs[b.UniqueId] = b;
+        }
+        if (h.HeroId == 1008) Passive(10081101);
+        if (h.HeroId == 1009) { Passive(10091101); Passive(10091201); }
+        if (h.HeroId == 1010) Passive(10101101);
+        if (!ExtremeFestival) return;
+        if (h.HeroId is 1009 or 1010) Passive(10091301);
+        if (h.HeroId == 1011) Passive(10111201);
+        if (h.HeroId == 1041) Passive(10411101);
+        if (h.HeroId == 1042) Passive(10421101);
+    }
+
+    private async Task PublishMonsterSpawnLockedAsync(Player monster)
+    {
+        var h = monster.Hero;
+        if (Room.MapId == 82008 && h.HeroId is 1009 or 1010 &&
+            !_spiritLinks.ContainsKey(monster.Id) && FestivalBoss() is { } boss)
+        {
+            bool sword = h.HeroId == 1009;
+            int skill = sword ? 100911 : 101011;
+            var buff = CreateBuff(skill * 100 + 2, 0, 0, buff_source.Types.source.Skill, skill);
+            _spiritLinks.Add(monster.Id, buff.UniqueId);
+            var effects = new List<HeroAttrEffect>();
+            PublishStatus(boss, buff, true, effects);
+            AdjustHeroStats(boss, sword ? 0 : 2, sword ? 2 : 0, effects);
+            await PushHeroAttrsLockedAsync(boss.Id, CauseOrigin.Types.source.Skill, skill, effects);
+        }
+
+        // Late spawns show base stats first and inherit each global bonus exactly once.
+        bool boosted = Room.MapId == 82008 && (Room.MonsterAtkAdd != 0 || Room.MonsterDefAdd != 0);
+        var snapshot = boosted ? monster.Clone() : monster;
+        if (boosted)
+        {
+            snapshot.Hero.Attack -= Room.MonsterAtkAdd;
+            snapshot.Hero.Defense -= Room.MonsterDefAdd;
+        }
+        await _sink.SendPushAsync(CmdIds.MonsterRefreshS2C, new MonsterRefreshS2C { Monster = snapshot });
+        if (!boosted) return;
+        await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Unknown, 0, new[]
+        {
+            new HeroAttrEffect { PlayerId = monster.Id, Atk = new HeroAtkChangeS2C { PlayerId = monster.Id, CurrAtk = h.Attack } },
+            new HeroAttrEffect { PlayerId = monster.Id, Def = new HeroDefChangeS2C { PlayerId = monster.Id, CurrDef = h.Defense } }
+        });
+    }
+
+    private static HeroAttrEffect FestivalHp(Player p, int delta, int damageType)
+    {
+        var h = p.Hero;
+        int old = h.Hp;
+        h.Hp = Math.Clamp(old + delta, 0, h.MaxHp);
+        return new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C
+        {
+            PlayerId = p.Id, OriHp = old, CurrHp = h.Hp, MaxHp = h.MaxHp,
+            ChangeHp = delta, RealChangeHp = delta, DamageType = damageType
+        } };
+    }
+
+    private void ReleaseSpiritLink(Player spirit, List<HeroAttrEffect> effects)
+    {
+        if (!_spiritLinks.Remove(spirit.Id, out long uid) || FestivalBoss() is not { } boss) return;
+        bool sword = spirit.Hero.HeroId == 1009;
+        AdjustHeroStats(boss, sword ? 0 : -2, sword ? -2 : 0, effects);
+        if (boss.Hero.Buffs.Remove(uid, out var buff))
+            effects.Add(new HeroAttrEffect { PlayerId = boss.Id, Buff = new HeroBuffChangeS2C
+            {
+                PlayerId = boss.Id, Buff = buff.Clone(), Op = HeroBuffChangeS2C.Types.Oper.Delete
+            } });
+        effects.Add(FestivalHp(boss, -Math.Max(1, boss.Hero.MaxHp / 10), 11));
+        if (boss.Hero.Hp == 0) _bossDefeated = true;
+    }
+
+    private async Task ResolveSpiritEventLockedAsync(int eventId)
+    {
+        var boss = FestivalBoss();
+        if (boss == null) return;
+        var param = _configs.MapEvent.InfoDict[eventId].Params2;
+        var spirits = Room.Monsters.Where(m => m.Hero?.Hp > 0 && m.Hero.HeroId is 1009 or 1010).ToArray();
+        foreach (var spirit in spirits)
+        {
+            // Extreme counts live spirits without absorbing them.
+            if (eventId != 32070)
+            {
+                var hp = FestivalHp(spirit, -Math.Max(99, spirit.Hero.Hp), 1);
+                await PushHeroAttrsLockedAsync(spirit.Id, CauseOrigin.Types.source.MapEvent, eventId, new[] { hp });
+                var loss = new List<HeroAttrEffect>();
+                ReleaseSpiritLink(spirit, loss);
+                if (loss.Count > 0)
+                    await PushHeroAttrsLockedAsync(boss.Id, CauseOrigin.Types.source.Skill,
+                        spirit.Hero.HeroId == 1009 ? 100911 : 101011, loss);
+                if (boss.Hero.Hp <= 0) break;
+            }
+            var gain = new List<HeroAttrEffect> { FestivalHp(boss, boss.Hero.MaxHp * param[2] / 100, 11) };
+            AdjustHeroStats(boss, param[0], param[1], gain);
+            await PushHeroAttrsLockedAsync(boss.Id, CauseOrigin.Types.source.MapEvent, eventId, gain);
+        }
+    }
+
+
     private async Task RunWaveEventLockedAsync(int eventId)
     {
         if (!_triggeredProgressEvents.Add(eventId)) return;
+        _waveStart[eventId] = Room.GameProgress;
         await _sink.SendPushAsync(CmdIds.MapEventS2C, new MapEventS2C { EventId = eventId });
         if (eventId is 32004 or 32009 or 32022 or 32068) _bossAwakened = true;
         foreach (var mon in AddProgressWaveLocked(eventId))
-            await _sink.SendPushAsync(CmdIds.MonsterRefreshS2C, new MonsterRefreshS2C { Monster = mon });
+            await PublishMonsterSpawnLockedAsync(mon);
 
         var effects = new List<HeroAttrEffect>();
+        if (eventId == 32065)
+        {
+            foreach (var p in Room.Players.Where(p => p.Hero?.Hp > 0))
+                PutHeroStatus(p, 10009, 103301, Layers(p, 10009) + 2, 99, effects);
+        }
         if (eventId == 32046)
         {
             foreach (var p in Room.Players.Where(p => p.Hero != null))
@@ -174,12 +734,20 @@ public sealed partial class GameRoom
                 effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
             }
         }
+        bool spiritEvent = Room.MapId == 82008 && eventId is 32025 or 32026 or 32070;
+        if (spiritEvent) await ResolveSpiritEventLockedAsync(eventId);
         var desc = _configs.GetMapEventDesc(eventId) ?? "";
         string stats = desc.Replace("所有的怪物", "所有怪物").Split("所有怪物").Skip(1).LastOrDefault() ?? "";
         int attack = stats.Contains("攻击力+2") ? 2 : stats.Contains("攻击力+1") ? 1 : 0;
         int defense = stats.Contains("防御力+2") ? 2 : stats.Contains("防御力+1") ? 1 : 0;
         var config = _configs.MapEvent.InfoDict[eventId];
-        if (config.MapEventEffectConfigs.TryGetValue(3, out var values) && values.Values.Count >= 2)
+        if (spiritEvent)
+        {
+            // At difficulty 3 the text says +1, but the round-10 event grants +2/+2.
+            attack = config.Params1[0];
+            defense = config.Params1[1];
+        }
+        else if (config.MapEventEffectConfigs.TryGetValue(3, out var values) && values.Values.Count >= 2)
         {
             attack = values.Values[0];
             defense = values.Values[1];
@@ -240,6 +808,6 @@ public sealed partial class GameRoom
         await _sink.SendPushAsync(CmdIds.UseEffectCardS2C, cast);
         Room.Monsters.Add(summoned);
         if (_inMonsterPhase) _monsterTurnQueue.Enqueue(summoned.Id);
-        await _sink.SendPushAsync(CmdIds.MonsterRefreshS2C, new MonsterRefreshS2C { Monster = summoned });
+        await PublishMonsterSpawnLockedAsync(summoned);
     }
 }

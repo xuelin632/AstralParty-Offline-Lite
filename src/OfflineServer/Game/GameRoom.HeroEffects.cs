@@ -116,95 +116,134 @@ public sealed partial class GameRoom
         _loveDefensePenalty[p.Id] = penalty;
     }
 
-    private void OnRealHealingLocked(List<HeroAttrEffect> changes)
+    // 3041201 persists through a conversion, including at zero stacks. Capped heals still count.
+    private void GainWarmth(Player p, List<HeroAttrEffect> effects)
     {
-        if (!IsPveRoom)
-            return;
-        foreach (var change in changes.Where(x => x?.Hp?.RealChangeHp > 0 && x.Hp.OriHp > 0 && x.Hp.CurrHp > x.Hp.OriHp).ToArray())
+        if (!IsPveRoom || p?.Hero?.HeroId != 304 || p.Hero.Hp <= 0) return;
+        int count = Layers(p, 3041201);
+        if (count >= 5) return;
+        PutHeroStatus(p, 3041201, 30412, count + 1, 0, effects);
+        AdjustHeroStats(p, 0, 1, effects);
+    }
+
+    private void OnHealingLocked(List<HeroAttrEffect> changes, long causeId)
+    {
+        // The extra HP from a biscuit or a star upgrade is a change of capacity.
+        if (!IsPveRoom || causeId is 50007 or 50008 or 50009) return;
+        for (int i = 0, n = changes.Count; i < n; i++)
         {
+            var change = changes[i];
+            if (change?.Hp is not { OriHp: > 0, RealChangeHp: > 0 }) continue;
             var p = GetPlayer(change.PlayerId);
-            if (p?.Hero?.HeroId != 304 || p.Hero.Hp <= 0)
-                continue;
-            int count = Layers(p, 3041201);
-            if (count >= 5)
-                continue;
-            PutHeroStatus(p, 3041201, 30412, count + 1, 0, changes);
-            AdjustHeroStats(p, 0, 1, changes);
+            if (p?.Hero?.HeroId != 304) continue;
+            if (changes.Take(i).Any(e => e.PlayerId == p.Id && e.Lv != null)) continue;
+            GainWarmth(p, changes);
         }
     }
 
-    private void StartDorothyVisit(Player p, Player ally, List<HeroAttrEffect> effects)
+    private IEnumerable<Player> DorothyAllies(Player mover) =>
+        Room.Players.Where(x => x.Id != mover.Id && x.Hero?.Hp > 0 &&
+            x.Hero.NodeId == mover.Hero.NodeId && x.Hero.TeamId == mover.Hero.TeamId);
+
+    private void HealDorothyPair(Player mover, Player ally, List<HeroAttrEffect> effects)
     {
-        var h = p.Hero;
-        if (Layers(p, 3041201) >= 5)
-        {
-            int power = h.Defense;
-            AdjustHeroStats(p, power, -5, effects);
-            _turnTempAtk[p.Id] = _turnTempAtk.GetValueOrDefault(p.Id) + power;
-            RemoveBuffByIdLocked(p, 3041201, effects);
-            PutHeroStatus(p, 3040202, 30402, power, 1, effects);
-        }
-        SyncSkillPlace(p, ally.Hero.NodeId, ally.Hero.BackNodeId, ally.Hero.FrontNodeIds, effects);
-        _dorothyVisits.TryAdd(p.Id, new());
-        PutHeroStatus(p, 3040203, 30402, 1, 1, effects);
+        HealWithOverflowLocked(mover, 1, effects);
+        HealWithOverflowLocked(ally, 1, effects);
+        SyncPaparaLowHpPassiveLocked(ally, effects);
     }
 
-    private async Task VisitAlliesLockedAsync(Player mover)
+    private void GrantVisitAttack(Player mover, Player ally, List<HeroAttrEffect> effects)
     {
-        if (!IsPveRoom || mover.Hero.HeroId != 304)
-            return;
-        var effects = new List<HeroAttrEffect>();
-        foreach (var ally in Room.Players.Where(x => x != mover && x.Hero?.Hp > 0 &&
-            x.Hero.NodeId == mover.Hero.NodeId && x.Hero.TeamId == mover.Hero.TeamId))
+        if (!_dorothyVisits.TryGetValue(mover.Id, out var visited)) return;
+        foreach (var p in new[] { ally, mover })
         {
-            foreach (var p in new[] { mover, ally })
+            if (!visited.Add(p.Id)) continue;
+            PutHeroStatus(p, 3040202, 30402, 0, 1, effects);
+            AdjustHeroStats(p, 1, 0, effects);
+        }
+    }
+
+    private async Task StartDorothyVisitLockedAsync(Player mover, Player target, List<HeroAttrEffect> effects)
+    {
+        bool charged = Layers(mover, 3041201) >= 5;
+        // Keep the target's forward routes for server pathfinding. A teleport has no incoming edge.
+        SyncSkillPlace(mover, target.Hero.NodeId, target.Hero.BackNodeId, target.Hero.FrontNodeIds, effects);
+        effects[^1].Place.Place.BackNodeId = -1;
+        _dorothyVisits.TryAdd(mover.Id, new());
+        PutHeroStatus(mover, 3040201, 30402, 0, 1, effects);
+        await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.Skill, 30402, effects);
+        effects.Clear();
+
+        var allies = DorothyAllies(mover).ToArray();
+        foreach (var ally in allies)
+        {
+            var heal = new List<HeroAttrEffect>();
+            HealDorothyPair(mover, ally, heal);
+            ApplySupportHealing(mover, heal);
+            await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.Skill, 30412, heal);
+        }
+        if (charged)
+        {
+            int power = mover.Hero.Defense;
+            PutHeroStatus(mover, 3040203, 30402, 0, 1, effects);
+            AdjustHeroStats(mover, power, 0, effects);
+            _turnTempAtk[mover.Id] = _turnTempAtk.GetValueOrDefault(mover.Id) + power;
+            PutHeroStatus(mover, 3041201, 30412, 0, 0, effects);
+            AdjustHeroStats(mover, 0, -5, effects);
+        }
+        foreach (var ally in allies) GrantVisitAttack(mover, ally, effects);
+    }
+
+    // Group contacts by crossed tile for the client. Follow-up stats are sent after MoveS2C.
+    private void CollectDorothyVisits(Player mover, HeroSkillMoveEffectS2C movement, List<HeroAttrEffect> followUp)
+    {
+        int node = mover.Hero.NodeId;
+        void Append(int skill, long actor, List<HeroAttrEffect> effects)
+        {
+            if (effects.Count == 0) return;
+            if (!movement.EffectData.TryGetValue(node, out var tile))
+                movement.EffectData[node] = tile = new HeroSkillMoveEffect();
+            var msg = new UpdateHeroAttrS2C
             {
-                var h = p.Hero;
-                if (h.Hp < h.MaxHp)
-                {
-                    int old = h.Hp++;
-                    effects.Add(new HeroAttrEffect
-                    {
-                        PlayerId = p.Id,
-                        Hp = new HeroHpChangeS2C
-                        {
-                            PlayerId = p.Id,
-                            OriHp = old,
-                            CurrHp = h.Hp,
-                            MaxHp = h.MaxHp,
-                            RealHp = h.Hp,
-                            ChangeHp = 1,
-                            RealChangeHp = 1
-                        }
-                    });
-                    SyncPaparaLowHpPassiveLocked(p, effects);
-                }
-                if (_dorothyVisits.TryGetValue(mover.Id, out var visited) && visited.Add(p.Id))
-                {
-                    AdjustHeroStats(p, 1, 0, effects);
-                    PutHeroStatus(p, 3040201, 30402, 1, 1, effects);
-                }
-            }
+                PlayerId = actor,
+                Cause = new CauseOrigin { S = CauseOrigin.Types.source.Skill, Id = skill }
+            };
+            msg.EffectDatas.AddRange(effects);
+            tile.Effects.Add(msg);
         }
-        if (effects.Count > 0)
-            await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.Skill, 30412, effects);
+
+        foreach (var ally in DorothyAllies(mover))
+        {
+            var heal = new List<HeroAttrEffect>();
+            HealDorothyPair(mover, ally, heal);
+            Append(30412, mover.Id, heal);
+            GainWarmth(mover, followUp);
+            GainWarmth(ally, followUp);
+            if (HasRelic(mover, 50041))
+            {
+                AddCureStacksLocked(mover, 2, followUp);
+                AddCureStacksLocked(ally, 2, followUp);
+            }
+            var attack = new List<HeroAttrEffect>();
+            GrantVisitAttack(mover, ally, attack);
+            Append(30402, ally.Id, attack);
+        }
     }
 
     private void FinishVisitLocked(Player p, List<HeroAttrEffect> effects)
     {
-        if (!_dorothyVisits.Remove(p.Id, out var visited))
-            return;
+        if (!_dorothyVisits.Remove(p.Id, out var visited)) return;
         foreach (long id in visited)
         {
             var ally = GetPlayer(id);
-            if (ally?.Hero == null)
-                continue;
+            if (ally?.Hero == null) continue;
             AdjustHeroStats(ally, -1, 0, effects);
-            RemoveBuffByIdLocked(ally, 3040201, effects);
+            RemoveBuffByIdLocked(ally, 3040202, effects);
         }
-        RemoveBuffByIdLocked(p, 3040202, effects);
+        RemoveBuffByIdLocked(p, 3040201, effects);
         RemoveBuffByIdLocked(p, 3040203, effects);
     }
+
 
     private void GivePandaCounter(Player p, int food, List<HeroAttrEffect> effects)
     {

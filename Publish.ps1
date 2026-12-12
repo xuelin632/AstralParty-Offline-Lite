@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$ProtocolDir,
     [Parameter(Mandatory)][string]$LoaderZip,
     [Parameter(Mandatory)][string]$NoticesDir,
-    [Parameter(Mandatory)][string]$Workspace
+    [Parameter(Mandatory)][string]$Workspace,
+    [ValidatePattern('^[0-9a-f]{64}$')][string]$ReleaseId=([guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N'))
 )
 $ErrorActionPreference='Stop'
 $Workspace=[IO.Path]::GetFullPath($Workspace)
@@ -28,6 +29,11 @@ Get-ChildItem -LiteralPath "$PSScriptRoot\src" -Recurse -File | Where-Object {
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
     Copy-Item -LiteralPath $_.FullName -Destination $file
 }
+[IO.File]::WriteAllText("$build\src\OfflineMod\ReleaseIdentity.cs",'[assembly: System.Reflection.AssemblyMetadata("ReleaseId", "' + $ReleaseId + '")]')
+foreach($name in 'OfflineServer','LocalCatalog'){
+    Copy-Item -LiteralPath "$build\src\OfflineMod\ReleaseIdentity.cs" -Destination "$build\src\$name"
+}
+
 foreach($project in 'OfflineServer','LocalCatalog','Prepare','BugRegressionTests'){
     $output=if($project -eq 'OfflineServer'){"$build\Server"}else{"$build\$project"}
     & dotnet publish "$build\src\$project" -c Release -r win-x64 --self-contained true -o $output -p:DebugType=None -p:DebugSymbols=false -v:q
@@ -73,4 +79,32 @@ foreach($f in Get-ChildItem -LiteralPath $package -Recurse -File){
     if($f.Name -match '^(AstralParty_CN|AstralParty\.Runtime|Unity|GameAssembly|player_save|catalog_|__data|__info)' -or $f.Extension -in '.bin','.bundle','.log','.pdb','.es3'){throw $f.Name}
     if($f.Extension -eq '.dll' -and $f.Name -ne 'CesiumLoader.SDK.dll' -and $private -contains (Get-FileHash $f.FullName).Hash){throw $f.Name}
 }
+# Sign a file manifest for this build. The independent GitHub ZIP digest remains the
+# trusted reference for downloads. No private signing key is written to disk.
+$records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName){
+    $relative=$file.FullName.Substring($package.Length+1)
+    if($relative -in 'Appearance.txt','README.md' -or $relative.StartsWith('Payload\Notices\')){continue}
+    $installed=switch($relative){
+        'Payload\Mod\OfflineMod.dll' {'Client\AstralParty_ModLoader\mods\OfflineMod\OfflineMod.dll'}
+        'Payload\Mod\OfflineMod.json' {'Client\AstralParty_ModLoader\mods\OfflineMod\OfflineMod.json'}
+        'Payload\Host\AstralParty.LocalCatalog.dll' {'Server\AstralParty.LocalCatalog.dll'}
+        'Payload\Host\AstralParty.LocalCatalog.exe' {'Server\AstralParty.LocalCatalog.exe'}
+        'Payload\Host\AstralParty.OfflineServer.dll' {'Server\AstralParty.OfflineServer.dll'}
+        'Payload\Host\AstralParty.OfflineServer.exe' {'Server\AstralParty.OfflineServer.exe'}
+        default {''}
+    }
+    [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
+}
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.0.7';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$rsa=[Security.Cryptography.RSACng]::new(3072)
+try {
+    $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $key=[Convert]::ToBase64String($rsa.ExportParameters($false).Modulus)
+} finally { $rsa.Dispose() }
+[IO.File]::WriteAllBytes("$package\Release.json",$manifest)
+[IO.File]::WriteAllText("$package\Release.sig",[Convert]::ToBase64String($sig))
+$checker=[IO.File]::ReadAllText("$PSScriptRoot\ReleaseCheck.ps1").Replace('@RELEASE_PUBLIC_KEY@',$key)
+[IO.File]::WriteAllText("$package\ReleaseCheck.ps1",$checker,[Text.UTF8Encoding]::new($true))
+& "$package\ReleaseCheck.ps1"
+
 Write-Host "Staged for testing: $package"

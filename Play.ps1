@@ -5,6 +5,7 @@ try {
     if(!(Test-Path -LiteralPath "$PSScriptRoot\Payload\Host\Prepare.exe")){
         throw '这里是源码目录。请从 GitHub Releases 下载名称以 win-x64.zip 结尾的免编译包，解压后启动。'
     }
+    & "$PSScriptRoot\ReleaseCheck.ps1"
     $root=if($env:AP_LITE_HOME){[IO.Path]::GetFullPath($env:AP_LITE_HOME)}else{"$PSScriptRoot.local"}
     if($Check -or !(Test-Path -LiteralPath "$root\profile.id")){
         & "$PSScriptRoot\Setup.ps1" -GameRoot $GameRoot -ExtraCache $ExtraCache -Check:$Check

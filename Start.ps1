@@ -1,5 +1,8 @@
 ﻿$ErrorActionPreference='Stop'
 $root=if($env:AP_LITE_HOME){[IO.Path]::GetFullPath($env:AP_LITE_HOME)}else{"$PSScriptRoot.local"}
+if((Test-Path -LiteralPath "$PSScriptRoot\Payload") -or !(Test-Path -LiteralPath "$PSScriptRoot\src\OfflineMod\OfflineController.cs")){
+    & "$PSScriptRoot\ReleaseCheck.ps1" -RuntimeRoot $root
+}
 if(!(Test-Path -LiteralPath "$root\profile.id")){throw '请先运行 Setup.cmd，并检查 AP_LITE_HOME。'}
 $id=[IO.File]::ReadAllText("$root\profile.id").Trim()
 if($id -notmatch '^aplite[0-9a-f]{12}$'){throw '无效的独立用户目录。'}

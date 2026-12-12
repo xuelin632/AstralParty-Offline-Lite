@@ -126,6 +126,18 @@ public sealed partial class GameRoom
     private bool ValidateSpecialCardTarget(Player p, UseEffectCardC2S req)
     {
         if (!IsPveRoom) return true;
+        if (req.CardId is 21017 or 21018 or 21019)
+        {
+            var monster = GetActor(req.TargetIds.FirstOrDefault());
+            if (req.TargetIds.Count != 1 || monster?.Hero?.Hp is not > 0 || !IsMonsterActor(monster)) return false;
+            return SpiritCard(req) switch
+            {
+                21018 => monster.Hero.HeroId != 1001,
+                21019 => _board.GetDistance(p.Hero.NodeId, monster.Hero.NodeId) <=
+                    _configs.Card.InfoDict[21019].Params.Last() + p.Hero.CardDistance,
+                _ => false
+            };
+        }
         if (req.CardId == 21015)
         {
             long id = req.TargetIds.FirstOrDefault();
