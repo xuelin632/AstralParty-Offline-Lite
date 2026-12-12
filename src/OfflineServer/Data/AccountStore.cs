@@ -21,7 +21,7 @@ public sealed class SavedPlayerProfile
 }
 
 /// <summary>
-/// 离线全解锁玩家档案管理器：自动解锁全部角色、立绘皮肤、头像/卡背/骰子/特效/KV 与全部难度。
+/// 离线档案保留所有角色和难度。外观选项只影响本次运行，不覆盖已保存的选择。
 /// </summary>
 public sealed class AccountStore
 {
@@ -29,9 +29,23 @@ public sealed class AccountStore
     private readonly string _savePath;
     public SavedPlayerProfile Profile { get; private set; }
 
-    public AccountStore(ConfigStore configs, string serverDataRoot)
+    public bool ExtendedAppearance { get; }
+    private readonly Dictionary<int, int> _defaultFashion = new();
+
+    private static bool ReadAppearance(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try { return File.ReadAllText(path).Trim() == "1"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    public AccountStore(ConfigStore configs, string serverDataRoot, string appearanceFile = null)
     {
         _configs = configs;
+        ExtendedAppearance = ReadAppearance(appearanceFile);
         Directory.CreateDirectory(serverDataRoot);
         _savePath = Path.Combine(serverDataRoot, "player_save.json");
         LoadOrCreate();
@@ -68,11 +82,11 @@ public sealed class AccountStore
     public void EnsureDefaultFashion()
     {
         // 从 Item/Fashion 表获取各部位合法默认装扮 ID（1=头像, 2=背景, 3=卡背, 4=骰子, 5=击杀特效, 6=主页KV）
-        int defHead = GetFirstFashionId(ItemType.AccountHeadShot, 71001);
-        int defBg = GetFirstFashionId(ItemType.AccountBackground, 72001);
-        int defCardBack = GetFirstFashionId(ItemType.CardBack, 73001);
-        int defDice = GetFirstFashionId(ItemType.Dice, 74001);
-        int defEffect = GetFirstFashionId(ItemType.Effect, 75001);
+        int defHead = GetFirstFashionId(ItemType.AccountHeadShot, 70001);
+        int defBg = GetFirstFashionId(ItemType.AccountBackground, 71001);
+        int defCardBack = GetFirstFashionId(ItemType.CardBack, 75001);
+        int defDice = GetFirstFashionId(ItemType.Dice, 72099);
+        int defEffect = GetFirstFashionId(ItemType.Effect, 73001);
         int defKv = GetFirstFashionId(ItemType.Kv, 76001);
 
         if (_configs.Fashion != null)
@@ -86,6 +100,12 @@ public sealed class AccountStore
             if (curKv != null) defKv = curKv.Id;
         }
 
+        _defaultFashion[(int)FashionType.AccountHeadShot] = defHead;
+        _defaultFashion[(int)FashionType.AccountBackground] = defBg;
+        _defaultFashion[(int)FashionType.CardBack] = defCardBack;
+        _defaultFashion[(int)FashionType.Dice] = defDice;
+        _defaultFashion[(int)FashionType.Effect] = defEffect;
+        _defaultFashion[(int)FashionType.Kv] = defKv;
         for (int plan = 1; plan <= 3; plan++)
         {
             if (!Profile.FashionPlans.TryGetValue(plan, out var map) || map == null)
@@ -93,12 +113,8 @@ public sealed class AccountStore
                 map = new Dictionary<int, int>();
                 Profile.FashionPlans[plan] = map;
             }
-            if (!map.ContainsKey(1)) map[1] = defHead;
-            if (!map.ContainsKey(2)) map[2] = defBg;
-            if (!map.ContainsKey(3)) map[3] = defCardBack;
-            if (!map.ContainsKey(4)) map[4] = defDice;
-            if (!map.ContainsKey(5)) map[5] = defEffect;
-            if (!map.ContainsKey(6)) map[6] = defKv;
+            foreach (var slot in _defaultFashion)
+                map.TryAdd(slot.Key, slot.Value);
         }
         if (Profile.UsePlan < 1 || Profile.UsePlan > 3) Profile.UsePlan = 1;
     }
@@ -144,7 +160,26 @@ public sealed class AccountStore
         };
     }
 
-    public Player BuildFullUnlockedPlayer()
+    private FashionPlan VisiblePlan(int plan)
+    {
+        var result = new FashionPlan { Plan = plan };
+        var slots = ExtendedAppearance ? Profile.FashionPlans[plan] : _defaultFashion;
+        foreach (var slot in slots)
+            result.Fashion[slot.Key] = slot.Value;
+        return result;
+    }
+
+    public int VisibleSkin(int heroId, int requested = 0)
+    {
+        if (ExtendedAppearance)
+        {
+            if (requested != 0) return requested;
+            if (Profile.HeroSkins.TryGetValue(heroId, out int saved) && saved != 0) return saved;
+        }
+        return _configs.GetDefaultStandingPaintingItemId(heroId);
+    }
+
+    public Player BuildLobbyPlayer()
     {
         EnsureDefaultFashion();
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -226,15 +261,8 @@ public sealed class AccountStore
         }
 
         // 装扮方案
-        foreach (var kv in Profile.FashionPlans.OrderBy(x => x.Key))
-        {
-            var fp = new FashionPlan { Plan = kv.Key };
-            foreach (var slot in kv.Value)
-            {
-                fp.Fashion[slot.Key] = slot.Value;
-            }
-            player.FashionPlan.Add(fp);
-        }
+        foreach (int plan in Profile.FashionPlans.Keys.Order())
+            player.FashionPlan.Add(VisiblePlan(plan));
 
         // 解锁全部已实装角色（满级 6 级 + 自动解锁该角色全部官方潜能突破）
         if (_configs.Character != null)
@@ -242,9 +270,7 @@ public sealed class AccountStore
             int maxPveLv = _configs.GetMaxPveHeroLevel();
             foreach (var ch in _configs.Character.Infos.Where(_configs.IsValidPlayableHero))
             {
-                int adorn = Profile.HeroSkins.TryGetValue(ch.Id, out int savedAdorn) && savedAdorn != 0
-                    ? savedAdorn
-                    : _configs.GetDefaultStandingPaintingItemId(ch.Id);
+                int adorn = VisibleSkin(ch.Id);
                 var strengthen = new PveHeroStrengthen { Level = maxPveLv, Exp = 0 };
                 strengthen.Talent.AddRange(_configs.GetHeroBreakIds(ch.Id));
                 player.RoleCard[ch.Id] = new RoleCard
@@ -261,12 +287,19 @@ public sealed class AccountStore
             }
         }
 
-        // 解锁全部皮肤、头像、卡背、骰子、特效、KV、货币与常规道具
+        // 每名可用角色保留自己的初始立绘，包括共享立绘组的角色。
+        var defaults = player.RoleCard.Values.Select(c => c.UseAdorn).ToHashSet();
+        defaults.UnionWith(_defaultFashion.Values);
         if (_configs.Item != null)
         {
             foreach (var item in _configs.Item.Infos)
             {
                 if (item.Id <= 0) continue;
+                if (!ExtendedAppearance && item.ItemType is
+                    (ItemType.HeroStandingPainting or ItemType.SkinFittings or
+                     ItemType.AccountHeadShot or ItemType.AccountBackground or ItemType.CardBack or
+                     ItemType.Dice or ItemType.Effect or ItemType.Kv) && !defaults.Contains(item.Id))
+                    continue;
                 int count = item.ItemType == ItemType.Currency ? 999999 : 1;
                 player.BagItems.Add(new ItemEtc
                 {
@@ -313,12 +346,7 @@ public sealed class AccountStore
         };
 
         int planKey = Profile.FashionPlans.ContainsKey(Profile.UsePlan) ? Profile.UsePlan : 1;
-        var fp = new FashionPlan { Plan = planKey };
-        foreach (var kv in Profile.FashionPlans[planKey])
-        {
-            fp.Fashion[kv.Key] = kv.Value;
-        }
-        p.FashionPlan.Add(fp);
+        p.FashionPlan.Add(VisiblePlan(planKey));
 
         // 保留已选皮肤映射与满级 6 级潜能突破，供房间选人与进图读取
         if (_configs.Character != null)
@@ -326,9 +354,7 @@ public sealed class AccountStore
             int maxPveLv = _configs.GetMaxPveHeroLevel();
             foreach (var ch in _configs.Character.Infos.Where(_configs.IsValidPlayableHero))
             {
-                int adorn = Profile.HeroSkins.TryGetValue(ch.Id, out int savedAdorn) && savedAdorn != 0
-                    ? savedAdorn
-                    : _configs.GetDefaultStandingPaintingItemId(ch.Id);
+                int adorn = VisibleSkin(ch.Id);
                 var strengthen = new PveHeroStrengthen { Level = maxPveLv, Exp = 0 };
                 strengthen.Talent.AddRange(_configs.GetHeroBreakIds(ch.Id));
                 p.RoleCard[ch.Id] = new RoleCard
@@ -366,17 +392,13 @@ public sealed class AccountStore
             BattlePass = new BattlePass { Gear = 0 }
         };
 
-        var fp = new FashionPlan { Plan = 1 };
-        foreach (var kv in Profile.FashionPlans[1])
-        {
-            fp.Fashion[kv.Key] = kv.Value;
-        }
-        p.FashionPlan.Add(fp);
+        p.FashionPlan.Add(VisiblePlan(1));
         return p;
     }
 
     public void UpdateFashion(int plan, IDictionary<int, int> fashion)
     {
+        if (!ExtendedAppearance) return;
         if (!Profile.FashionPlans.TryGetValue(plan, out var map))
         {
             map = new Dictionary<int, int>();
@@ -391,12 +413,14 @@ public sealed class AccountStore
 
     public void SelectFashionPlan(int plan)
     {
+        if (!ExtendedAppearance) return;
         Profile.UsePlan = plan;
         Save();
     }
 
     public void UpdateHeroSkin(int heroId, int itemId)
     {
+        if (!ExtendedAppearance) return;
         Profile.HeroSkins[heroId] = itemId;
         Save();
     }

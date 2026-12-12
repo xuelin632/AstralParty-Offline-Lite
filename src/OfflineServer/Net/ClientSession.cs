@@ -661,7 +661,7 @@ public sealed class ClientSession : GameRoom.IPushSink
         _sessionId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         var account = _accounts.BuildAccountInfo(nick);
-        _currentPlayer = _accounts.BuildFullUnlockedPlayer();
+        _currentPlayer = _accounts.BuildLobbyPlayer();
 
         var resp = new ConnectS2C
         {

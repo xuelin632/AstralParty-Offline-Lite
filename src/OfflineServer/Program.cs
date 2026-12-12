@@ -31,7 +31,7 @@ internal static class Program
         Console.SetOut(new TeeTextWriter(Console.Out, fileWriter));
 
         var configs = new ConfigStore(serverDataRoot, fallbackGameData);
-        var accounts = new AccountStore(configs, serverDataRoot);
+        var accounts = new AccountStore(configs, serverDataRoot, args.ElementAtOrDefault(2));
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>

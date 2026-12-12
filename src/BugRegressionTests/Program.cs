@@ -6,7 +6,7 @@ using OfflineServer.Protocol;
 using party.model;
 using party.protocol;
 
-// No sockets or AccountStore are created: every scenario uses an in-memory room and push sink.
+// No sockets. Appearance tests use a temporary profile, never the player's save.
 internal static partial class Program
 {
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -20,6 +20,10 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("Appearance defaults and missing or invalid options", () => CheckAppearance("defaults")),
+            ("Appearance inventory and all six slots", () => CheckAppearance("inventory")),
+            ("Appearance legacy profile round trip", () => CheckAppearance("restore")),
+            ("Appearance hero selection and skin confirmation", () => CheckAppearance("room")),
             ("PVE NancyRemote", () => CheckEdge("NancyRemote")),
             ("PVE NancyUpgrade", () => CheckEdge("NancyUpgrade")),
             ("PVE NancyFinish", () => CheckEdge("NancyFinish")),
@@ -1019,11 +1023,11 @@ internal static partial class Program
         try
         {
             var account = new AccountStore(_configs, tempRoot);
-            Player full = account.BuildFullUnlockedPlayer();
+            Player full = account.BuildLobbyPlayer();
             foreach (var (heroId, spId) in new[] { (130, 100130001), (307, 100307001), (308, 100308001) })
             {
                 Require(full.RoleCard.TryGetValue(heroId, out var fullRole) && fullRole.UseAdorn == spId && fullRole.Collected,
-                    $"Full unlocked account profile did not include Hero {heroId} with UseAdorn {spId}.");
+                    $"Lobby profile did not include Hero {heroId} with UseAdorn {spId}.");
             }
             Player host = account.BuildRoomHostPlayer();
             foreach (var (heroId, spId) in new[] { (130, 100130001), (307, 100307001), (308, 100308001) })

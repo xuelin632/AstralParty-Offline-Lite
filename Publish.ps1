@@ -62,9 +62,11 @@ foreach($framework in $runtime.includedFrameworks){
         Copy-Item -LiteralPath "$pkgs\$($framework.name).Runtime.win-x64\$($framework.version)\$name" -Destination "$dist\Notices\$($framework.name)-$name"
     }
 }
-foreach($name in 'Play.cmd','Play.ps1','Setup.ps1','Start.ps1','Firewall.ps1','README.md'){
+foreach($name in 'Play.cmd','Play.ps1','Setup.ps1','Start.ps1','Firewall.ps1','README.md','Appearance.txt'){
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination $package
 }
+# A local preference must never change the public default.
+[IO.File]::WriteAllText("$package\Appearance.txt","0`n")
 # Refuse to ship local protocol libraries, caches, game executables, symbols or saves.
 $private=Get-ChildItem "$build\src\Protocol" -Filter '*.dll' -File | ForEach-Object {(Get-FileHash $_.FullName).Hash}
 foreach($f in Get-ChildItem -LiteralPath $package -Recurse -File){

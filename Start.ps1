@@ -6,6 +6,12 @@ if($id -notmatch '^aplite[0-9a-f]{12}$'){throw '无效的独立用户目录。'}
 $profileDir="$env:USERPROFILE\AppData\LocalLow\feimo\AstralParty_CN_profiles\$id"
 $game="$root\Client\AstralParty_CN.exe"
 $server="$root\Server\AstralParty.OfflineServer.exe"
+$hostDll='AstralParty.OfflineServer.dll'
+if(Test-Path -LiteralPath "$PSScriptRoot\Payload\Host\$hostDll"){
+    if((Get-FileHash -LiteralPath "$PSScriptRoot\Payload\Host\$hostDll").Hash -ne (Get-FileHash -LiteralPath "$root\Server\$hostDll").Hash){
+        throw '运行目录中的服务端与本包版本不一致。请解压到新目录，并确保 AP_LITE_HOME 未指向旧目录。'
+    }
+}
 $catalog="$root\LocalCatalog\AstralParty.LocalCatalog.exe"
 if(Test-Path -LiteralPath "$root\Server\AstralParty.LocalCatalog.exe"){$catalog="$root\Server\AstralParty.LocalCatalog.exe"}
 $ranges=@('0.0.0.1-126.255.255.255','127.0.0.2-255.255.255.254','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
@@ -60,7 +66,7 @@ try {
     $res=Start-Process -FilePath $catalog -WorkingDirectory ([IO.Path]::GetDirectoryName($catalog)) -WindowStyle Hidden -PassThru
     $children+=$res
     Wait-LocalPort $res 18842
-    $srv=Start-Process -FilePath $server -WorkingDirectory $root -ArgumentList '127.0.0.1 8800' -WindowStyle Hidden -PassThru
+    $srv=Start-Process -FilePath $server -WorkingDirectory $root -ArgumentList ('127.0.0.1 8800 "' + $PSScriptRoot + '\Appearance.txt"') -WindowStyle Hidden -PassThru
     $children+=$srv
     Wait-LocalPort $srv 8800
     Write-Status '本地服务已就绪。'

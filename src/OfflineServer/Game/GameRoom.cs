@@ -316,13 +316,13 @@ public sealed partial class GameRoom
                 return;
             }
             bar.HeroId = req.HeroId;
-            bar.UseAdorn = req.UseAdorn != 0 ? req.UseAdorn : GetPlayerPreferredAdorn(GetPlayer(playerId), req.HeroId);
+            bar.UseAdorn = _accounts.VisibleSkin(req.HeroId, req.UseAdorn);
             bar.PveLevel = Math.Max(req.PveLevel, _configs.GetMaxPveHeroLevel());
             // 客户端 ChoiceHeroC2S2 通常不携带 PveTalentId（为 0），PVE 模式下自动装配该角色已解锁的潜能突破（如史莱姆 11201 -> 11203 无距离限制）
             bar.PveTalentId = req.PveTalentId > 0
                 ? req.PveTalentId
                 : (IsPveRoom ? _configs.GetHeroBreakIds(req.HeroId).FirstOrDefault() : 0);
-            bar.SkinPendant = req.SkinPendant;
+            bar.SkinPendant = _accounts.ExtendedAppearance ? req.SkinPendant : 0;
 
             // 若玩家所选英雄与某 Bot 预选冲突，自动为 Bot 换选其他英雄
             AssignBotHeroesLocked(affirmBots: false);
@@ -442,10 +442,10 @@ public sealed partial class GameRoom
 
             if (req.UseAdorn != 0)
             {
-                bar.UseAdorn = req.UseAdorn;
+                bar.UseAdorn = _accounts.VisibleSkin(bar.HeroId, req.UseAdorn);
                 _accounts.UpdateHeroSkin(bar.HeroId, req.UseAdorn);
             }
-            if (req.SkinPendant != 0) bar.SkinPendant = req.SkinPendant;
+            if (req.SkinPendant != 0) bar.SkinPendant = _accounts.ExtendedAppearance ? req.SkinPendant : 0;
             bar.AffirmedSkin = req.Affirmed;
 
             await _sink.SendAckAsync(CmdIds.ChooseSkinS2C, upSn, new ChooseSkinS2C
