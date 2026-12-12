@@ -1146,7 +1146,7 @@ public sealed partial class GameRoom
     private async Task TriggerVendorLandLockedAsync(Player player, MapNodeData node)
     {
         var lp = _configs.GetLandParams(LandType.Vendor);
-        int price = lp.Count > 0 ? lp[0] : 5;
+        int price = HasRelic(player, 50064) ? 3 : (lp.Count > 0 ? lp[0] : 5);
         _pendingVendorPrice = price;
 
         if (!player.IsBot)
@@ -1454,6 +1454,6 @@ public sealed partial class GameRoom
             Console.WriteLine($"[Skill/107] {target.Nick} 鼠鼠护盾抵挡 {blocked} 点伤害 (剩余={dmg})");
         }
 
-        return dmg;
+        return ApplyRelicDefenderDamageModLocked(target, dmg, effects ?? new List<HeroAttrEffect>());
     }
 }

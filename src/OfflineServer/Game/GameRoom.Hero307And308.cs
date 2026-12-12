@@ -466,7 +466,7 @@ public sealed partial class GameRoom
         for (int hit = 0; hit < 3; hit++)
         {
             if (target.Hero.Hp <= 0) break;
-            ApplyHero307SkillDamageHitLocked(caster, target, baseDamage: 1, extraAllDamageBonus, effects, killedMonsters);
+            ApplyHero307SkillDamageHitLocked(caster, target, 1, extraAllDamageBonus + GetNewRelicAllDamageBonusLocked(caster, target, true), effects, killedMonsters);
         }
 
         // 获得 1 层 3071301【从头开始】
@@ -536,14 +536,13 @@ public sealed partial class GameRoom
         int baseDamage,
         int extraAllDamageBonus,
         List<HeroAttrEffect> effects,
-        List<Player> killedMonsters)
+        List<Player> killedMonsters, bool isTentacle = false)
     {
         if (victim?.Hero == null || victim.Hero.Hp <= 0 || baseDamage <= 0) return false;
 
         int dmg = baseDamage + GetHero308CourageDamageBonusLocked(caster) + extraAllDamageBonus;
         if (_vulnerableTargets.GetValueOrDefault(victim.Id, 0) > 0) dmg += 1;
         dmg = ApplyDirectDamageModsLocked(victim, dmg, effects);
-        dmg = ApplyRelicDefenderDamageModLocked(victim, dmg, effects);
         if (dmg <= 0) return false;
 
         int ori = victim.Hero.Hp;
@@ -560,7 +559,7 @@ public sealed partial class GameRoom
                 ChangeHp = -dmg,
                 OriHp = ori,
                 CurrHp = victim.Hero.Hp,
-                RealChangeHp = -dmg,
+                RealChangeHp = -realDmg,
                 RealHp = victim.Hero.Hp,
                 MaxHp = victim.Hero.MaxHp,
                 DamageType = 1,
@@ -568,6 +567,7 @@ public sealed partial class GameRoom
             }
         });
 
+        if (!isTentacle) ApplyErosion(caster, victim, effects);
         if (victim.Hero.Hp == 0)
         {
             HandleHeroKilledLocked(caster, victim, effects);
@@ -898,7 +898,7 @@ public sealed partial class GameRoom
         if (target?.Hero == null) return;
 
         // 1. 回复 2 点生命值（潘大猛被动回血 +2；即使满血也推送恢复特效对齐官服 seq=219）
-        int healAmt = target.Hero.HeroId == 110 ? 4 : 2;
+        int healAmt = !IsPveRoom && target.Hero.HeroId == 110 ? 4 : 2;
         int oriHp = target.Hero.Hp;
         int newHp = oriHp > 0 ? Math.Min(target.Hero.MaxHp, oriHp + healAmt) : oriHp;
         target.Hero.Hp = newHp;

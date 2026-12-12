@@ -17,14 +17,13 @@ public sealed partial class GameRoom
 {
     private readonly Dictionary<long, int> _actorSalaryStacks = new();
     private readonly Dictionary<long, int> _actorEnergyStacks = new();
-    private readonly Dictionary<long, int> _actorCounterStacks = new();
     private readonly Dictionary<long, int> _actorCrimeStacks = new();
     private readonly Dictionary<long, int> _actorMindStacks = new();
     private readonly Dictionary<long, int> _actorWarmFlameStacks = new();
     private readonly Dictionary<long, int> _actorSuperEnergyStacks = new();
 
-    private readonly Dictionary<long, int> _relicTotalMoveAccum = new();
-    private readonly Dictionary<long, int> _relicEffectCardCounter = new();
+    private readonly Dictionary<(long Player, int Chip), int> _relicTotalMoveAccum = new();
+    private readonly Dictionary<long, List<int>> _candySpeed = new();
     private readonly Dictionary<long, int> _relicFeatherCounter = new();
     private readonly Dictionary<long, int> _relicRocketCounter = new();
     private readonly Dictionary<long, int> _relicAnchorTempAtk = new();
@@ -41,13 +40,16 @@ public sealed partial class GameRoom
     {
         _actorSalaryStacks.Clear();
         _actorEnergyStacks.Clear();
-        _actorCounterStacks.Clear();
         _actorCrimeStacks.Clear();
         _actorMindStacks.Clear();
         _actorWarmFlameStacks.Clear();
         _actorSuperEnergyStacks.Clear();
         _relicTotalMoveAccum.Clear();
-        _relicEffectCardCounter.Clear();
+        _knownHands.Clear();
+        _loopReady.Clear();
+        _loopSelection = null;
+        _roundChipStats.Clear();
+        _candySpeed.Clear();
         _relicFeatherCounter.Clear();
         _relicRocketCounter.Clear();
         _relicAnchorTempAtk.Clear();
@@ -113,22 +115,23 @@ public sealed partial class GameRoom
     {
         if (p?.Hero == null || delta == 0) return _actorEnergyStacks.GetValueOrDefault(p?.Id ?? 0);
         int ori = _actorEnergyStacks.GetValueOrDefault(p.Id);
-        int next = Math.Max(0, ori + delta);
+        int next = Math.Clamp(ori + delta, 0, 15);
         _actorEnergyStacks[p.Id] = next;
         effects.Add(new HeroAttrEffect
         {
             PlayerId = p.Id,
             EnergyNum = new HeroEnergyNumChangeS2C { PlayerId = p.Id, ChangeNum = next - ori, OriNum = ori, CurrNum = next }
         });
+        if (HasRelic(p, 50084) && (ori > 5) != (next > 5)) AppendAddMoveSyncEffectLocked(p, effects);
         return next;
     }
 
     private int AddCounterStacksLocked(Player p, int delta, List<HeroAttrEffect> effects)
     {
-        if (p?.Hero == null || delta == 0) return _actorCounterStacks.GetValueOrDefault(p?.Id ?? 0);
-        int ori = _actorCounterStacks.GetValueOrDefault(p.Id);
+        if (p?.Hero == null || delta == 0) return p?.Hero?.CounterNum ?? 0;
+        int ori = p.Hero.CounterNum;
         int next = Math.Max(0, ori + delta);
-        _actorCounterStacks[p.Id] = next;
+        p.Hero.CounterNum = next;
         effects.Add(new HeroAttrEffect
         {
             PlayerId = p.Id,
@@ -140,9 +143,10 @@ public sealed partial class GameRoom
     private int AddCrimeStacksLocked(Player p, int delta, List<HeroAttrEffect> effects)
     {
         if (p?.Hero == null || delta == 0) return _actorCrimeStacks.GetValueOrDefault(p?.Id ?? 0);
-        int ori = _actorCrimeStacks.GetValueOrDefault(p.Id);
+        int ori = _actorCrimeStacks.GetValueOrDefault(p.Id, p.Hero.CrimeNum);
         int next = Math.Max(0, ori + delta);
         _actorCrimeStacks[p.Id] = next;
+        p.Hero.CrimeNum = next;
         effects.Add(new HeroAttrEffect
         {
             PlayerId = p.Id,
@@ -179,7 +183,9 @@ public sealed partial class GameRoom
     private int GetRelicTotalMoveBonusLocked(Player player)
     {
         if (player?.Hero == null || IsMonsterActor(player)) return 0;
-        int bonus = 0;
+        int bonus = 2 * (Layers(player, 5008802) + Layers(player, 3051302));
+        if (_candySpeed.TryGetValue(player.Id, out var sugars)) bonus += 2 * sugars.Count;
+        if (Layers(player, 5007102) > 0) bonus += 2;
         if (HasRelic(player, 50004)) bonus += 1;
         if (HasRelic(player, 50005)) bonus += 2;
         if (HasRelic(player, 50006)) bonus += 4;
@@ -273,12 +279,16 @@ public sealed partial class GameRoom
         }
         void SyncUseCardMax()
         {
-            hero.UseCardMaxNum = GetPlayerUseCardMaxNum(player);
+            hero.UseCardMaxNum = Math.Max(hero.UseCardMaxNum + 1, GetPlayerUseCardMaxNum(player));
             effects.Add(new HeroAttrEffect { PlayerId = player.Id, UseCardNum = new HeroUseCardNumChangeS2C { PlayerId = player.Id, UseCardNum = _turnCardUsedCount.GetValueOrDefault(player.Id), UseCardMaxNum = hero.UseCardMaxNum } });
         }
 
         switch (relicId)
         {
+            case 50027:
+            case 50056:
+                _knownHands.TryAdd(player.Id, hero.Cards.Select(c => c.UniqueId).ToHashSet());
+                break;
             case 50001: AddAtk(1); break;
             case 50002: AddAtk(2); break;
             case 50003: AddAtk(5); break;
@@ -301,9 +311,7 @@ public sealed partial class GameRoom
                 break;
             case 50037: // 诅咒之剑：施加青之诅咒 Buff 10091202（永久不显示回合数 99）
             {
-                var curse = CreateBuff(10091202, 0, 1, buff_source.Types.source.Unknown, 50037);
-                hero.Buffs[curse.UniqueId] = curse;
-                effects.Add(new HeroAttrEffect { PlayerId = player.Id, Buff = new HeroBuffChangeS2C { PlayerId = player.Id, Buff = curse.Clone(), Op = HeroBuffChangeS2C.Types.Oper.Insert } });
+                PutHeroStatus(player, 10091202, 50037, 1, 0, effects, buff_source.Types.source.Unknown);
                 break;
             }
             case 50043: AddSalaryStacksLocked(player, 5, effects); break; // 星币锤 +5 薪资
@@ -321,14 +329,13 @@ public sealed partial class GameRoom
             case 50083: // 循环往复：+3 次筹码免费刷新，3 回合后送 1 筹码
                 hero.ReRollNum += 3;
                 _relicLoopDelayRounds[player.Id] = 3;
+                PutHeroStatus(player, 5008301, 50083, 3, 0, effects);
                 effects.Add(new HeroAttrEffect { PlayerId = player.Id, Reroll = new HeroReRollChangeS2C { PlayerId = player.Id, ReRollNum = hero.ReRollNum } });
-                break;
-            case 50090: // 永动机：立获 6 充能
-                if (_actorEnergyStacks.GetValueOrDefault(player.Id) < 6)
-                    AddEnergyStacksLocked(player, 6 - _actorEnergyStacks.GetValueOrDefault(player.Id), effects);
                 break;
             case 50091: AddAtk(2); break; // 电磁炮：攻击 +2
         }
+        if (relicId is 50029 or 50035 or 50036 or 50054 or 50084)
+            PutHeroStatus(player, relicId * 100 + 1, relicId, 0, 0, effects, buff_source.Types.source.Relic);
         ApplyNewRelicAcquireLocked(player, relicId, effects);
     }
 
@@ -340,21 +347,7 @@ public sealed partial class GameRoom
         var hero = player.Hero;
         _relicCandyUsedThisTurn.Remove(player.Id);
         _relicQuiverUsedThisTurn.Remove(player.Id);
-        _relicSnakeReduction.Remove(player.Id);
-        _relicGongReduction.Remove(player.Id);
-
-        // 50074 时间怀表：倒地后下一轮开始立即满血复活，且本轮怪物时间静止，随后变为 50080(破碎)
-        if (hero.Hp <= 0 && HasRelic(player, 50074))
-        {
-            hero.Hp = hero.MaxHp;
-            hero.ReviveRoundNum = 0;
-            hero.SelectRelics.Remove(50074);
-            hero.SelectRelics[50080] = true;
-            _timeWatchFreezeMonstersThisRound = true;
-            effects.Add(new HeroAttrEffect { PlayerId = player.Id, Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = hero.MaxHp, OriHp = 0, CurrHp = hero.MaxHp, RealChangeHp = hero.MaxHp, RealHp = hero.MaxHp, MaxHp = hero.MaxHp } });
-            Console.WriteLine($"[Relic/50074] {player.Nick} 触发【时间怀表】满血复活，本轮怪物时间静止！");
-        }
-
+        if (_relicSnakeReduction.Remove(player.Id)) AdjustHeroStats(player, -2, 0, effects);
         if (hero.Hp <= 0) return;
 
         if (IsPveRoom)
@@ -377,6 +370,11 @@ public sealed partial class GameRoom
             foreach (var ally in Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0 && p.Hero.TeamId == hero.TeamId && _board.GetDistance(hero.NodeId, p.Hero.NodeId) <= 5))
             {
                 AddCureStacksLocked(ally, 1, effects);
+                if (ally.Id != player.Id && HasRelic(player, 50041))
+                {
+                    AddCureStacksLocked(ally, 2, effects);
+                    AddCureStacksLocked(player, 2, effects);
+                }
                 if (ally.Hero.Hp < ally.Hero.MaxHp)
                 {
                     int ori = ally.Hero.Hp;
@@ -416,21 +414,16 @@ public sealed partial class GameRoom
             _actorSuperEnergyStacks[player.Id] = _actorSuperEnergyStacks.GetValueOrDefault(player.Id) + 1;
         }
 
-        // 50083 循环往复：3 回合后自动送 1 个未持有的强化筹码
+        // 50083 在行动开始效果结算完毕后开一次免费的三选一。
         if (_relicLoopDelayRounds.TryGetValue(player.Id, out int rem) && rem > 0)
         {
             rem--;
+            if (rem == 0) RemoveBuffByIdLocked(player, 5008301, effects);
+            else PutHeroStatus(player, 5008301, 50083, rem, 0, effects);
             if (rem == 0)
             {
                 _relicLoopDelayRounds.Remove(player.Id);
-                var pool = _configs.Relic?.Infos.Where(r => IsRelicEligibleForRandomPoolLocked(r, hero)).ToList();
-                if (pool != null && pool.Count > 0)
-                {
-                    int giftRelic = pool[Random.Shared.Next(pool.Count)].Id;
-                    hero.SelectRelics[giftRelic] = true;
-                    ApplyFullRelicAcquireLocked(player, giftRelic, effects);
-                    Console.WriteLine($"[Relic/50083] {player.Nick} 触发【循环往复】，自动获得筹码 {giftRelic}！");
-                }
+                _loopReady.Add(player.Id);
             }
             else
             {
@@ -442,7 +435,9 @@ public sealed partial class GameRoom
 
     private void OnRelicTurnEndLocked(Player player, List<HeroAttrEffect> effects)
     {
-        if (player?.Hero == null || player.Hero.Hp <= 0 || IsMonsterActor(player)) return;
+        if (player?.Hero == null || IsMonsterActor(player)) return;
+        OnNewRelicTurnEndLocked(player, effects);
+        if (player.Hero.Hp <= 0) return;
         var hero = player.Hero;
         int limit = _configs.GetHandCardLimit(Room.MapType);
 
@@ -478,28 +473,22 @@ public sealed partial class GameRoom
                 effects.Add(new HeroAttrEffect { PlayerId = player.Id, Gold = new HeroGoldChangeS2C { PlayerId = player.Id, ChangeGold = gain, OriGold = ori, CurrGold = hero.Gold } });
             }
         }
-        OnNewRelicTurnEndLocked(player, effects);
     }
 
     // ==================== 4. 抽牌 / 移动 / 出牌 / 技能 / 转账筹码钩子 ====================
 
-    private void OnPlayerGainCardRelicHookLocked(Player player)
-    {
-        if (player?.Hero == null || IsMonsterActor(player)) return;
-        // 50027 维生素药丸：每获得 1 张卡牌获得 1 层治愈
-        if (HasRelic(player, 50027)) player.Hero.CureNum += 1;
-        // 50056 惊涛御守：获得卡牌回复 1 点生命值
-        if (HasRelic(player, 50056) && player.Hero.Hp > 0 && player.Hero.Hp < player.Hero.MaxHp)
-            player.Hero.Hp += 1;
-    }
-
-    private void OnRelicAfterMoveLocked(Player player, int movePoints, LandType landedType, List<HeroAttrEffect> effects)
+    private void OnRelicRollLocked(Player player, int movePoints, List<HeroAttrEffect> effects)
     {
         if (player?.Hero == null || IsMonsterActor(player) || movePoints <= 0) return;
-        int prevTotal = _relicTotalMoveAccum.GetValueOrDefault(player.Id);
-        int nextTotal = prevTotal + movePoints;
-        _relicTotalMoveAccum[player.Id] = nextTotal;
-
+        int Ticks(int chip, int threshold)
+        {
+            var key = (player.Id, chip);
+            int previous = _relicTotalMoveAccum.GetValueOrDefault(key);
+            int sum = previous + movePoints;
+            _relicTotalMoveAccum[key] = sum;
+            PutHeroStatus(player, chip * 100 + 1, chip, chip == 50084 ? sum % threshold : sum, 0, effects, buff_source.Types.source.Relic);
+            return sum / threshold - previous / threshold;
+        }
         // 50036 “8面”骰子：最终点数==8 得 8 星币；每累计 8 点移动得 1 薪资
         if (HasRelic(player, 50036))
         {
@@ -509,30 +498,24 @@ public sealed partial class GameRoom
                 player.Hero.Gold += 8;
                 effects.Add(new HeroAttrEffect { PlayerId = player.Id, Gold = new HeroGoldChangeS2C { PlayerId = player.Id, ChangeGold = 8, OriGold = ori, CurrGold = player.Hero.Gold } });
             }
-            int salaryTicks = (nextTotal / 8) - (prevTotal / 8);
+            int salaryTicks = Ticks(50036, 8);
             if (salaryTicks > 0) AddSalaryStacksLocked(player, salaryTicks, effects);
         }
 
         // 50054 梦想号模型：每累计 15 点移动，主动技能 CD -1
         if (HasRelic(player, 50054))
         {
-            int cdTicks = (nextTotal / 15) - (prevTotal / 15);
+            int cdTicks = Ticks(50054, 15);
             if (cdTicks > 0) ReduceHeroSkillCdLocked(player, cdTicks, effects);
         }
 
         // 50084 能量回收：每累计 5 点移动，获得 2 充能
         if (HasRelic(player, 50084))
         {
-            int eTicks = (nextTotal / 5) - (prevTotal / 5);
+            int eTicks = Ticks(50084, 5);
             if (eTicks > 0) AddEnergyStacksLocked(player, eTicks * 2, effects);
         }
 
-        // 50088 跃迁引擎：停在怪物突击门或疾行格时，获得 3 充能并下次移速 +2（延迟到下个自己回合开始生效）
-        if (HasRelic(player, 50088) && (landedType == LandType.MonsterPursuit || landedType == LandType.MoveAgain))
-        {
-            AddEnergyStacksLocked(player, 3, effects);
-            _nextTurnMoveBonus[player.Id] = _nextTurnMoveBonus.GetValueOrDefault(player.Id) + 2;
-        }
     }
 
     private void OnRelicAfterEffectCardLocked(
@@ -540,29 +523,20 @@ public sealed partial class GameRoom
         int cardId,
         CardInfoConfigure cfg,
         Player target,
-        bool dealtDamageToMonster,
-        bool healedAlly,
         List<HeroAttrEffect> effects)
     {
         if (caster?.Hero == null || IsMonsterActor(caster)) return;
         var hero = caster.Hero;
         int limit = _configs.GetHandCardLimit(Room.MapType);
 
-        int usedCount = _relicEffectCardCounter.GetValueOrDefault(caster.Id) + 1;
-        _relicEffectCardCounter[caster.Id] = usedCount;
 
         // 50029 魔法秘典：每使用 3 张效果牌复制最后 1 张加入手牌
-        if (HasRelic(caster, 50029) && usedCount % 3 == 0 && hero.Cards.Count < limit)
+        if (AdvanceCardCounter(caster, 50029, 3, effects) && hero.Cards.Count < limit)
         {
             hero.Cards.Add(CreateCardInfo(cardId));
             effects.Add(BuildCardChangeEffect(caster.Id, hero));
         }
 
-        // 50032 标记喷罐：使用效果牌对怪物造成伤害后 +1 标记
-        if (HasRelic(caster, 50032) && dealtDamageToMonster && target != null && target.Hero.Hp > 0)
-        {
-            AddMarkStacksLocked(target, 1, effects);
-        }
 
         // 50033 可口糖果：打牌 +1 治愈，满血时本回合出牌数 +1（每回合限 1 次）
         if (HasRelic(caster, 50033))
@@ -575,19 +549,13 @@ public sealed partial class GameRoom
         }
 
         // 50035 小猪存钱罐：每使用 2 张效果牌得 3 星币
-        if (HasRelic(caster, 50035) && usedCount % 2 == 0)
+        if (AdvanceCardCounter(caster, 50035, 2, effects))
         {
             int ori = hero.Gold;
             hero.Gold += 3;
             effects.Add(new HeroAttrEffect { PlayerId = caster.Id, Gold = new HeroGoldChangeS2C { PlayerId = caster.Id, ChangeGold = 3, OriGold = ori, CurrGold = hero.Gold } });
         }
 
-        // 50041 友情徽章：治疗友方时双方 +2 治愈
-        if (HasRelic(caster, 50041) && healedAlly && target != null && target.Id != caster.Id)
-        {
-            AddCureStacksLocked(caster, 2, effects);
-            AddCureStacksLocked(target, 2, effects);
-        }
 
         // 50047 魔法箭袋：每回合一次，对有标记的怪物用效果牌，+1 标记并复制回手
         if (HasRelic(caster, 50047) && target != null && IsMonsterActor(target) &&
@@ -602,12 +570,8 @@ public sealed partial class GameRoom
         }
 
         // 50056 惊涛御守：使用效果牌受到 1 点伤害（铁处女免疫）
-        if (HasRelic(caster, 50056) && hero.Hp > 1 && !IsAlanaDamageImmuneLocked(caster))
-        {
-            int ori = hero.Hp;
-            hero.Hp -= 1;
-            effects.Add(new HeroAttrEffect { PlayerId = caster.Id, Hp = new HeroHpChangeS2C { PlayerId = caster.Id, ChangeHp = -1, OriHp = ori, CurrHp = hero.Hp, RealChangeHp = -1, RealHp = hero.Hp, MaxHp = hero.MaxHp } });
-        }
+        ApplyChipCardGains(effects);
+        if (HasRelic(caster, 50056)) DealEventDamageLocked(caster, 1, effects);
 
         // 50064 糖果会员证：使用糖果牌(21014/21015/21016) 主动技能 CD -1
         if (HasRelic(caster, 50064) && (cardId == 21014 || cardId == 21015 || cardId == 21016))
@@ -632,21 +596,13 @@ public sealed partial class GameRoom
             }
         }
 
-        // 50071 节日红包：使用高升炮(21009) 出牌 +1，每 3 张全队随机祝福(+6星币+回2血)
+        // 50071 每使用三次高升炮，随机抽取新春祝福。
         if (HasRelic(caster, 50071) && cardId == 21009)
         {
             GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
             int rc = _relicRocketCounter.GetValueOrDefault(caster.Id) + 1;
             _relicRocketCounter[caster.Id] = rc;
-            if (rc % 3 == 0)
-            {
-                foreach (var p in Room.Players.Where(x => x.Hero != null && x.Hero.Hp > 0))
-                {
-                    int oriG = p.Hero.Gold;
-                    p.Hero.Gold += 6;
-                    effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = 6, OriGold = oriG, CurrGold = p.Hero.Gold } });
-                }
-            }
+            if (rc % 3 == 0) GrantFestivalBlessings(effects);
         }
 
         // 50094 采集篮：使用建筑牌 (21026~21031) 获得 1 张牌与 3 星币
@@ -655,11 +611,8 @@ public sealed partial class GameRoom
             int ori = hero.Gold;
             hero.Gold += 3;
             effects.Add(new HeroAttrEffect { PlayerId = caster.Id, Gold = new HeroGoldChangeS2C { PlayerId = caster.Id, ChangeGold = 3, OriGold = ori, CurrGold = hero.Gold } });
-            if (hero.Cards.Count < limit)
-            {
-                DrawCardsIntoHero(hero, 1, null);
-                effects.Add(BuildCardChangeEffect(caster.Id, hero));
-            }
+            DrawCardsAllowOverflowLocked(caster, 1);
+            effects.Add(BuildCardChangeEffect(caster.Id, hero));
         }
         OnNewRelicAfterEffectCardLocked(caster, cardId, effects);
     }
@@ -675,7 +628,7 @@ public sealed partial class GameRoom
         {
             foreach (var m in Room.Monsters.Where(x => x.Hero != null && x.Hero.Hp > 0 && _board.GetDistance(hero.NodeId, x.Hero.NodeId) <= 6))
             {
-                AddMarkStacksLocked(m, 1, effects);
+                AddMarkStacksLocked(m, HasRelic(caster, 50030) && HasRelic(caster, 50048) ? 2 : 1, effects);
             }
             if (HasRelic(caster, 50048) && hero.Cards.Count < limit)
             {
@@ -687,11 +640,13 @@ public sealed partial class GameRoom
         // 50055 三叉戟：给一名友方永久 +1 攻 +1 防
         if (HasRelic(caster, 50055))
         {
-            var ally = Room.Players.FirstOrDefault(p => p.Id != caster.Id && p.Hero != null && p.Hero.Hp > 0 && p.Hero.TeamId == hero.TeamId) ?? caster;
-            ally.Hero.Attack += 1;
-            ally.Hero.Defense += 1;
-            effects.Add(new HeroAttrEffect { PlayerId = ally.Id, Atk = new HeroAtkChangeS2C { PlayerId = ally.Id, CurrAtk = ally.Hero.Attack } });
-            effects.Add(new HeroAttrEffect { PlayerId = ally.Id, Def = new HeroDefChangeS2C { PlayerId = ally.Id, CurrDef = ally.Hero.Defense } });
+            var ally = Room.Players.FirstOrDefault(p => p.Id != caster.Id && p.Hero?.Hp > 0 &&
+                p.Hero.TeamId == hero.TeamId && !p.Hero.Buffs.Values.Any(b => b.BuffId == 10250101));
+            if (ally != null)
+            {
+                PutHeroStatus(ally, 10250101, 50055, 1, 0, effects);
+                AdjustHeroStats(ally, 1, 1, effects);
+            }
         }
 
         // 50061 小鲤鱼玩偶：+1 层反击
@@ -709,10 +664,11 @@ public sealed partial class GameRoom
         {
             foreach (var ally in Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0 && p.Hero.TeamId == hero.TeamId && _board.GetDistance(hero.NodeId, p.Hero.NodeId) <= 4))
             {
-                _relicGongReduction[ally.Id] = 1;
-                _turnTempAtk[ally.Id] = _turnTempAtk.GetValueOrDefault(ally.Id) + 1;
-                ally.Hero.Attack += 1;
-                effects.Add(new HeroAttrEffect { PlayerId = ally.Id, Atk = new HeroAtkChangeS2C { PlayerId = ally.Id, CurrAtk = ally.Hero.Attack } });
+                if (_relicGongReduction.TryAdd(ally.Id, 1))
+                {
+                    GiveRoundStats(ally, 1, 0, effects);
+                    PutHeroStatus(ally, 5007002, 50070, 1, 1, effects);
+                }
             }
         }
 
@@ -722,21 +678,12 @@ public sealed partial class GameRoom
             int hits = 0;
             foreach (var m in Room.Monsters.Where(x => x.Hero != null && x.Hero.Hp > 0 && _board.GetDistance(hero.NodeId, x.Hero.NodeId) <= 3).ToList())
             {
-                hits++;
-                int ori = m.Hero.Hp;
-                m.Hero.Hp = Math.Max(0, ori - 2);
-                effects.Add(new HeroAttrEffect { PlayerId = m.Id, Hp = new HeroHpChangeS2C { PlayerId = m.Id, ChangeHp = m.Hero.Hp - ori, OriHp = ori, CurrHp = m.Hero.Hp, RealChangeHp = m.Hero.Hp - ori, RealHp = m.Hero.Hp, MaxHp = m.Hero.MaxHp, Killer = m.Hero.Hp == 0 ? caster.Id : 0 } });
-                if (m.Hero.Hp == 0)
-                {
-                    HandleHeroKilledLocked(caster, m, effects);
-                    killedMonsters.Add(m);
-                }
+                if (DealChipHit(caster, m, 2, effects, killedMonsters)) hits++;
             }
             if (hits > 0)
             {
-                _turnTempAtk[caster.Id] = _turnTempAtk.GetValueOrDefault(caster.Id) + hits * 2;
-                hero.Attack += hits * 2;
-                effects.Add(new HeroAttrEffect { PlayerId = caster.Id, Atk = new HeroAtkChangeS2C { PlayerId = caster.Id, CurrAtk = hero.Attack } });
+                GiveRoundStats(caster, 2 * hits, 0, effects);
+                PutHeroStatus(caster, 5008702, 50087, Layers(caster, 5008702) + hits, 1, effects);
                 AddEnergyStacksLocked(caster, hits, effects);
             }
         }
@@ -845,8 +792,9 @@ public sealed partial class GameRoom
             }
             // 50052 普通瞄具：攻击时 +1 标记
             if (HasRelic(attacker, 50052)) AddMarkStacksLocked(defender, 1, preEffects);
-            // 50049 佐茶蛋糕：攻击茶壶(1023/1024) 攻击 +1
-            if (HasRelic(attacker, 50049) && (defender.Hero.HeroId == 1023 || defender.Hero.HeroId == 1024)) atkAdd += 1;
+            if (HasRelic(attacker, 50049) && defender.Hero.HeroId is 1023 or 1024)
+                GiveRoundStats(attacker, 1, 1, preEffects);
+            if (HasRelic(attacker, 50062)) atkAdd += (Layers(attacker, 10009) + Layers(attacker, 102001)) / 2;
             // 50059 交错双鲤：不可反击
             if (HasRelic(attacker, 50059)) noCounter = true;
             // 50061 小鲤鱼玩偶：反击时永久 +1 攻 +1 防
@@ -862,7 +810,7 @@ public sealed partial class GameRoom
             if (HasRelic(attacker, 50072) && mind >= 3) atkAdd += 2;
             if (HasRelic(attacker, 50075) && mind >= 3) atkAdd += 2;
             // 50073 运动手环：防御方减速时 +4 攻
-            if (HasRelic(attacker, 50073) && _turnMoveBonus.GetValueOrDefault(defender.Id) < 0) atkAdd += 4;
+            if (HasRelic(attacker, 50073) && (_turnMoveBonus.GetValueOrDefault(defender.Id) < 0 || RoarPenalty(defender) > 0)) atkAdd += 4;
             // 50082 磨刀石：半血 +4 攻
             if (halfHp && HasRelic(attacker, 50082)) atkAdd += 4;
             // 50085 电流剑：充能 > 7 时 +2 攻
@@ -876,6 +824,7 @@ public sealed partial class GameRoom
         if (!IsMonsterActor(defender) && defender.Hero != null)
         {
             var dh = defender.Hero;
+            if (dh.Buffs.Values.Any(b => b.BuffId == 10091202)) defAdd -= 2;
             // 50038 复仇之戟：赤红之毒 +5 防
             if (HasRelic(defender, 50038) && dh.Buffs.Values.Any(b => b.BuffId == 10081102)) defAdd += 5;
             // 50040 缓冲盾牌：被攻击获得 2 治愈与 3 星币
@@ -887,7 +836,7 @@ public sealed partial class GameRoom
                 preEffects.Add(new HeroAttrEffect { PlayerId = defender.Id, Gold = new HeroGoldChangeS2C { PlayerId = defender.Id, ChangeGold = 3, OriGold = o, CurrGold = dh.Gold } });
             }
             // 50051 精品剑盾：有罪证/问题学生 +4 防
-            if (HasRelic(defender, 50051) && _actorCrimeStacks.GetValueOrDefault(defender.Id) > 0) defAdd += 4;
+            if (HasRelic(defender, 50051) && dh.Buffs.Values.Any(b => b.BuffId == 2101001)) defAdd += 4;
             // 50069 孔雀扇：被挑战时消耗 3 温焰，+1 反击并回 3 血
             if (HasRelic(defender, 50069) && _actorWarmFlameStacks.GetValueOrDefault(defender.Id) >= 3)
             {
@@ -923,6 +872,7 @@ public sealed partial class GameRoom
         if (_relicGongReduction.TryGetValue(defender.Id, out int gr) && gr > 0) d = Math.Max(1, d - gr);
         // 50075 自适应核心：心智 <= 3 减伤 -1
         if (HasRelic(defender, 50075) && _actorMindStacks.GetValueOrDefault(defender.Id, 3) <= 3) d = Math.Max(1, d - 1);
+        if (HasRelic(defender, 50082) && defender.Hero.Hp * 2 <= defender.Hero.MaxHp) d = Math.Max(1, d - 1);
         // 50086 安全气囊：若受到致命伤害且有 >= 6 充能，消耗 6 充能免除全部伤害！
         if (d >= defender.Hero.Hp && HasRelic(defender, 50086) && _actorEnergyStacks.GetValueOrDefault(defender.Id) >= 6)
         {
@@ -949,27 +899,25 @@ public sealed partial class GameRoom
             if (HasRelic(attacker, 50069)) _actorWarmFlameStacks[attacker.Id] = _actorWarmFlameStacks.GetValueOrDefault(attacker.Id) + 2; // 孔雀扇 +2 温焰
             if (HasRelic(attacker, 50085)) AddEnergyStacksLocked(attacker, 2, effects); // 电流剑 +2 充能
 
-            // 50091 电磁炮：挑战怪物后，若有 >= 4 充能则消耗 4 充能对目标格所有怪造成 50% 攻击伤害
-            if (IsMonsterActor(defender) && HasRelic(attacker, 50091) && _actorEnergyStacks.GetValueOrDefault(attacker.Id) >= 4)
+        }
+
+        // 50091 仅主动挑战触发，目标格内每只存活怪物都经过同一伤害和击倒入口。
+        if (!IsMonsterActor(attacker) && _battle?.IsFightBackPhase != true && IsMonsterActor(defender)
+            && HasRelic(attacker, 50091) && _actorEnergyStacks.GetValueOrDefault(attacker.Id) >= 4)
+        {
+            AddEnergyStacksLocked(attacker, -4, effects);
+            int aoeDmg = Math.Max(1, attacker.Hero.Attack / 2);
+            int targetNode = defender.Hero.NodeId;
+            foreach (var m in Room.Monsters.Where(x => x.Hero != null && x.Hero.Hp > 0 && x.Hero.NodeId == targetNode).ToList())
             {
-                AddEnergyStacksLocked(attacker, -4, effects);
-                int aoeDmg = Math.Max(1, attacker.Hero.Attack / 2);
-                int targetNode = defender.Hero.NodeId;
-                foreach (var m in Room.Monsters.Where(x => x.Hero != null && x.Hero.Hp > 0 && x.Hero.NodeId == targetNode).ToList())
-                {
-                    int o = m.Hero.Hp;
-                    m.Hero.Hp = Math.Max(0, o - aoeDmg);
-                    effects.Add(new HeroAttrEffect { PlayerId = m.Id, Hp = new HeroHpChangeS2C { PlayerId = m.Id, ChangeHp = m.Hero.Hp - o, OriHp = o, CurrHp = m.Hero.Hp, RealChangeHp = m.Hero.Hp - o, RealHp = m.Hero.Hp, MaxHp = m.Hero.MaxHp, Killer = m.Hero.Hp == 0 ? attacker.Id : 0 } });
-                    if (m.Hero.Hp == 0 && m.Id != defender.Id)
-                    {
-                        HandleHeroKilledLocked(attacker, m, effects);
-                        extraKilledMonsters.Add(m);
-                    }
-                }
+                DealChipHit(attacker, m, aoeDmg, effects, extraKilledMonsters);
             }
         }
 
         // 防御方受击 / 闪避钩子
+        if (realDmg > 0 && IsMonsterActor(attacker) && attacker.Hero.HeroId == 1009 &&
+            !IsMonsterActor(defender) && !defenderDied && !HasRelic(defender, 50037))
+            PutHeroStatus(defender, 10091202, 100912, 1, 2, effects);
         if (!IsMonsterActor(defender))
         {
             if (dodgedSuccess && HasRelic(defender, 50065)) // 优雅之羽：闪避成功 +1 攻(最多 4 层)
@@ -982,47 +930,7 @@ public sealed partial class GameRoom
                     effects.Add(new HeroAttrEffect { PlayerId = defender.Id, Atk = new HeroAtkChangeS2C { PlayerId = defender.Id, CurrAtk = defender.Hero.Attack } });
                 }
             }
-            if (realDmg > 0)
-            {
-                if (HasRelic(defender, 50053)) // 大铁锚：受伤攻击 +1
-                {
-                    _relicAnchorTempAtk[defender.Id] = _relicAnchorTempAtk.GetValueOrDefault(defender.Id) + 1;
-                    defender.Hero.Attack += 1;
-                    effects.Add(new HeroAttrEffect { PlayerId = defender.Id, Atk = new HeroAtkChangeS2C { PlayerId = defender.Id, CurrAtk = defender.Hero.Attack } });
-                }
-                if (HasRelic(defender, 50060)) // 小蛇玩偶：受伤后减伤 2、本轮攻击 +2
-                {
-                    _relicSnakeReduction[defender.Id] = 2;
-                    _turnTempAtk[defender.Id] = _turnTempAtk.GetValueOrDefault(defender.Id) + 2;
-                    defender.Hero.Attack += 2;
-                    effects.Add(new HeroAttrEffect { PlayerId = defender.Id, Atk = new HeroAtkChangeS2C { PlayerId = defender.Id, CurrAtk = defender.Hero.Attack } });
-                }
-                if (HasRelic(defender, 50086)) AddEnergyStacksLocked(defender, 1, effects); // 安全气囊：受伤 +1 充能
             }
-            // 50063 重生人偶：被击倒后攻击、防御、血量上限永久 +1
-            if (defenderDied && HasRelic(defender, 50063))
-            {
-                defender.Hero.Attack += 1;
-                defender.Hero.Defense += 1;
-                defender.Hero.MaxHp += 1;
-                effects.Add(new HeroAttrEffect { PlayerId = defender.Id, Atk = new HeroAtkChangeS2C { PlayerId = defender.Id, CurrAtk = defender.Hero.Attack } });
-                effects.Add(new HeroAttrEffect { PlayerId = defender.Id, Def = new HeroDefChangeS2C { PlayerId = defender.Id, CurrDef = defender.Hero.Defense } });
-            }
-        }
-
-        // 击杀怪物钩子
-        if (defenderDied && IsMonsterActor(defender) && !IsMonsterActor(attacker))
-        {
-            if (HasRelic(attacker, 50037)) // 诅咒之剑：每击倒 1 怪永久攻击 +1
-            {
-                attacker.Hero.Attack += 1;
-                effects.Add(new HeroAttrEffect { PlayerId = attacker.Id, Atk = new HeroAtkChangeS2C { PlayerId = attacker.Id, CurrAtk = attacker.Hero.Attack } });
-            }
-            if (HasRelic(attacker, 50072) && defender.Hero.MonsterType == Hero.Types.MonsterType.PveEliteMonster)
-            {
-                ChangeMindStacksLocked(attacker, 1, effects); // 电击枪：击倒精英 +1 心智
-            }
-        }
     }
 
     private void OnRelicSpareMonsterLocked(Player player, Player monster, List<HeroAttrEffect> effects, List<Player> killedMonsters)
@@ -1042,14 +950,7 @@ public sealed partial class GameRoom
         }
         if (dmg > 0)
         {
-            int o = monster.Hero.Hp;
-            monster.Hero.Hp = Math.Max(0, o - dmg);
-            effects.Add(new HeroAttrEffect { PlayerId = monster.Id, Hp = new HeroHpChangeS2C { PlayerId = monster.Id, ChangeHp = monster.Hero.Hp - o, OriHp = o, CurrHp = monster.Hero.Hp, RealChangeHp = monster.Hero.Hp - o, RealHp = monster.Hero.Hp, MaxHp = monster.Hero.MaxHp, Killer = monster.Hero.Hp == 0 ? player.Id : 0 } });
-            if (monster.Hero.Hp == 0)
-            {
-                HandleHeroKilledLocked(player, monster, effects);
-                killedMonsters.Add(monster);
-            }
+            DealChipHit(player, monster, dmg, effects, killedMonsters);
         }
     }
 }

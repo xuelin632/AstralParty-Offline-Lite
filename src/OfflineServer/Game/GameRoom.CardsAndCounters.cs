@@ -245,7 +245,6 @@ public sealed partial class GameRoom
         {
             var card = pool[Random.Shared.Next(pool.Count)];
             player.Hero.Cards.Add(CreateCardInfo(card.Id));
-            OnPlayerGainCardRelicHookLocked(player);
         }
     }
 
@@ -495,7 +494,7 @@ public sealed partial class GameRoom
                 if (targetPlayer != null)
                 {
                     applyDamage(targetPlayer, 1);
-                    AddCrimeStacksLocked(targetPlayer, 1, effects);
+                    PutHeroStatus(targetPlayer, 2101001, 21010, 1, 0, effects);
                 }
                 {
                     int ori = hero.Gold;
@@ -508,6 +507,7 @@ public sealed partial class GameRoom
             {
                 var t = targetPlayer ?? caster;
                 applyHeal(t, 2);
+                RemoveBuffByIdLocked(t, 10009, effects);
                 RemoveBuffByIdLocked(t, 102001, effects);
                 GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
                 return true;
@@ -516,8 +516,12 @@ public sealed partial class GameRoom
             case 21015: // 能量补充棒：攻击 +3、移速 +2 持续 2 回合
             {
                 var t = targetPlayer ?? caster;
+                if (!HasModification(t)) return true;
+                ApplyModification(t, 2, 21015, effects);
                 applyTimedAtkDef(t, +3, 0, 2);
-                _turnMoveBonus[t.Id] = _turnMoveBonus.GetValueOrDefault(t.Id) + 2;
+                if (!_candySpeed.TryGetValue(t.Id, out var turns)) _candySpeed[t.Id] = turns = new();
+                turns.Add(2);
+                AppendAddMoveSyncEffectLocked(t, effects);
                 return true;
             }
 
@@ -526,6 +530,7 @@ public sealed partial class GameRoom
                 var t = targetPlayer ?? caster;
                 DrawCardsAllowOverflowLocked(t, 3);
                 effects.Add(BuildCardChangeEffect(t.Id, t.Hero));
+                RemoveBuffByIdLocked(t, 10009, effects);
                 RemoveBuffByIdLocked(t, 102001, effects);
                 return true;
             }
@@ -589,6 +594,7 @@ public sealed partial class GameRoom
             {
                 GrantExtraCardPlayThisTurnLocked(caster, 8, effects);
                 int ori = hero.Gold;
+                AddSalaryStacksLocked(caster, 88, effects);
                 hero.Gold += 888;
                 hero.Attack += 8;
                 effects.Add(new HeroAttrEffect { PlayerId = caster.Id, Gold = new HeroGoldChangeS2C { PlayerId = caster.Id, ChangeGold = 888, OriGold = ori, CurrGold = hero.Gold } });
@@ -636,7 +642,10 @@ public sealed partial class GameRoom
                     };
                     int oldLandType = targetNode.LandType;
                     targetNode.LandType = newLandType;
-                    _plantedLandNodeIds.Add(targetNode.Id);
+                    bool newPlant = _plantedLandNodeIds.Add(targetNode.Id);
+                    if (newPlant && _plantedLandNodeIds.Count <= 8 && _plantedLandNodeIds.Count % 2 == 0)
+                        foreach (var wing in Room.Players.Where(p => HasRelic(p, 50095)))
+                            AppendAddMoveSyncEffectLocked(wing, effects);
                     effects.Add(new HeroAttrEffect
                     {
                         PlayerId = caster.Id,
@@ -647,6 +656,7 @@ public sealed partial class GameRoom
                             NewLandType = newLandType
                         }
                     });
+                    SyncPlant(caster, req, targetNodeId, effects);
                     AdvanceNonKillMissionsLocked(MapMissionTarget.Types.Type.BuildBuilding, 1, caster.Id);
                 }
                 GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
@@ -755,6 +765,8 @@ public sealed partial class GameRoom
         if (target?.Hero == null) return false;
         var b = target.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == buffId);
         if (b == null) return false;
+        if (buffId == 10091202 && HasRelic(target, 50037)) return false;
+        OnChipStatusRemoved(target, buffId, effects);
         target.Hero.Buffs.Remove(b.UniqueId);
         effects.Add(new HeroAttrEffect
         {

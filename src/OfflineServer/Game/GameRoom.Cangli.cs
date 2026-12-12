@@ -135,7 +135,7 @@ public sealed partial class GameRoom
         {
             bool isXianNiang = drink.SummonId == CangliPveXianNiangSummonId;
             int healAmt = isXianNiang ? 3 : 2;
-            if (mover.Hero.HeroId == 110) healAmt += 2; // 潘大猛被动：所有回血 +2
+            if (!IsPveRoom && mover.Hero.HeroId == 110) healAmt += 2; // 潘大猛被动：所有回血 +2
 
             int oriHp = mover.Hero.Hp;
             int newHp = Math.Min(mover.Hero.MaxHp, oriHp + healAmt);
@@ -208,26 +208,7 @@ public sealed partial class GameRoom
                 // 苍鲤被动 13013「留给你的」：真梦梓(126)饮用葫芦饮/仙酿时额外获得 1 层觉醒(1261201)
                 if (mover.Hero.HeroId == 126)
                 {
-                    var awakeBuff = mover.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 1261201);
-                    if (awakeBuff != null)
-                    {
-                        awakeBuff.Progress += 1;
-                        effects.Add(new HeroAttrEffect
-                        {
-                            PlayerId = mover.Id,
-                            Buff = new HeroBuffChangeS2C { PlayerId = mover.Id, Buff = awakeBuff.Clone(), Op = HeroBuffChangeS2C.Types.Oper.Update }
-                        });
-                    }
-                    else
-                    {
-                        awakeBuff = CreateBuff(1261201, 0, 1, buff_source.Types.source.Skill, 13013);
-                        mover.Hero.Buffs[awakeBuff.UniqueId] = awakeBuff;
-                        effects.Add(new HeroAttrEffect
-                        {
-                            PlayerId = mover.Id,
-                            Buff = new HeroBuffChangeS2C { PlayerId = mover.Id, Buff = awakeBuff.Clone(), Op = HeroBuffChangeS2C.Types.Oper.Insert }
-                        });
-                    }
+                    AwakenDragonLocked(mover, 1, effects);
                 }
 
                 if (isXianNiang)

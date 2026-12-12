@@ -19,8 +19,15 @@ public sealed class BoardMap
     public BoardMap(MapTopologyData topo)
     {
         AssetName = topo.AssetName;
-        foreach (var n in topo.Nodes)
+        // Cards change terrain in this room only. ConfigStore shares its templates across matches.
+        foreach (var source in topo.Nodes)
         {
+            var n = new MapNodeData
+            {
+                Id = source.Id, LandType = source.LandType, InitDirLandId = source.InitDirLandId,
+                PlayerSerialNumber = source.PlayerSerialNumber, JumpNodeId = source.JumpNodeId,
+                NeighborLandIds = new List<int>(source.NeighborLandIds)
+            };
             Nodes[n.Id] = n;
             if (n.LandType == (int)LandType.Born) BornNodes.Add(n);
             if (n.LandType == (int)LandType.Portal) PortalNodes.Add(n);

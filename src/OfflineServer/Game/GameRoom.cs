@@ -542,6 +542,9 @@ public sealed partial class GameRoom
             if (hero.HeroId == 302)
             {
                 _streamerLoveStacks[p.Id] = 2;
+                _loveDefensePenalty[p.Id] = Math.Min(hero.Defense, 2);
+                hero.Attack += 2;
+                hero.Defense -= _loveDefensePenalty[p.Id];
                 var b302 = CreateBuff(3021101, 0, 2, buff_source.Types.source.Skill, 30211);
                 hero.Buffs[b302.UniqueId] = b302;
             }
@@ -559,6 +562,9 @@ public sealed partial class GameRoom
             // 按官方 Global.bin 规则从当前模式公共牌池发初始手牌：2 张效果牌 + 2 张战斗牌 = 4 张（严格不含角色专属/条件卡）
             DrawCardsIntoHero(hero, _configs.InitialEffectCardCount, CardType.Effect);
             DrawCombatCardsIntoHero(hero, _configs.InitialCombatCardCount);
+            if (IsPveRoom && hero.HeroId == 128)
+                for (int n = 0; n < 2 && hero.Cards.Count < _configs.GetHandCardLimit(Room.MapType); n++)
+                    hero.Cards.Add(CreateCardInfo(20033));
 
             p.Hero = hero;
             p.Progress = p.IsBot ? 100 : 0;
@@ -639,7 +645,7 @@ public sealed partial class GameRoom
 
             var human = Room.Players.FirstOrDefault(p => !p.IsBot);
             var (baseRoundGold, rewardCards) = _configs.GetRoundDistributeReward(Room.MapType, Room.Round);
-            int teamRelicRoundGold = GetRelicRoundBonusGoldAllLocked();
+            int teamRelicRoundGold = baseRoundGold > 0 ? GetRelicRoundBonusGoldAllLocked() : 0;
             int rewardGold = baseRoundGold + teamRelicRoundGold;
             int humanCardMax = GetPlayerUseCardMaxNum(human ?? Room.Players[0]);
 
@@ -652,13 +658,18 @@ public sealed partial class GameRoom
                 UseCardMaxNum = humanCardMax
             };
 
-            // 回合开始刷新主动技 CD，并在每 3 回合（或筹码 50017/50026）发放回合工资与抽卡
+            // 额外星币和摸牌仅随地图的轮次奖励发放。
             OnNewRelicRoundStartLocked();
             var awardEffects = new List<HeroAttrEffect>();
+            ExpireRoundChips(awardEffects);
+            ExpireEdgeStatuses(awardEffects);
+            ExpireMonsterStatusesLocked(awardEffects);
+            await UpdateShadowsLockedAsync(0, false);
             int handLimit = _configs.GetHandCardLimit(Room.MapType);
             foreach (var p in Room.Players)
             {
                 var h = p.Hero;
+                await ReviveWithWatchAsync(p, awardEffects);
                 h.Round = Room.Round;
                 h.UseCardMaxNum = GetPlayerUseCardMaxNum(p);
                 foreach (var key in h.SkillCds.Keys.ToList())
@@ -677,19 +688,19 @@ public sealed partial class GameRoom
                 if (rewardGold > 0)
                 {
                     int ori = h.Gold;
-                    h.Gold += rewardGold;
+                    int personalReward = rewardGold + _actorSalaryStacks.GetValueOrDefault(p.Id);
+                    h.Gold += personalReward;
                     awardEffects.Add(new HeroAttrEffect
                     {
                         PlayerId = p.Id,
-                        Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = rewardGold, OriGold = ori, CurrGold = h.Gold }
+                        Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = personalReward, OriGold = ori, CurrGold = h.Gold }
                     });
                 }
-                int pDrawCards = rewardCards + (Room.Round > 1 && HasRelic(p, 50026) ? 1 : 0);
+                int pDrawCards = rewardCards + (rewardCards > 0 && HasRelic(p, 50026) ? 1 : 0);
                 if (pDrawCards > 0 && h.Cards.Count < handLimit)
                 {
                     int canDraw = Math.Min(pDrawCards, handLimit - h.Cards.Count);
                     DrawCardsIntoHero(h, canDraw, null);
-                    for (int k = 0; k < canDraw; k++) OnPlayerGainCardRelicHookLocked(p);
                     awardEffects.Add(BuildCardChangeEffect(p.Id, h));
                 }
             }
@@ -746,23 +757,6 @@ public sealed partial class GameRoom
             _turnCardUsedCount[player.Id] = 0;
             hero.UseCardMaxNum = GetPlayerUseCardMaxNum(player);
 
-            // 筹码 50074 时间怀表：阵亡状态在自己回合开始直接原地满血复活并冻结本轮怪物
-            if (hero.Hp <= 0 && HasRelic(player, 50074))
-            {
-                hero.ReviveRoundNum = 0;
-                int oriHp = hero.Hp;
-                hero.Hp = hero.MaxHp;
-                _timeWatchFreezeMonstersThisRound = true;
-                Console.WriteLine($"[Relic/50074] {player.Nick} 触发【时间怀表】立即满血复活，并冻结本轮所有怪物！");
-                await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 50074, new[]
-                {
-                    new HeroAttrEffect
-                    {
-                        PlayerId = player.Id,
-                        Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = hero.Hp - oriHp, OriHp = oriHp, CurrHp = hero.Hp, RealChangeHp = hero.Hp - oriHp, RealHp = hero.Hp, MaxHp = hero.MaxHp }
-                    }
-                });
-            }
 
             // 处理医院格留院观察停回合（Hospital 5093）
             if (hero.Hp > 0 && _hospitalSkipTurns.TryGetValue(player.Id, out int hospSkip) && hospSkip > 0)
@@ -854,30 +848,21 @@ public sealed partial class GameRoom
                 return;
             }
 
-            // 人类玩家持有 20021 传递炸弹：弹出官方 5059 BombThrowDiceC2S 亲自掷骰判定
-            if (!isBotTurn && _bombHolderPlayerId == player.Id)
+            if (_loopReady.Remove(player.Id))
             {
-                long sn = NextSn();
-                _pending = new PendingAction { Sn = sn, CmdId = CmdIds.BombThrowDiceC2S, PlayerId = player.Id };
-                await PushPredictActionLockedAsync(CmdIds.BombThrowDiceC2S, player.Id, sn, new BombThrowDiceC2S());
-                Console.WriteLine($"[Bomb] 轮到 {player.Nick} 投掷传递炸弹判定骰 (5059)");
-                return;
-            }
-
-            if (!isBotTurn)
-            {
-                // 人类玩家：若有可用效果卡或主动技能已冷却完毕，先推送出牌/发动技能阶段（点击移动按钮可跳过直接掷骰）
-                var usableCards = GetUsableEffectCardIds(hero);
-                bool canUseSkill = CanUseActiveSkill(player);
-                if (usableCards.Count > 0 || canUseSkill)
+                if (isBotTurn)
                 {
-                    await PromptUseEffectCardLockedAsync(player, usableCards, canUseSkill);
+                    int picked = PickRelicOffers(player, 1).FirstOrDefault();
+                    if (picked > 0) await GrantAndApplyRelicLockedAsync(player, picked);
                 }
-                else
+                else if (PickRelicOffers(player, 1).Count > 0)
                 {
-                    await PromptThrowDiceLockedAsync(player);
+                    _loopSelection = player.Id;
+                    await PushRelicSelectionPromptLockedAsync(player);
+                    return;
                 }
             }
+            if (!isBotTurn) await PromptAfterTurnEffectsAsync(player);
         }
         finally { _gate.Release(); }
 
@@ -934,6 +919,13 @@ public sealed partial class GameRoom
             // 主动技能释放分支
             if (req.UseSkill)
             {
+                if (!AcceptActiveRequest(player, req))
+                {
+                    var rejected = new UseEffectCardS2C { PlayerId = player.Id };
+                    foreach (var kv in hero.SkillCds) rejected.SkillCds[kv.Key] = kv.Value;
+                    await _sink.SendAckAsync(CmdIds.UseEffectCardS2C, upSn, rejected);
+                    return;
+                }
                 bool tookOver = await ResolveActiveSkillLockedAsync(player, req, upSn);
                 if (tookOver) return;
 
@@ -950,6 +942,21 @@ public sealed partial class GameRoom
                 return;
             }
 
+            // Reject stale input before consuming cards or triggering any on-play hooks.
+            if (IsPveRoom && (_battle != null || _inMonsterPhase || hero.Hp <= 0 ||
+                _currentTurnIndex < 0 || _currentTurnIndex >= Room.Players.Count || Room.Players[_currentTurnIndex].Id != player.Id ||
+                (req.CardId != 0 && (_turnCardUsedCount.GetValueOrDefault(player.Id) >= hero.UseCardMaxNum ||
+                    !GetUsableEffectCardIds(hero).Contains(req.CardId)))))
+            {
+                await _sink.SendAckAsync(CmdIds.UseEffectCardS2C, upSn, new UseEffectCardS2C { PlayerId = player.Id });
+                return;
+            }
+            if (!ValidateSpecialCardTarget(player, req))
+            {
+                await _sink.SendAckAsync(CmdIds.UseEffectCardS2C, upSn, new UseEffectCardS2C { PlayerId = player.Id });
+                await PromptPostEffectCardNextActionLockedAsync(player);
+                return;
+            }
             // 预判目标是否持有反制牌（20003/20015/20017），以在 UseEffectCardS2C 中同步 EnterReverse
             long preTargetId = req.TargetIds.FirstOrDefault();
             var preTarget = preTargetId > 0 ? GetActor(preTargetId) : null;
@@ -1000,6 +1007,7 @@ public sealed partial class GameRoom
     {
         var hero = caster.Hero;
         var effects = new List<HeroAttrEffect>();
+        var priorHands = RememberHands(caster);
         if (!skipQuickCardCheck)
         {
             // 仅首次出牌时扣除手牌（反制放行/反弹回调复用原已扣除的手牌，不重复扣第二张）
@@ -1032,8 +1040,6 @@ public sealed partial class GameRoom
             effects.Clear();
         }
 
-        bool dealtDamageToMonster = false;
-        bool healedAlly = false;
         bool startQuickFight = false;
         Player quickFightMonster = null;
 
@@ -1051,7 +1057,6 @@ public sealed partial class GameRoom
             }
             if (_vulnerableTargets.GetValueOrDefault(victim.Id, 0) > 0) dmg += 1;
             dmg = ApplyDirectDamageModsLocked(victim, dmg, effects);
-            dmg = ApplyRelicDefenderDamageModLocked(victim, dmg, effects);
             if (dmg <= 0) return;
             int ori = victim.Hero.Hp;
             victim.Hero.Hp = Math.Max(0, ori - dmg);
@@ -1059,7 +1064,6 @@ public sealed partial class GameRoom
             if (victim.Id != caster.Id)
             {
                 _playerDamage[caster.Id] = _playerDamage.GetValueOrDefault(caster.Id) + realDmg;
-                if (IsMonsterActor(victim) && realDmg > 0) dealtDamageToMonster = true;
             }
             effects.Add(new HeroAttrEffect
             {
@@ -1076,6 +1080,7 @@ public sealed partial class GameRoom
                     Killer = victim.Hero.Hp == 0 ? caster.Id : 0
                 }
             });
+            ApplyErosion(caster, victim, effects);
             if (victim.Hero.Hp == 0)
             {
                 HandleHeroKilledLocked(caster, victim, effects);
@@ -1095,13 +1100,12 @@ public sealed partial class GameRoom
         void ApplyCardHeal(Player target, int amount)
         {
             if (target?.Hero == null || target.Hero.Hp <= 0 || amount <= 0) return;
-            if (target.Hero.HeroId == 110) amount += 2;
+            if (!IsPveRoom && target.Hero.HeroId == 110) amount += 2;
             int ori = target.Hero.Hp;
             target.Hero.Hp = Math.Min(target.Hero.MaxHp, ori + amount);
             int real = target.Hero.Hp - ori;
             if (real > 0)
             {
-                if (target.Id != caster.Id && target.Hero.TeamId == hero.TeamId) healedAlly = true;
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = target.Id,
@@ -1191,26 +1195,8 @@ public sealed partial class GameRoom
             {
                 bool isBurger = req.CardId == 20014;
                 bool isPvePanda = IsPveRoom && !IsMonsterActor(caster) && hero.HeroId == 110;
-                if (isPvePanda && HasHeroBreak(caster, 11001))
-                {
-                    int oriCtr = hero.CounterNum;
-                    hero.CounterNum = oriCtr + 1;
-                    effects.Add(new HeroAttrEffect
-                    {
-                        PlayerId = caster.Id,
-                        CounterNum = new HeroCounterNumChangeS2C { PlayerId = caster.Id, ChangeNum = 1, OriNum = oriCtr, CurrNum = hero.CounterNum }
-                    });
-                    if (isBurger)
-                    {
-                        hero.MaxHp += 2;
-                        effects.Add(new HeroAttrEffect
-                        {
-                            PlayerId = caster.Id,
-                            Hp = new HeroHpChangeS2C { PlayerId = caster.Id, ChangeHp = 0, OriHp = hero.Hp, CurrHp = hero.Hp, RealChangeHp = 0, RealHp = hero.Hp, MaxHp = hero.MaxHp }
-                        });
-                    }
-                }
-                ApplyCardHeal(caster, isBurger ? 4 : 2);
+                GivePandaCounter(caster, req.CardId, effects);
+                ApplyCardHeal(caster, (isBurger ? 4 : 2) + (isPvePanda ? 2 : 0));
                 if (isPvePanda)
                 {
                     // 潘大猛(110) PVE 被动 11012：使用蛋糕/汉堡后回复 5 格内所有其他友方 2 点生命值
@@ -1544,9 +1530,25 @@ public sealed partial class GameRoom
         }
 
         // 触发所有「使用效果牌后」筹码钩子（魔法秘典/白鸽羽毛/小猪存钱罐/火焰纹章等）
-        OnRelicAfterEffectCardLocked(caster, req.CardId, cfg, targetPlayer, dealtDamageToMonster, healedAlly, effects);
+        if (req.CardId is 21006 or 21014 or 21015 or 21016 or 21033)
+            GivePandaCounter(caster, req.CardId, effects);
+        if (IsPveRoom && hero.HeroId == 122 && HasHeroBreak(caster, 12201) && req.CardId == 21001 && IsMonsterActor(targetPlayer))
+            PrecisionStrike(caster, targetPlayer, effects, killedMonsters);
+        ApplySupportHealing(caster, effects);
+        int priorRelics = hero.SelectRelics.Count;
+        OnRelicAfterEffectCardLocked(caster, req.CardId, cfg, targetPlayer, effects);
+        if (HasRelic(caster, 50032))
+        {
+            foreach (var id in effects.Where(e => e.Hp?.CurrHp < e.Hp?.OriHp).Select(e => e.PlayerId).Distinct().ToArray())
+            {
+                var victim = GetActor(id);
+                if (victim?.Hero?.Hp > 0 && IsMonsterActor(victim)) AddMarkStacksLocked(victim, 1, effects);
+            }
+        }
+        CheckGrantedCardsLocked(caster, priorHands, effects);
 
         await PushHeroAttrsLockedAsync(caster.Id, CauseOrigin.Types.source.Unknown, req.CardId, effects);
+        if (hero.SelectRelics.Count != priorRelics) await SyncChipListAsync(caster);
         await FlushLibrary82016PendingDeathProgressLockedAsync();
         if (Room == null || Room.State != Room.Types.State.Running) return true;
 
@@ -1559,6 +1561,12 @@ public sealed partial class GameRoom
             return true;
         }
 
+        if (hero.Hp <= 0)
+        {
+            if (await CheckVictoryLockedAsync()) return true;
+            await EndCurrentTurnLockedAsync();
+            return true;
+        }
         // 21014 速战牌：直接发起对怪物战斗
         if (startQuickFight && quickFightMonster != null && Room != null && Room.State == Room.Types.State.Running)
         {
@@ -1577,7 +1585,9 @@ public sealed partial class GameRoom
         }
 
         // 若手牌因抽牌类效果超上限，弹出 5075 AbandonCard 选牌弃置
-        if (await TryPromptAbandonCardIfOverflowLockedAsync(caster, () => PromptPostEffectCardNextActionLockedAsync(caster)))
+        bool canContinuePlanting = HasRelic(caster, 50094) && req.CardId is >= 21026 and <= 21031 &&
+            _turnCardUsedCount.GetValueOrDefault(caster.Id) < hero.UseCardMaxNum && GetUsableEffectCardIds(hero).Count > 0;
+        if (!canContinuePlanting && await TryPromptAbandonCardIfOverflowLockedAsync(caster, () => PromptPostEffectCardNextActionLockedAsync(caster)))
         {
             return true;
         }
@@ -1624,7 +1634,15 @@ public sealed partial class GameRoom
             var rolls = new List<int>();
             bool isControlled = false;
             bool usedDoubleDice = false;
-            if (req.DevPoint >= 1 && req.DevPoint <= 6)
+            bool charging = _charges.TryGetValue(playerId, out var charge);
+            if (charging)
+            {
+                rolls.Add(charge.Points);
+                isControlled = true;
+                _turnFixedDice.Remove(playerId);
+                CollectChargeMonsters(player, charge);
+            }
+            else if (req.DevPoint >= 1 && req.DevPoint <= 6)
             {
                 rolls.Add(req.DevPoint);
             }
@@ -1653,7 +1671,8 @@ public sealed partial class GameRoom
                 }
             }
 
-            int moveBonus = GetEffectiveMoveBonusLocked(player);
+            int extra = _nextBlockMove.Remove(player.Id) ? 2 : 0;
+            int moveBonus = charging ? 0 : GetEffectiveMoveBonusLocked(player) + extra;
             int totalMove = Math.Max(1, rolls.Sum() + moveBonus);
             player.Hero.MovePoint = totalMove;
             _currentMoveRemaining = totalMove;
@@ -1780,12 +1799,21 @@ public sealed partial class GameRoom
         bool stoppedAtPassableLand = false;
         int cangliDrinkNodeId = 0;
 
+        _charges.TryGetValue(player.Id, out var charge);
+        if (charge != null) CollectChargeMonsters(player, charge);
         int nextId = firstNextNodeId;
         while (_currentMoveRemaining > 0)
         {
             int prev = hero.NodeId;
             hero.BackNodeId = prev;
             hero.NodeId = nextId;
+            if (IsPveRoom && hero.HeroId == 305) await PassFriendsAsync(player);
+            if (Layers(player, 10470101) > 0)
+            {
+                var linkEffects = new List<HeroAttrEffect>();
+                ResolveLinkContact(player, linkEffects);
+                if (linkEffects.Count > 0) await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Skill, 104701, linkEffects);
+            }
             path.Add(nextId);
             _currentMoveRemaining--;
 
@@ -1813,7 +1841,9 @@ public sealed partial class GameRoom
             }
 
             // 检查是否经过 20010 路障（SummonId=2100）：撞上路障立刻停止移动并移除路障（阿兰娜铁处女免疫）
-            if (!IsAlanaIronMaidenActiveLocked(player) && await TryConsumeRoadblockOnNodeLockedAsync(hero.NodeId))
+            await VisitAlliesLockedAsync(player);
+            if (charge != null) CollectChargeMonsters(player, charge);
+            if (!IsFloating(player) && !IsAlanaIronMaidenActiveLocked(player) && await CrossRoadblockLockedAsync(player, charge))
             {
                 _currentMoveRemaining = 0;
                 stoppedByRoadblock = true;
@@ -1848,9 +1878,9 @@ public sealed partial class GameRoom
             }
             else
             {
-                enemy = Room.Players.FirstOrDefault(p => p.Id != player.Id && p.Hero != null && p.Hero.Hp > 0 && p.Hero.TeamId != hero.TeamId && p.Hero.NodeId == hero.NodeId && !IsAlanaIronMaidenActiveLocked(p));
+                enemy = Room.Players.FirstOrDefault(p => p.Id != player.Id && p.Hero != null && p.Hero.Hp > 0 && p.Hero.TeamId != hero.TeamId && p.Hero.NodeId == hero.NodeId && !IsAlanaIronMaidenActiveLocked(p) && !IsFloating(p));
             }
-            if (enemy != null)
+            if (charge == null && enemy != null)
             {
                 if (_turnUnstoppable.Contains(player.Id))
                 {
@@ -1898,6 +1928,12 @@ public sealed partial class GameRoom
         }
 
         bool isMoveFinished = _currentMoveRemaining <= 0 || stoppedByRoadblock;
+        if (charge != null && isMoveFinished)
+        {
+            encounteredEnemy = await FinishChargeLockedAsync(player, charge);
+            if (encounteredDownedAlly != null && encounteredEnemy != null)
+                PrepareMovementEncountersLocked(player, player);
+        }
         var moveBroadcast = new MoveS2C
         {
             PlayerId = player.Id,
@@ -2139,6 +2175,7 @@ public sealed partial class GameRoom
 
         // 战斗期全量筹码属性加成与战前特效（包含全部 93 筹码开战加成、标记/充能/薪资/反击等层数）
         var preEffects = new List<HeroAttrEffect>();
+        int fanBonus = MarkFanAtBattle(attacker, defender, preEffects);
         OnSherryChallengeStartedLocked(attacker, defender, isFightBack, preEffects);
         var (atkRelicBonus, defRelicBonus, relicNoCounter) = ComputeRelicBattleStartBonusesLocked(attacker, defender, isFightBack, preEffects);
         int libAtkBonus = OnLibrary82016BattleStartLocked(attacker, defender, isFightBack, preEffects);
@@ -2152,6 +2189,8 @@ public sealed partial class GameRoom
         }
 
         int initAtk = ah.Attack + atkRelicBonus + libAtkBonus + investigationBonus + GetHero307IncorrectAtkBonusLocked(attacker, defender);
+        initAtk = Math.Max(0, initAtk + fanBonus);
+        if (isFightBack && _pandaRetaliation.Remove(attacker.Id, out int bonus)) initAtk += bonus;
         int initDef = dh.Defense + defRelicBonus;
 
         // 角色战斗被动增攻：
@@ -2209,7 +2248,8 @@ public sealed partial class GameRoom
             AttackerPlayer = attacker,
             DefenderPlayer = defender,
             IsFightBackPhase = isFightBack,
-            AllowCounter = allowCounter && !isFightBack && !relicNoCounter && !IsAlanaDamageImmuneLocked(attacker),
+            AllowCounter = (allowCounter || (IsPveRoom && IsMonsterActor(attacker) && dh.CounterNum > 0))
+                && !isFightBack && !relicNoCounter && !IsAlanaDamageImmuneLocked(attacker),
             RemainingStepsAfterBattle = inheritedRemainingSteps >= 0 ? inheritedRemainingSteps : _currentMoveRemaining,
             ContinueFromNodeId = ah.NodeId,
             ContinueBackNodeId = ah.BackNodeId
@@ -2476,7 +2516,14 @@ public sealed partial class GameRoom
         int rolledBonus = minBonus == maxBonus ? minBonus : Random.Shared.Next(minBonus, maxBonus + 1);
 
         // 10012 撕咬：获得 1 层觉醒(1261201)，根据觉醒层数最多增加 4 点攻击力，且本次攻击无法被反击
-        if (cardInfo.CardId == 10012 && isAttacker)
+        if (cardInfo.CardId == 10012 && isAttacker && IsPveRoom && player.Hero.HeroId == 126)
+        {
+            player.Hero.Cards.Remove(cardInfo);
+            int stacks = AwakenDragonLocked(player, 1, extraEffects);
+            int cap = cfg.Params.Count > 6 ? cfg.Params[6] : 4;
+            minBonus = maxBonus = rolledBonus = Math.Clamp(stacks, 1, cap);
+        }
+        else if (cardInfo.CardId == 10012 && isAttacker)
         {
             int stacks = 1;
             var awakeBuff = player.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 1261201);
@@ -2594,6 +2641,7 @@ public sealed partial class GameRoom
                 if (isAttacker)
                 {
                     _battle.AllowCounter = false;
+                    ApplyRoarLocked(opponent, extraEffects);
                     int defDelta = cfg.Params.Count > 5 ? cfg.Params[5] : -3;
                     oppRole.InitDef += defDelta;
                     oppRole.MinDef += defDelta;
@@ -3007,6 +3055,8 @@ public sealed partial class GameRoom
             {
                 damage += 1;
             }
+            if (damage > 0 && IsMonsterActor(curAtk) && Layers(curDef, 1201302) > 0 &&
+                _board.GetDistance(curAtk.Hero.NodeId, curDef.Hero.NodeId) > 2) damage = Math.Max(1, damage - 1);
             if (damage > 0)
             {
                 damage = ApplyDirectDamageModsLocked(curDef, damage, extraDefEffects);
@@ -3015,10 +3065,6 @@ public sealed partial class GameRoom
             {
                 // 潘大猛 PVP 被动：受到伤害 +1（PVE 被动 11012 改为食物群体回血，不再受伤 +1）
                 damage += 1;
-            }
-            if (damage > 0)
-            {
-                damage = ApplyRelicDefenderDamageModLocked(curDef, damage, extraDefEffects);
             }
             if (extraDefEffects.Count > 0)
             {
@@ -3104,6 +3150,8 @@ public sealed partial class GameRoom
             int oriHp = curDef.Hero.Hp;
             curDef.Hero.Hp = Math.Max(0, oriHp - damage);
             int realDmg = oriHp - curDef.Hero.Hp;
+            if (IsPveRoom && realDmg > 0 && curAtk.Hero.HeroId == 111 && !IsMonsterActor(curAtk))
+                await PlaceLandTrapLockedAsync(curAtk.Hero.NodeId, 11111, curAtk.Id);
             _playerDamage[curAtk.Id] = _playerDamage.GetValueOrDefault(curAtk.Id) + realDmg;
             bool defAlive = curDef.Hero.Hp > 0;
 
@@ -3129,6 +3177,7 @@ public sealed partial class GameRoom
             var linkedKilledMonsters = new List<Player>();
             if (realDmg > 0)
             {
+                ApplyErosion(curAtk, curDef, effects);
                 OnMonsterDamagedPlayerForHero307Locked(curAtk, curDef, realDmg, effects);
             }
             if (!defAlive)
@@ -3158,9 +3207,15 @@ public sealed partial class GameRoom
 
             // 结算全部战后命中/闪避/击杀筹码（手电筒/孔雀扇/电流剑/电磁炮/小风车/能量饮料等）
             OnRelicBattleStrikeResolvedLocked(curAtk, curDef, realDmg, dodgedSuccess, !defAlive, effects, linkedKilledMonsters);
+            if (defAlive && curDef.Hero.Hp <= 0)
+            {
+                defAlive = false;
+                linkedKilledMonsters.Remove(curDef);
+            }
             OnNewRelicBattleResolvedLocked(curAtk, curDef, _battle.IsFightBackPhase, effects);
             SpendFoxlightLocked(curAtk, _battle.PendingChainAllyId, effects);
             OnLibraryBattleStrikeResolvedLocked(curAtk, curDef, dodgedSuccess, effects, ref needFightBack);
+            if (!defAlive) needFightBack = false;
             ResolveStrikeBuffsLocked(curAtk, curDef, dodgedSuccess, _battle.IsFightBackPhase,
                 needFightBack && defAlive && curAtk.Hero.Hp > 0, effects);
 
@@ -3212,15 +3267,17 @@ public sealed partial class GameRoom
                 {
                     int atkOri = curAtk.Hero.Hp;
                     curAtk.Hero.Hp = 0;
-                    curAtk.Hero.ReviveRoundNum = 2;
                     effects.Add(new HeroAttrEffect
                     {
                         PlayerId = curAtk.Id,
                         Hp = new HeroHpChangeS2C { PlayerId = curAtk.Id, ChangeHp = -atkOri, OriHp = atkOri, CurrHp = 0, RealChangeHp = -atkOri, RealHp = 0, MaxHp = curAtk.Hero.MaxHp }
                     });
+                HandleHeroKilledLocked(null, curAtk, effects);
                 }
             }
 
+            if (IsPveRoom && curAtk.Hero.HeroId == 120 && !_battle.IsFightBackPhase &&
+                !_returnToPreMovePhaseAfterRemoteBattle) DiscardFirewallCard(curAtk, effects);
             await PushHeroAttrsLockedAsync(curAtk.Id, CauseOrigin.Types.source.Battle, 0, effects);
             int deathEventSpawned = await FlushLibrary82016PendingDeathProgressLockedAsync();
             if (Room == null || Room.State != Room.Types.State.Running)
@@ -3246,6 +3303,8 @@ public sealed partial class GameRoom
 
             if (needFightBack && defAlive && curAtk.Hero.Hp > 0)
             {
+                if (IsPveRoom && curDef.Hero.HeroId == 110 && HasHeroBreak(curDef, 11001))
+                    _pandaRetaliation[curDef.Id] = realDmg;
                 await OnDefenderCounterAttackTriggeredLockedAsync(curDef);
                 startFightBack = true;
                 nextAtk = curDef;
@@ -3352,16 +3411,16 @@ public sealed partial class GameRoom
         var lt = (LandType)node.LandType;
         Console.WriteLine($"[Land] {player.Nick} 落在格子 {node.Id} ({lt})");
 
-        // 触发「移动结束落脚」类筹码钩子（50036/50037/50038/50050/50068/50076/50090 等）
+        // 落脚效果与投骰累计分开，避免分段移动重复计数。
         var moveRelicEffects = new List<HeroAttrEffect>();
-        OnRelicAfterMoveLocked(player, hero.MovePoint, lt, moveRelicEffects);
+        OnChipLandingLocked(player, lt, moveRelicEffects);
         if (moveRelicEffects.Count > 0)
         {
             await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 0, moveRelicEffects);
         }
 
         // 优先结算该格放置的停留陷阱（2001 钓鱼执法 / 2002 爆破专家 / 2005 便当陷阱）
-        if (await TriggerLandTrapsOnStayLockedAsync(player, node))
+        if (!IsFloating(player) && await TriggerLandTrapsOnStayLockedAsync(player, node))
         {
             await EndCurrentTurnLockedAsync();
             return;
@@ -3468,7 +3527,6 @@ public sealed partial class GameRoom
             {
                 var effects = new List<HeroAttrEffect>();
                 int dmg = ApplyDirectDamageModsLocked(player, 2, effects);
-                dmg = ApplyRelicDefenderDamageModLocked(player, dmg, effects);
                 if (dmg > 0)
                 {
                     int ori = hero.Hp;
@@ -3547,7 +3605,6 @@ public sealed partial class GameRoom
                 if (freeCards > 0)
                 {
                     DrawCardsIntoHero(hero, freeCards, null);
-                    for (int k = 0; k < freeCards; k++) OnPlayerGainCardRelicHookLocked(player);
                     await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.ShopOpen, node.Id, new[]
                     {
                         BuildCardChangeEffect(player.Id, hero)
@@ -3567,7 +3624,6 @@ public sealed partial class GameRoom
                         int ori = hero.Gold;
                         hero.Gold -= price;
                         DrawCardsIntoHero(hero, 1, null);
-                        OnPlayerGainCardRelicHookLocked(player);
                         await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.ShopBuy, node.Id, new[]
                         {
                             new HeroAttrEffect { PlayerId = player.Id, Gold = new HeroGoldChangeS2C { PlayerId = player.Id, ChangeGold = -price, OriGold = ori, CurrGold = hero.Gold } },
@@ -3876,7 +3932,6 @@ public sealed partial class GameRoom
                     int ori = hero.Gold;
                     hero.Gold -= unitPrice;
                     hero.Cards.Add(CreateCardInfo(cardId));
-                    OnPlayerGainCardRelicHookLocked(player);
                     _currentShopBought.Add(idx);
                     boughtIndices.Add(idx);
                     effects.Add(new HeroAttrEffect
@@ -3956,7 +4011,6 @@ public sealed partial class GameRoom
                     int ori = hero.Gold;
                     hero.Gold -= unitPrice;
                     hero.Cards.Add(CreateCardInfo(cardId));
-                    OnPlayerGainCardRelicHookLocked(player);
                     _currentShopBought.Add(idx);
                     boughtIndices.Add(idx);
                     effects.Add(new HeroAttrEffect
@@ -4049,7 +4103,7 @@ public sealed partial class GameRoom
             {
                 rolls.Add(RollMovementDie());
             }
-            int moveBonus = GetEffectiveMoveBonusLocked(bot);
+            int moveBonus = GetEffectiveMoveBonusLocked(bot) + (_nextBlockMove.Remove(bot.Id) ? 2 : 0);
             int totalMove = Math.Max(1, rolls.Sum() + moveBonus);
             bot.Hero.MovePoint = totalMove;
             _currentMoveRemaining = totalMove;
@@ -4088,6 +4142,13 @@ public sealed partial class GameRoom
                 await TriggerMoveAgainLandLockedAsync(curPlayer);
                 return;
             }
+            if (curPlayer.Hero?.Hp > 0 && HasRelic(curPlayer, 50094) &&
+                await TryPromptAbandonCardIfOverflowLockedAsync(curPlayer, EndCurrentTurnLockedAsync)) return;
+            if (IsPveRoom && curPlayer.Hero?.HeroId == 129 && curPlayer.Hero.Hp > 0)
+            {
+                await FinishAbyssTurnAsync(curPlayer);
+                if (Room.State != Room.Types.State.Running || await CheckVictoryLockedAsync()) return;
+            }
             // 结算回合末诅咒手牌 (21022/21023/21024/21025) 与回合末筹码钩子
             await ResolveEndOfTurnCurseCardsLockedAsync(curPlayer);
             var endEffects = new List<HeroAttrEffect>();
@@ -4108,6 +4169,7 @@ public sealed partial class GameRoom
     private int HandleHeroKilledLocked(Player killer, Player victim, List<HeroAttrEffect> effects)
     {
         bool victimIsMonster = IsMonsterActor(victim);
+        OnChipDeath(killer, victim, effects);
         if (!victimIsMonster)
         {
             victim.Hero.ReviveRoundNum = 2;
@@ -4145,7 +4207,7 @@ public sealed partial class GameRoom
         }
         _playerDeaths[victim.Id] = _playerDeaths.GetValueOrDefault(victim.Id) + 1;
 
-        int drop = victimIsMonster ? Math.Max(3, victim.Hero.Gold) : Math.Max(1, victim.Hero.Gold / 2);
+        int drop = victimIsMonster ? Math.Max(0, victim.Hero.Gold) : Math.Max(1, victim.Hero.Gold / 2);
         if (victim.Hero.Gold > 0)
         {
             int vOri = victim.Hero.Gold;
@@ -4176,12 +4238,14 @@ public sealed partial class GameRoom
         if (IsPveRoom)
         {
             // PVE 团灭判负：当全部人类与 Bot 队友均倒地时立刻判负结束
-            if (Room.Players.Count > 0 && Room.Players.All(p => p.Hero == null || p.Hero.Hp <= 0))
+            if (Room.Players.Count > 0 && Room.Players.All(p => p.Hero == null || (p.Hero.Hp <= 0 && !HasRelic(p, 50074))))
             {
                 Console.WriteLine("[PVE] 全员阵亡，本局挑战失败！");
                 await FinishGameLockedAsync(0);
                 return true;
             }
+            if (Room.MapId == 82017 && _libPendingDeathProgressDelta > 0)
+                await FlushLibrary82016PendingDeathProgressLockedAsync();
             if (!_bossDefeated) return false;
             var mvp = Room.Players
                 .OrderByDescending(p => _playerDamage.GetValueOrDefault(p.Id))
@@ -4324,6 +4388,7 @@ public sealed partial class GameRoom
             var card = pool[Random.Shared.Next(pool.Count)];
             hero.Cards.Add(CreateCardInfo(card.Id));
         }
+        if (IsPveRoom) NormalizeHeroCards(hero);
     }
 
     private void DrawCombatCardsIntoHero(Hero hero, int count)
@@ -4339,6 +4404,7 @@ public sealed partial class GameRoom
             var card = pool[Random.Shared.Next(pool.Count)];
             hero.Cards.Add(CreateCardInfo(card.Id));
         }
+        if (IsPveRoom) NormalizeHeroCards(hero);
     }
 
     private List<int> GetUsableEffectCardIds(Hero hero)
@@ -4347,7 +4413,8 @@ public sealed partial class GameRoom
         if (_configs.Card == null) return result;
         foreach (var c in hero.Cards)
         {
-            if (_configs.Card.InfoDict.TryGetValue(c.CardId, out var cfg) && cfg.CardType == CardType.Effect)
+            if (_configs.Card.InfoDict.TryGetValue(c.CardId, out var cfg) &&
+                (cfg.CardType == CardType.Effect || (IsPveRoom && cfg.CardType == CardType.Build)))
             {
                 result.Add(c.CardId);
             }
@@ -4355,8 +4422,9 @@ public sealed partial class GameRoom
         return result.Distinct().ToList();
     }
 
-    private static HeroAttrEffect BuildCardChangeEffect(long playerId, Hero hero)
+    private HeroAttrEffect BuildCardChangeEffect(long playerId, Hero hero)
     {
+        if (IsPveRoom) NormalizeHeroCards(hero);
         var cc = new HeroCardChangeS2C { PlayerId = playerId };
         cc.Cards.AddRange(hero.Cards);
         return new HeroAttrEffect { PlayerId = playerId, Card = cc };
@@ -4397,7 +4465,15 @@ public sealed partial class GameRoom
 
     private Task PushHeroAttrsLockedAsync(long playerId, CauseOrigin.Types.source source, long causeId, IEnumerable<HeroAttrEffect> effects)
     {
-        var effList = effects as IList<HeroAttrEffect> ?? effects.ToList();
+        var effList = effects.ToList();
+        ApplyChipCardGains(effList);
+        foreach (var id in effList.Where(e => e?.Place != null).Select(e => e.PlayerId).Distinct().ToArray())
+        {
+            var placed = GetActor(id);
+            ResolveLinkContact(GetPlayer(id), effList);
+            if (placed?.Hero != null && IsMonsterActor(placed)) EnterAbyss(placed, effList);
+        }
+        OnRealHealingLocked(effList);
         // 安全兜底：确保所有推送给客户端的 Buff 都带有非空 Source，防止客户端 DestroyBuffEffect 读取 Buff.Source.S 报 NullReferenceException
         foreach (var eff in effList)
         {

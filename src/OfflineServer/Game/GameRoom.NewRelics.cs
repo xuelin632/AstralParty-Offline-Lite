@@ -218,7 +218,7 @@ public sealed partial class GameRoom
         if (attacker?.Hero == null || IsMonsterActor(attacker)) return 0;
         if (target != null && target.Id == attacker.Id) return 0;
 
-        int bonus = 0;
+        int bonus = attacker.Hero.HeroId == 129 ? Layers(target, 1291202) : 0;
         if (HasActiveRelic(attacker, RelicIdRitualSword))
         {
             int swordBonus = _relic50100DamageBonus.TryGetValue(attacker.Id, out int stored)
@@ -290,7 +290,7 @@ public sealed partial class GameRoom
 
             case RelicIdFlowerHeadwear: // 50101 花型头饰：出牌上限 +1，挂隐藏 Buff 5010101
                 EnsureNewRelicBuffLocked(hero, BuffIdRelic50101, RelicIdFlowerHeadwear, 0, 0, 0, effects, player.Id);
-                hero.UseCardMaxNum = GetPlayerUseCardMaxNum(player);
+                hero.UseCardMaxNum = Math.Max(hero.UseCardMaxNum + 1, GetPlayerUseCardMaxNum(player));
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = player.Id,
@@ -430,7 +430,6 @@ public sealed partial class GameRoom
                     if (ally.Hero.Cards.Count >= handLimit) continue;
                     int beforeCount = ally.Hero.Cards.Count;
                     DrawCardsIntoHero(ally.Hero, 1, null);
-                    OnPlayerGainCardRelicHookLocked(ally);
                     effects.Add(BuildCardChangeEffect(ally.Id, ally.Hero));
                     // 联动 308 樱羽艾玛 PVE 被动【成长(30812)】：使其他友方获得卡牌时自身获得该卡牌的复制
                     if (ally.Id != player.Id && ally.Hero.Cards.Count > beforeCount)
@@ -446,7 +445,6 @@ public sealed partial class GameRoom
         if (HasActiveRelic(player, RelicIdDessertBanner) && hero.Cards.Count < handLimit)
         {
             hero.Cards.Add(CreateCardInfo(CardIdChocolateCake));
-            OnPlayerGainCardRelicHookLocked(player);
             effects.Add(BuildCardChangeEffect(player.Id, hero));
         }
     }

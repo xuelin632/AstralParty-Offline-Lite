@@ -45,6 +45,22 @@ public sealed partial class GameRoom
             return false;
 
         int skillId = monCfg.ActiveSkill;
+        int pveSkill = _configs.GetMonsterAttributeForDifficulty(monster.Hero.HeroId, Room.Difficulty)?.PveActiveSkill ?? 0;
+        if (pveSkill is 107101 or 100501 or 101101 or 101102) skillId = pveSkill;
+        if (skillId is 107101 or 100501 or 101101 or 101102)
+        {
+            int remaining = _monsterSkillCd.GetValueOrDefault(monster.Id);
+            if (remaining > 0)
+            {
+                _monsterSkillCd[monster.Id] = remaining - 1;
+                return false;
+            }
+            int cooldown = Math.Max(1, _configs.Skill.InfoDict[skillId].Round);
+            _monsterSkillCd[monster.Id] = cooldown - 1;
+            await SummonForMonsterSkillLockedAsync(monster, skillId, cooldown);
+            return true;
+        }
+        if (skillId == 0 && monster.Hero.HeroId is 1047 or 1048) skillId = monster.Hero.HeroId * 100 + 1;
         bool isBoss = monster.Hero.MonsterType == Hero.Types.MonsterType.PveBoss || monCfg.MonsterType == MonsterType.Boss;
 
         // 递减怪物技能冷却
@@ -72,7 +88,6 @@ public sealed partial class GameRoom
         {
             if (victim?.Hero == null || victim.Hero.Hp <= 0) return;
             int d = ApplyDirectDamageModsLocked(victim, rawDmg, effects);
-            d = ApplyRelicDefenderDamageModLocked(victim, d, effects);
             if (d <= 0) return;
             int ori = victim.Hero.Hp;
             victim.Hero.Hp = Math.Max(0, ori - d);
@@ -112,13 +127,6 @@ public sealed partial class GameRoom
                 var target = alivePlayers.OrderByDescending(p => p.Hero.Hp).First();
                 DamageHeroByBoss(target, 4);
                 Console.WriteLine($"[BossSkill] {monster.Nick} 施放【火枪打击】命中 {target.Nick}(-4HP)");
-                break;
-            }
-            case 101101: // 天王寺雅央：灵体降临 — 随机召唤刀剑灵体(1009)或长戟灵体(1010)
-            {
-                int mid = Random.Shared.Next(2) == 0 ? 1009 : 1010;
-                summonBatch.Add((mid, 1));
-                Console.WriteLine($"[BossSkill] {monster.Nick} 施放【灵体降临】召唤怪物 {mid}");
                 break;
             }
             case 101401: // 指挥平台：过节就是要放烟花 — 召唤爆竹呱呱(1016)
@@ -185,23 +193,58 @@ public sealed partial class GameRoom
                 Console.WriteLine($"[BossSkill] {monster.Nick} 施放【召唤眷属】召唤金小鱼 1030");
                 break;
             }
-            case 103301: // 科学怪人：身体改造 — 最近玩家施加 3 层改造(102001) + 2 格内放毒雾陷阱
+            case 103301: // 身体改造
             {
-                var target = alivePlayers.OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId)).First();
-                var modBuff = target.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 102001);
-                if (modBuff != null)
-                {
-                    modBuff.Progress += 3;
-                    effects.Add(new HeroAttrEffect { PlayerId = target.Id, Buff = new HeroBuffChangeS2C { PlayerId = target.Id, Buff = modBuff.Clone(), Op = HeroBuffChangeS2C.Types.Oper.Update } });
-                }
-                else
-                {
-                    modBuff = CreateBuff(102001, 4, 3, buff_source.Types.source.Skill, skillId);
-                    target.Hero.Buffs[modBuff.UniqueId] = modBuff;
-                    effects.Add(new HeroAttrEffect { PlayerId = target.Id, Buff = new HeroBuffChangeS2C { PlayerId = target.Id, Buff = modBuff.Clone(), Op = HeroBuffChangeS2C.Types.Oper.Insert } });
-                }
+                var target = alivePlayers.Where(p => !HasModification(p))
+                    .OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId)).FirstOrDefault();
+                if (target != null) ApplyModification(target, 3, skillId, effects);
                 PlaceLandTrapLocked(monster, monster.Hero.NodeId, summonId: 2005);
-                Console.WriteLine($"[BossSkill] {monster.Nick} 施放【身体改造】施加改造于 {target.Nick}");
+                break;
+            }
+            case 103501:
+            {
+                var t = alivePlayers.Where(p => !HasModification(p) && _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId) <= 6)
+                    .OrderBy(_ => Random.Shared.Next()).FirstOrDefault();
+                if (t == null) return false;
+                HealWithOverflowLocked(t, 1, effects);
+                ApplyModification(t, 3, skillId, effects);
+                break;
+            }
+            case 104701:
+            case 104801:
+            {
+                var available = alivePlayers.Where(p => Layers(p, 10470101) == 0);
+                var targets = skillId == 104701
+                    ? available.OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId)).Take(1)
+                    : available.OrderBy(_ => Random.Shared.Next()).Take(2);
+                foreach (var t in targets.ToList()) PutHeroStatus(t, 10470101, skillId, 1, 3, effects);
+                break;
+            }
+            case 101001:
+            case 104201:
+            {
+                var t = alivePlayers.Where(p => skillId == 104201 || _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId) <= 7)
+                    .OrderByDescending(p => p.Hero.Hp).FirstOrDefault();
+                if (t == null) return false;
+                DamageHeroByBoss(t, 2);
+                if (t.Hero.Hp > 0) PutHeroStatus(t, 10081102, skillId, 1, 3, effects);
+                if (skillId == 104201)
+                    foreach (var p in alivePlayers.Where(p => p.Hero.Hp > 0 && Layers(p, 10081102) > 0))
+                        DamageHeroByBoss(p, 1);
+                break;
+            }
+            case 104101:
+            {
+                var t = alivePlayers.Where(p => Layers(p, 10091202) == 0).OrderBy(_ => Random.Shared.Next()).FirstOrDefault();
+                if (t != null) PutHeroStatus(t, 10091202, skillId, 1, 2, effects);
+                int layers = Layers(monster, 10410101) + alivePlayers.Count(p => Layers(p, 10091202) > 0);
+                if (layers >= 5)
+                {
+                    HealWithOverflowLocked(monster, Math.Max(1, monster.Hero.MaxHp / 10), effects);
+                    layers -= 5;
+                }
+                if (layers > 0) PutHeroStatus(monster, 10410101, skillId, layers, 0, effects);
+                else RemoveBuffByIdLocked(monster, 10410101, effects);
                 break;
             }
             case 106501: // 科技巨头嘎呜：物理主义者 — 移除最高心智者 1 层心智，若全员 0 心智则全体 -3HP
@@ -461,7 +504,7 @@ public sealed partial class GameRoom
         {
             await PushHeroAttrsLockedAsync(triggerPlayerId, CauseOrigin.Types.source.Mission, done.MissionId, rewardEffects);
         }
-        await AdvancePveProgressLockedAsync(2);
+        await ApplyMissionProgressLockedAsync(done.MissionId);
     }
 
     // ==================== 5. 4 大隐藏模式专属规则与水乡线索驱动 ====================

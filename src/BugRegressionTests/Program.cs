@@ -7,7 +7,7 @@ using party.model;
 using party.protocol;
 
 // No sockets or AccountStore are created: every scenario uses an in-memory room and push sink.
-internal static class Program
+internal static partial class Program
 {
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     private static ConfigStore _configs;
@@ -20,6 +20,87 @@ internal static class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("PVE NancyRemote", () => CheckEdge("NancyRemote")),
+            ("PVE NancyUpgrade", () => CheckEdge("NancyUpgrade")),
+            ("PVE NancyFinish", () => CheckEdge("NancyFinish")),
+            ("PVE HiroFinish", () => CheckEdge("HiroFinish")),
+            ("PVE HiroSword", () => CheckEdge("HiroSword")),
+            ("PVE ShadowSword", () => CheckEdge("ShadowSword")),
+            ("PVE BannerDeath", () => CheckEdge("BannerDeath")),
+            ("PVE IndependentCounters", () => CheckEdge("IndependentCounters")),
+            ("PVE CardCap", () => CheckEdge("CardCap")),
+            ("PVE FriendStew", () => CheckEdge("FriendStew")),
+            ("PVE Bombardment", () => CheckEdge("Bombardment")),
+            ("PVE PrecisionStrike", () => CheckEdge("PrecisionStrike")),
+            ("PVE Abyss", () => CheckEdge("Abyss")),
+            ("PVE AbyssEnd", () => CheckEdge("AbyssEnd")),
+            ("PVE HannaPass", () => CheckEdge("HannaPass")),
+            ("PVE HannaTrap", () => CheckEdge("HannaTrap")),
+            ("PVE CandySpeed", () => CheckEdge("CandySpeed")),
+            ("PVE CandyInvalid", () => CheckEdge("CandyInvalid")),
+            ("PVE PlantOverflow", () => CheckEdge("PlantOverflow")),
+            ("PVE PlantWrongSlot", () => CheckEdge("PlantWrongSlot")),
+            ("PVE MoveProgress", () => CheckEdge("MoveProgress")),
+            ("PVE EnergySpeed", () => CheckEdge("EnergySpeed")),
+            ("PVE ReplayCard", () => CheckEdge("ReplayCard")),
+            ("PVE BeyondCardLimit", () => CheckEdge("BeyondCardLimit")),
+            ("PVE GardenWaves", () => MonsterWaveTest("GardenWaves")),
+            ("PVE GardenRewind", () => MonsterWaveTest("GardenRewind")),
+            ("PVE GardenMission", () => MonsterWaveTest("GardenMission")),
+            ("PVE GardenDeath", () => MonsterWaveTest("GardenDeath")),
+            ("PVE GardenSummon", () => MonsterWaveTest("GardenSummon")),
+            ("PVE GardenQueue", () => MonsterWaveTest("GardenQueue")),
+            ("PVE LibraryWaves", () => MonsterWaveTest("LibraryWaves")),
+            ("PVE LibraryOccupied", () => MonsterWaveTest("LibraryOccupied")),
+            ("PVE PirateWaves", () => MonsterWaveTest("PirateWaves")),
+            ("PVE PirateSummon", () => MonsterWaveTest("PirateSummon")),
+            ("PVE GhostWaves", () => MonsterWaveTest("GhostWaves")),
+            ("PVE FestivalWaves", () => MonsterWaveTest("FestivalWaves")),
+            ("PVE AcademyDirector", () => MonsterWaveTest("AcademyDirector")),
+            ("PVE AcademySafety", () => MonsterWaveTest("AcademySafety")),
+            ("PVE LobsterWave", () => MonsterWaveTest("LobsterWave")),
+            ("PVE SportsBoss", () => MonsterWaveTest("SportsBoss")),
+            ("PVE ExtremeWaves", () => MonsterWaveTest("ExtremeWaves")),
+            ("PVE EventAtCapacity", () => MonsterWaveTest("EventAtCapacity")),
+            ("PVE LibraryOrder", () => MonsterWaveTest("LibraryOrder")),
+            ("PVE BossGold", () => MonsterWaveTest("BossGold")),
+            ("PVE PiratePositions", () => MonsterWaveTest("PiratePositions")),
+            ("PVE SpiritPositions", () => MonsterWaveTest("SpiritPositions")),
+            ("PVE SpiritSkill", () => MonsterWaveTest("SpiritSkill")),
+            ("PVE SpawnDirection", () => MonsterWaveTest("SpawnDirection")),
+            ("PVE BoardIsolation", () => MonsterWaveTest("BoardIsolation")),
+            ("PVE LibraryTerrain", () => MonsterWaveTest("LibraryTerrain")),
+            ("PVE BearAtZero", () => MonsterWaveTest("BearAtZero")),
+            ("PVE NoFreeTile", () => MonsterWaveTest("NoFreeTile")),
+            ("PVE ChipRoundRewards", ChipRoundRewards),
+            ("PVE ChipMovement", ChipMovement),
+            ("PVE ChipCardGains", ChipCardGains),
+            ("PVE ChipGroupTargets", ChipGroupTargets),
+            ("PVE ChipSpray", ChipSpray),
+            ("PVE ChipRebirth", ChipRebirth),
+            ("PVE ChipChoice", ChipChoice),
+            ("PVE ChipDamage", ChipDamage),
+            ("PVE ChipMonsterStatuses", ChipMonsterStatuses),
+            ("PVE ChipCannon", ChipCannon),
+            ("PVE ChipVendor", ChipVendor),
+            ("PVE ChipFeather", ChipFeather),
+            ("PVE ChipRoundExpiry", ChipRoundExpiry),
+            ("PVE ChipCurse", ChipCurse),
+            ("PVE HeroPromptTests", HeroPromptTests),
+            ("PVE RejectDuplicate", RejectDuplicate),
+            ("PVE IronGuardTests", IronGuardTests),
+            ("PVE PadmanTests", PadmanTests),
+            ("PVE PandaTests", PandaTests),
+            ("PVE ShadowTests", ShadowTests),
+            ("PVE QueenTests", QueenTests),
+            ("PVE DragonTests", DragonTests),
+            ("PVE ChargeTests", ChargeTests),
+            ("PVE BlockTests", BlockTests),
+            ("PVE AngelTests", AngelTests),
+            ("PVE StreamerTests", StreamerTests),
+            ("PVE DorothyTests", DorothyTests),
+            ("PVE PartnerTests", PartnerTests),
+            ("PVE SplitChargeTests", SplitChargeTests),
             ("PVE Capture Healing", CaptureHealing),
             ("PVE Moses Skill", MosesSkill),
             ("PVE Descent Skill", DescentSkill),
@@ -686,6 +767,8 @@ internal static class Program
     {
         using var f = MonsterFixture();
         f.Player.Hero.HeroId = 112;
+        f.Player.Hero.PveHeroStrengthen = new PveHeroStrengthen { Talent = { 11201 } };
+        Set(f.Game, "_inMonsterPhase", false);
         f.Player.Hero.NodeId = 5; // Exactly four tiles from the monster.
         var request = new UseEffectCardC2S { UseSkill = true, SkillId = 11203 };
         request.TargetIds.Add(f.Player.Id);
@@ -693,6 +776,7 @@ internal static class Program
         var modifiers = Get<Dictionary<long, int>>(f.Game, "_turnMoveBonus");
         Require(modifiers.GetValueOrDefault(f.First.Id) == -3, "Lulu's actual breakthrough skill did not apply -3 monster movement.");
         Require(f.First.Hero.Buffs.Values.Any(b => b.BuffId == 1120101), "Lulu's slowing buff was not attached to the monster.");
+        Set(f.Game, "_inMonsterPhase", true);
         f.Player.Hero.NodeId = 128; // Let the monster spend its full slowed movement without an early collision.
         VerifyMonsterMovement(f, await RunMonsterTurn(f), -3);
         Require(!modifiers.ContainsKey(f.First.Id), "Lulu's slowing modifier was not consumed by the next monster action.");
@@ -835,6 +919,7 @@ internal static class Program
             }
             Set(Game, "_board", new BoardMap(topology));
             Set(Game, "_currentTurnIndex", 0);
+            Player.Hero.UseCardMaxNum = (int)Invoke(Game, "GetPlayerUseCardMaxNum", Player);
         }
 
         public async Task EnterMonsterTile(int steps)

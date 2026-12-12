@@ -127,7 +127,11 @@ public sealed partial class GameRoom
                     Reroll = new HeroReRollChangeS2C { PlayerId = p.Id, ReRollNum = p.Hero.ReRollNum } });
                 continue;
             }
-            if (eventId == 30006) DealEventDamageLocked(p, 1, effects);
+            if (eventId == 30006)
+            {
+                GivePandaCounter(p, eventId, effects);
+                DealEventDamageLocked(p, 1, effects);
+            }
             if (p.Hero.Hp <= 0) continue;
             GrantEventStatusLocked(p, eventId, eventId == 30202 ? 0 : 3, effects);
         }

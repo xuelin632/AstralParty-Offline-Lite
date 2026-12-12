@@ -343,15 +343,10 @@ public sealed partial class GameRoom
     private int ResolveLibrarySpawnNodeLocked(int preferredNodeId)
     {
         if (_board == null) return preferredNodeId;
-        var occupied = new HashSet<int>();
-        foreach (var p in Room.Players.Where(x => x.Hero != null && x.Hero.Hp > 0)) occupied.Add(p.Hero.NodeId);
-        foreach (var m in Room.Monsters.Where(x => x.Hero != null && x.Hero.Hp > 0)) occupied.Add(m.Hero.NodeId);
-
-        if (_board.GetNode(preferredNodeId) != null && !occupied.Contains(preferredNodeId))
-        {
-            return preferredNodeId;
-        }
-
+        // Scripted wave slots are independent of moving units on the same tile.
+        if (_board.GetNode(preferredNodeId) != null) return preferredNodeId;
+        var occupied = Room.Players.Concat(Room.Monsters).Where(p => p.Hero?.Hp > 0)
+            .Select(p => p.Hero.NodeId).ToHashSet();
         // 若定点格子被占，按距该定点最近的原则寻找空闲非出生格
         var nearest = _board.Nodes.Values
             .Where(n => n.LandType != (int)LandType.Born && !occupied.Contains(n.Id))
@@ -421,12 +416,12 @@ public sealed partial class GameRoom
                 break;
 
             case Lib82016MonsterJellyWizard:
-                h.ActionWeight = 15;
+                h.ActionWeight = 20;
                 _monsterSkillCd[monster.Id] = 0;
                 break;
 
             default:
-                h.ActionWeight = 5;
+                h.ActionWeight = SpawnActionWeight(cfgId, false);
                 break;
         }
 
@@ -1422,14 +1417,14 @@ public sealed partial class GameRoom
     // ==================== 5. 新怪物主动技能、目标筛选、移动与死亡结算 ====================
 
     /// <summary>
-    /// 82016 怪物行动排序辅助：按 ActionWeight 降序排列全部存活怪物（典狱长 60 -> 罪恶茶壶 40 -> 看守 30 -> 潮流巫师 20 -> 大盗 10）。
+    /// 82016 按行动权重从低到高结算，同权重保留出生顺序。
     /// 供 StartMonsterPhaseLockedAsync 优先调用。
     /// </summary>
     private List<Player> GetLibrary82016MonsterTurnOrderLocked()
     {
         return Room.Monsters
             .Where(m => m.Hero != null && m.Hero.Hp > 0)
-            .OrderByDescending(m => m.Hero.ActionWeight)
+            .OrderBy(m => m.Hero.ActionWeight)
             .ThenBy(m => m.Hero.MonsterIndex)
             .ToList();
     }
@@ -1593,7 +1588,6 @@ public sealed partial class GameRoom
         if (victim?.Hero == null || victim.Hero.Hp <= 0 || rawDmg <= 0) return;
         var effects = new List<HeroAttrEffect>();
         int d = ApplyDirectDamageModsLocked(victim, rawDmg, effects);
-        d = ApplyRelicDefenderDamageModLocked(victim, d, effects);
         if (d <= 0)
         {
             if (effects.Count > 0)
@@ -1685,9 +1679,10 @@ public sealed partial class GameRoom
 
         // 2. 投掷 10 面移动骰 + 移速修正（含典狱长揭露加速 / 大盗赃款加速 / 小偷 6 格无人加速 / 临时修正）
         int baseSteps = Random.Shared.Next(1, 11);
+        await ConsumeAbyssSlowAsync(monster);
         int turnMod = _turnMoveBonus.Remove(monster.Id, out int tv) ? tv : 0;
         int passiveMod = GetLibrary82016MonsterMoveBonusLocked(monster, alivePlayers);
-        int steps = Math.Max(0, baseSteps + turnMod + passiveMod);
+        int steps = Math.Max(0, baseSteps + turnMod + passiveMod - RoarPenalty(monster));
         mh.MovePoint = steps;
 
         var path = new List<int>();
@@ -1702,6 +1697,7 @@ public sealed partial class GameRoom
 
             mh.BackNodeId = mh.NodeId;
             mh.NodeId = nextNode;
+            await EnterAbyssAsync(monster);
             path.Add(nextNode);
 
             var cands = _board.GetForwardCandidates(mh.NodeId, mh.BackNodeId);
@@ -1758,7 +1754,7 @@ public sealed partial class GameRoom
             // 若遇到可挑战目标，停下并准备发起战斗
             if (challengeTargets.Count > 0)
             {
-                var hit = challengeTargets.FirstOrDefault(p => p.Hero.NodeId == mh.NodeId);
+                var hit = challengeTargets.FirstOrDefault(p => p.Hero.NodeId == mh.NodeId && !IsFloating(p));
                 if (hit != null)
                 {
                     collidedPlayer = hit;
@@ -1799,6 +1795,7 @@ public sealed partial class GameRoom
 
         Console.WriteLine($"[Lib82016/怪物移动] {monster.Nick}(Cfg={cfgId}) 骰={baseSteps}+加成({turnMod + passiveMod})={steps} 步, 仅罪证={crimeOnly}, 遭遇={collidedPlayer?.Nick ?? "无"}");
 
+        if (await ResolveShadowStopLockedAsync(monster)) return true;
         int waitMs = Math.Max(600, path.Count * 360 + 350);
         if (collidedPlayer != null)
         {
@@ -1990,6 +1987,8 @@ public sealed partial class GameRoom
         // 全模式通用：倒地清除 2103201【鼓舞】(IsDeathClear = true) 并平账归还攻击力
         ClearInspireBuffsOnDeathLocked(victim, effects);
 
+        if (IsPveRoom && Room.MapId == 82017 && !HasRelic(victim, 50063))
+            _libPendingDeathProgressDelta++;
         if (!IsLibrary82016Room) return;
 
         // 82016 通用规则：角色被击倒后失去 1 层【罪证】
@@ -2001,7 +2000,7 @@ public sealed partial class GameRoom
         }
 
         // 82016 地图规则：每有角色阵亡，地图进度 +1
-        _libPendingDeathProgressDelta++;
+        if (!HasRelic(victim, 50063)) _libPendingDeathProgressDelta++;
     }
 
     /// <summary>
@@ -2010,9 +2009,15 @@ public sealed partial class GameRoom
     /// </summary>
     private async Task<int> FlushLibrary82016PendingDeathProgressLockedAsync()
     {
-        if (!IsLibrary82016Room || _libPendingDeathProgressDelta <= 0) return 0;
+        if (_libPendingDeathProgressDelta <= 0) return 0;
         int delta = _libPendingDeathProgressDelta;
         _libPendingDeathProgressDelta = 0;
+        if (!IsLibrary82016Room)
+        {
+            int before = Room.Monsters.Count;
+            await AdvancePveProgressLockedAsync(delta);
+            return Room.Monsters.Count - before;
+        }
         return await AdvanceLibrary82016ProgressLockedAsync(delta, "玩家阵亡推进进度");
     }
 
@@ -2159,7 +2164,7 @@ public sealed partial class GameRoom
                 // 102311：击倒回复 2 点生命值
                 if (killerIsPlayer && killer.Hero.Hp > 0 && killer.Hero.Hp < killer.Hero.MaxHp)
                 {
-                    int heal = killer.Hero.HeroId == 110 ? 4 : 2;
+                    int heal = !IsPveRoom && killer.Hero.HeroId == 110 ? 4 : 2;
                     int ori = killer.Hero.Hp;
                     killer.Hero.Hp = Math.Min(killer.Hero.MaxHp, ori + heal);
                     int real = killer.Hero.Hp - ori;
