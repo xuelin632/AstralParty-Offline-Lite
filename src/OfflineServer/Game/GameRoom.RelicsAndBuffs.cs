@@ -586,10 +586,11 @@ public sealed partial class GameRoom
             _relicFeatherCounter[caster.Id] = fc;
             if (fc % 3 == 0 && _configs.Relic != null)
             {
-                var pool = _configs.Relic.Infos.Where(r => IsRelicEligibleForRandomPoolLocked(r, hero)).ToList();
+                var build = GetRelicBuild(hero);
+                var pool = AvailableRelics(hero, build).ToList();
                 if (pool.Count > 0)
                 {
-                    int g = pool[Random.Shared.Next(pool.Count)].Id;
+                    int g = pool[KeywordPickIndex(pool, build)].Id;
                     hero.SelectRelics[g] = true;
                     ApplyFullRelicAcquireLocked(caster, g, effects);
                 }

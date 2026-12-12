@@ -1,5 +1,6 @@
 using OfflineServer.Data;
 using OfflineServer.Game;
+using OfflineServer.Protocol;
 using party.model;
 using party.protocol;
 
@@ -207,13 +208,13 @@ internal static partial class Program
                 Require(Cards(p).Count(i => i == 21017) == 2 && !Cards(ally).Contains(21017), "Personal reward");
                 int oldRound = room.Round;
                 await Call(g, "BeginNextRoundLockedAsync");
-                Require(room.Round == oldRound && Get<int>(g, "_festivalRelicTier") == 2, "Reward selection");
+                Require(room.Round == oldRound && Get<int>(g, "_roundMissionRelicTier") == 2, "Reward selection");
                 Require(Cards(p).Count(i => i == 21017) == 3 && Cards(ally).Contains(21017), "Team reward");
                 p.Hero.ReRollNum = 1;
                 await g.HandleSelectRelicAsync(1, new SelectRelicC2S { IsReroll = true }, p.Id);
-                Require(room.Round == oldRound && Get<int>(g, "_festivalRelicTier") == 2, "Reroll kept reward tier");
+                Require(room.Round == oldRound && Get<int>(g, "_roundMissionRelicTier") == 2, "Reroll kept reward tier");
                 await g.HandleSelectRelicAsync(2, new SelectRelicC2S { Idx = 0 }, p.Id);
-                Require(room.Round == oldRound + 1 && Get<int>(g, "_festivalRelicTier") == 0, "Resume after reward");
+                Require(room.Round == oldRound + 1 && Get<int>(g, "_roundMissionRelicTier") == 0, "Resume after reward");
                 foreach (int cfg in new[] { 1010,1009,1010,1042 })
                 {
                     var victim = (Player)Invoke(g, "CreateMonsterActor", cfg, 10);
@@ -223,12 +224,12 @@ internal static partial class Program
                 }
                 int previous = room.GameProgress;
                 await Call(g, "BeginNextRoundLockedAsync");
-                Require(Get<int>(g, "_festivalRelicTier") == 2, "Elite mission");
+                Require(Get<int>(g, "_roundMissionRelicTier") == 2, "Elite mission");
                 await g.HandleSelectRelicAsync(3, new SelectRelicC2S { Idx = 0 }, p.Id);
-                Require(Get<int>(g, "_festivalRelicTier") == 3 && room.GameProgress == previous - 1,
+                Require(Get<int>(g, "_roundMissionRelicTier") == 3 && room.GameProgress == previous - 1,
                     "Five mixed kills reduce progress exactly once, before advancing");
                 await g.HandleSelectRelicAsync(4, new SelectRelicC2S { Idx = 0 }, p.Id);
-                Require(room.Round == oldRound + 2 && Get<int>(g, "_festivalRelicTier") == 0, "Two rewards, one round");
+                Require(room.Round == oldRound + 2 && Get<int>(g, "_roundMissionRelicTier") == 0, "Two rewards, one round");
                 break;
             }
             case "ExtremeBlue":
@@ -646,6 +647,10 @@ internal static partial class Program
                     await g.HandleBranchVoteAsync(1,p.Id,allyId,false);
                     await g.HandleBranchVoteAsync(2,p.Id,0,true);
                     await g.HandleBranchVoteAsync(3,p.Id,0,true);
+                    Require(PendingCommand(g) == CmdIds.SelectRelicC2S && Get<int>(g,"_roundMissionRelicTier") == 2,
+                        "Missing tier 2 reward after vote");
+                    await g.HandleSelectRelicAsync(4, new SelectRelicC2S { Idx = 0 }, p.Id);
+                    Require(PendingCommand(g) != CmdIds.SelectRelicC2S, "Duplicate vote reward");
                     var head = room.Monsters.Single(m=>m.Hero.HeroId is 1026 or 1027);
                     Require(room.CampId==allyId && head.Hero.NodeId==47 && head.Hero.HeroId != allyId - 1000 &&
                         room.Monsters.Single(m=>m.Hero.HeroId==allyId).Hero.NodeId==27,"Wrong camp");

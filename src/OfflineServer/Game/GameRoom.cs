@@ -860,14 +860,14 @@ public sealed partial class GameRoom
             {
                 if (isBotTurn)
                 {
-                    int picked = PickRelicOffers(player, 1).FirstOrDefault();
+                    int picked = ChooseBotRelic(player, DrawRelicOffers(player, 3, CurrentRelicTier(player), false, null));
                     if (picked > 0) await GrantAndApplyRelicLockedAsync(player, picked);
                 }
-                else if (PickRelicOffers(player, 1).Count > 0)
+                else
                 {
                     _loopSelection = player.Id;
-                    await PushRelicSelectionPromptLockedAsync(player);
-                    return;
+                    if (await PushRelicSelectionPromptLockedAsync(player)) return;
+                    _loopSelection = null;
                 }
             }
             if (!isBotTurn) await PromptAfterTurnEffectsAsync(player);
@@ -3828,15 +3828,14 @@ public sealed partial class GameRoom
         {
             if (!player.IsBot)
             {
-                await PushRelicSelectionPromptLockedAsync(player, forUpgradeStar: true);
-                return true;
+                return await PushRelicSelectionPromptLockedAsync(player, forUpgradeStar: true);
             }
             else
             {
                 var botOffers = PickRelicOffers(player, 3, forUpgradeStar: true);
                 if (botOffers.Count > 0)
                 {
-                    await GrantAndApplyRelicLockedAsync(player, botOffers[0]);
+                    await GrantAndApplyRelicLockedAsync(player, ChooseBotRelic(player, botOffers));
                 }
             }
         }

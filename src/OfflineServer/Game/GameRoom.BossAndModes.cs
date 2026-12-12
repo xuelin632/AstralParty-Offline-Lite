@@ -486,9 +486,15 @@ public sealed partial class GameRoom
         }
     }
 
-    private async Task GrantCompletedMissionRewardAsync(MapMission done, long triggerPlayerId)
+    private async Task GrantCompletedMissionRewardAsync(MapMission done, long triggerPlayerId, bool notify = true)
     {
-        await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = done });
+        bool hasRelic = QueueConfiguredRelicReward(done.MissionId);
+        if (notify) await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = done });
+        if (hasRelic)
+        {
+            await ApplyMissionProgressLockedAsync(done.MissionId);
+            return;
+        }
         var rewardEffects = new List<HeroAttrEffect>();
         int handLimit = _configs.GetHandCardLimit(Room.MapType);
         foreach (var p in Room.Players.Where(x => x.Hero != null))

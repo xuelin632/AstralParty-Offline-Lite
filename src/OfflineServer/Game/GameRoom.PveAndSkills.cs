@@ -1094,31 +1094,10 @@ public sealed partial class GameRoom
             await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mm });
         }
 
-        // 2. 发放任务完成全队奖励并激活下一条任务
+        // 任务完成通知已在上方发送，奖励与非击杀任务共用同一条路径。
         foreach (var done in newlyCompleted)
         {
-            Console.WriteLine($"[PVE] 地图任务完成: MissionId={done.MissionId}，发放全队星币+抽牌奖励！");
-            var rewardEffects = new List<HeroAttrEffect>();
-            foreach (var p in Room.Players.Where(x => x.Hero != null))
-            {
-                int ori = p.Hero.Gold;
-                p.Hero.Gold += 8;
-                rewardEffects.Add(new HeroAttrEffect
-                {
-                    PlayerId = p.Id,
-                    Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = 8, OriGold = ori, CurrGold = p.Hero.Gold }
-                });
-                if (p.Hero.Cards.Count < 8)
-                {
-                    DrawCardsIntoHero(p.Hero, 1, null);
-                    rewardEffects.Add(BuildCardChangeEffect(p.Id, p.Hero));
-                }
-            }
-            if (rewardEffects.Count > 0)
-            {
-                await PushHeroAttrsLockedAsync(killer?.Id ?? Room.Players[0].Id, CauseOrigin.Types.source.Mission, done.MissionId, rewardEffects);
-            }
-            await ApplyMissionProgressLockedAsync(done.MissionId);
+            await GrantCompletedMissionRewardAsync(done, killer?.Id ?? Room.Players[0].Id, notify: false);
 
             // 激活下一条排队中的地图任务
             if (_pendingMissionIds.Count > 0)
@@ -1342,8 +1321,9 @@ public sealed partial class GameRoom
 
     private async Task BeginNextRoundLockedAsync()
     {
-        if (await OfferFestivalRewardsLockedAsync()) return;
+        // 分支投票完成后会重新进入此方法，再依次发放已排队的任务筹码。
         if (await OfferBranchVoteAsync()) return;
+        if (await OfferRoundMissionRewardsLockedAsync()) return;
         await TickRoundEventsLockedAsync();
         Room.Round++;
         if (Room.Round > 50)
@@ -3162,6 +3142,8 @@ public sealed partial class GameRoom
         _saleDiscount.Clear();
         _monsterTurnQueue.Clear();
         _pendingMissionIds.Clear();
+        _roundRelicRewards.Clear();
+        _roundMissionRelicTier = 0;
         _turnMoveBonus.Clear();
         _turnDoubleDice.Clear();
         _turnFixedDice.Clear();
@@ -3763,184 +3745,6 @@ public sealed partial class GameRoom
 
     private bool _currentRelicForUpgradeStar; // 当前筹码三选一是否由升星触发
 
-    private (int BlueProb, int PurpleProb, int OrangeProb) GetRelicQualityProbabilities(int tier)
-    {
-        return tier switch
-        {
-            <= 1 => (55, 35, 10),
-            2 => (25, 45, 30),
-            _ => (10, 35, 55)
-        };
-    }
-
-    private RelicQualityType RollRelicQuality(int tier)
-    {
-        var (pBlue, pPurple, _) = GetRelicQualityProbabilities(tier);
-        int roll = Random.Shared.Next(100);
-        if (roll < pBlue) return RelicQualityType.Blue;
-        if (roll < pBlue + pPurple) return RelicQualityType.Purple;
-        return RelicQualityType.Orange;
-    }
-
-    /// <summary>
-    /// 按官方 Relic.bin 完整筹码体系（CharacterRelic 四维倾向 + RelicParams 体系打分 + 关键词联动/KeyWordLimit=2 聚焦 + 星级品质概率）抽取筹码。
-    /// </summary>
-    private List<int> PickRelicOffers(Player player, int count, bool forUpgradeStar = false, HashSet<int> excludeIds = null)
-    {
-        var hero = player?.Hero;
-        var owned = new HashSet<int>(hero?.SelectRelics.Keys ?? Enumerable.Empty<int>());
-        int heroId = hero?.HeroId ?? 0;
-        int tier = hero != null
-            ? (forUpgradeStar ? Math.Clamp(hero.Lv, 1, 3) : Math.Clamp(hero.Lv + 1, 1, 3))
-            : 1;
-
-        var candidates = new List<RelicInfoConfigure>();
-        if (_configs.Relic != null)
-        {
-            foreach (var r in _configs.Relic.Infos)
-            {
-                if (!IsRelicEligibleForRandomPoolLocked(r, hero, excludeIds)) continue;
-                candidates.Add(r);
-            }
-            // 若排除上次刷新的筹码后候选不足，放宽 excludeIds 限制
-            if (candidates.Count < count && excludeIds != null && excludeIds.Count > 0)
-            {
-                foreach (var r in _configs.Relic.Infos)
-                {
-                    if (!IsRelicEligibleForRandomPoolLocked(r, hero, excludeIds: null)) continue;
-                    if (candidates.All(c => c.Id != r.Id)) candidates.Add(r);
-                }
-            }
-        }
-
-        if (candidates.Count == 0)
-        {
-            return new List<int> { 50001, 50004, 50007 }.Take(count).ToList();
-        }
-
-        // 1. 读取官方 RelicParams 参数与角色基础四维流派点数
-        var rp = _configs.Relic?.ParamsDict.Values.FirstOrDefault();
-        int kwLimit = rp?.KeyWordLimit > 0 ? rp.KeyWordLimit : 2;
-        int roleNormalScore = rp?.RelicRecRoleNormalScore > 0 ? rp.RelicRecRoleNormalScore : 50;
-        int roleCoreScore = rp?.RelicRecRoleScore > 0 ? rp.RelicRecRoleScore : 100;
-        int growthScore = rp?.RelicRecGrowthScore > 0 ? rp.RelicRecGrowthScore : 50;
-        int tagNeedPt = rp?.RelicRecTagTypeNdPt > 0 ? rp.RelicRecTagTypeNdPt : 100;
-        int tagBonusScore = rp?.RelicRecTagTypeScore > 0 ? rp.RelicRecTagTypeScore : 40;
-        int kwBonusScore = rp?.RelicRecWordTypeScore > 0 ? rp.RelicRecWordTypeScore : 30;
-        int blueScore = rp?.RelicRecBlueScore > 0 ? rp.RelicRecBlueScore : 10;
-        int purpleScore = rp?.RelicRecPurpleScore > 0 ? rp.RelicRecPurpleScore : 20;
-        int orangeScore = rp?.RelicRecOrangeScore > 0 ? rp.RelicRecOrangeScore : 30;
-
-        int atkPt = 15, cardPt = 15, supPt = 15, tankPt = 15;
-        if (_configs.Relic != null && _configs.Relic.CharacterRelicDict.TryGetValue(heroId, out var cr))
-        {
-            atkPt = cr.AttackPt;
-            cardPt = cr.CardPt;
-            supPt = cr.SupportPt;
-            tankPt = cr.TankPt;
-        }
-
-        // 2. 累加已拥有筹码的流派点数与关键词体系分布
-        var ownedKwCounts = new Dictionary<RelicKeyWordType, int>();
-        if (_configs.Relic != null)
-        {
-            foreach (int oid in owned)
-            {
-                if (_configs.Relic.InfoDict.TryGetValue(oid, out var or))
-                {
-                    atkPt += or.AttackPt;
-                    cardPt += or.CardPt;
-                    supPt += or.SupportPt;
-                    tankPt += or.TankPt;
-                    if (or.KeyWordType != RelicKeyWordType.None)
-                    {
-                        ownedKwCounts[or.KeyWordType] = ownedKwCounts.GetValueOrDefault(or.KeyWordType) + 1;
-                    }
-                }
-            }
-        }
-
-        // 3. 计算每个候选筹码的体系推荐权重
-        double ComputeWeight(RelicInfoConfigure r)
-        {
-            double w = Math.Max(15, 25 + r.RelicRecBaseScore);
-            w += r.RelicQualityType switch
-            {
-                RelicQualityType.Blue => blueScore,
-                RelicQualityType.Purple => purpleScore,
-                RelicQualityType.Orange => orangeScore,
-                _ => blueScore
-            };
-
-            if (heroId > 0)
-            {
-                if (r.RelicRecRole.Contains(heroId)) w += roleCoreScore;
-                else if (r.RelicRecRoleNormal.Contains(heroId)) w += roleNormalScore;
-            }
-
-            // 四维流派倾向点数达标加权（越契合当前角色/已构筑流派，权重越高）
-            foreach (var tag in r.TagType)
-            {
-                switch (tag.ToString())
-                {
-                    case "Attack": if (atkPt >= tagNeedPt) w += tagBonusScore; break;
-                    case "Card": if (cardPt >= tagNeedPt) w += tagBonusScore; break;
-                    case "Support": if (supPt >= tagNeedPt) w += tagBonusScore; break;
-                    case "Tank": if (tankPt >= tagNeedPt) w += tagBonusScore; break;
-                }
-            }
-
-            // 关键词体系联动（治愈/星光/锁定/充能）+ KeyWordLimit=2 聚焦衰减
-            if (r.KeyWordType != RelicKeyWordType.None)
-            {
-                if (ownedKwCounts.TryGetValue(r.KeyWordType, out int sameKwCount))
-                {
-                    w += kwBonusScore * Math.Min(3, sameKwCount);
-                }
-                else if (ownedKwCounts.Count >= kwLimit)
-                {
-                    w *= 0.25;
-                }
-            }
-
-            // 成长类筹码在低星前期加权
-            if (r.RelicRecGrowth > 0 && tier <= 1)
-            {
-                w += growthScore;
-            }
-
-            return Math.Max(1.0, w);
-        }
-
-        var scoredPool = candidates.Select(r => (Relic: r, Weight: ComputeWeight(r))).ToList();
-        var picks = new List<int>();
-
-        for (int i = 0; i < count && scoredPool.Count > 0; i++)
-        {
-            var desiredQuality = RollRelicQuality(tier);
-            var subPool = scoredPool.Where(x => x.Relic.RelicQualityType == desiredQuality).ToList();
-            if (subPool.Count == 0) subPool = scoredPool;
-
-            double totalW = subPool.Sum(x => x.Weight);
-            double roll = Random.Shared.NextDouble() * totalW;
-            double acc = 0;
-            var chosen = subPool[0];
-            foreach (var item in subPool)
-            {
-                acc += item.Weight;
-                if (roll <= acc)
-                {
-                    chosen = item;
-                    break;
-                }
-            }
-            picks.Add(chosen.Relic.Id);
-            scoredPool.RemoveAll(x => x.Relic.Id == chosen.Relic.Id);
-        }
-
-        return picks;
-    }
-
     private async Task TriggerRelicLandLockedAsync(Player player)
     {
         if (player?.Hero == null || Room == null || Room.State != Room.Types.State.Running)
@@ -3950,7 +3754,7 @@ public sealed partial class GameRoom
         }
 
         int price = RelicPriceLocked(player);
-        if (!player.IsBot)
+        if (!player.IsBot && HasAvailableRelicLocked(player.Hero))
         {
             // 官方筹码商店弹窗：PredictAction(5249 BuyRelicC2S { RelicGold = 10 })
             long sn = NextSn();
@@ -3961,9 +3765,9 @@ public sealed partial class GameRoom
         }
 
         // Bot 经过/停留筹码格：钱够自动买 1 个筹码并生效
-        if (player.Hero.Gold >= price)
+        if (player.IsBot && player.Hero.Gold >= price)
         {
-            var offers = PickRelicOffers(player, 1);
+            var offers = PickRelicOffers(player, 3);
             if (offers.Count > 0)
             {
                 int ori = player.Hero.Gold;
@@ -3973,7 +3777,7 @@ public sealed partial class GameRoom
                 {
                     new HeroAttrEffect { PlayerId = player.Id, Gold = new HeroGoldChangeS2C { PlayerId = player.Id, ChangeGold = -price, OriGold = ori, CurrGold = player.Hero.Gold } }
                 });
-                await GrantAndApplyRelicLockedAsync(player, offers[0]);
+                await GrantAndApplyRelicLockedAsync(player, ChooseBotRelic(player, offers));
             }
         }
 
@@ -3997,7 +3801,9 @@ public sealed partial class GameRoom
             }
 
             int price = RelicPriceLocked(player);
-            bool wantsBuy = req.Select == 2 && hero.Gold >= price;
+            // 先确定能发放的候选，空池时不扣星币，也不消耗折扣。
+            var offers = req.Select == 2 && hero.Gold >= price ? PickRelicOffers(player, 3) : null;
+            bool wantsBuy = offers is { Count: > 0 };
             await _sink.SendAckAsync(CmdIds.BuyRelicS2C, upSn, new BuyRelicS2C
             {
                 PlayerId = playerId,
@@ -4007,6 +3813,7 @@ public sealed partial class GameRoom
 
             if (!wantsBuy)
             {
+                _pending = null;
                 Console.WriteLine($"[RelicShop] {player.Nick} 离开筹码商店，剩余步数={_currentMoveRemaining}");
                 if (_currentMoveRemaining > 0)
                     await AdvanceMovementAfterDiceLockedAsync(player);
@@ -4024,18 +3831,20 @@ public sealed partial class GameRoom
                 new HeroAttrEffect { PlayerId = player.Id, Gold = new HeroGoldChangeS2C { PlayerId = player.Id, ChangeGold = -price, OriGold = oriGold, CurrGold = hero.Gold } }
             });
 
-            await PushRelicSelectionPromptLockedAsync(player);
+            await PushRelicSelectionPromptLockedAsync(player, prepared: offers);
         }
         finally { _gate.Release(); }
     }
 
-    private async Task PushRelicSelectionPromptLockedAsync(Player player, bool forUpgradeStar = false, HashSet<int> excludeIds = null)
+    private async Task<bool> PushRelicSelectionPromptLockedAsync(Player player, bool forUpgradeStar = false,
+        HashSet<int> excludeIds = null, List<int> prepared = null)
     {
+        _currentRelicOffers = prepared ?? PickRelicOffers(player, 3, forUpgradeStar, excludeIds);
+        if (_currentRelicOffers.Count == 0) return false;
         _currentRelicForUpgradeStar = forUpgradeStar;
-        _currentRelicOffers = PickRelicOffers(player, 3, forUpgradeStar, excludeIds);
         long sn = NextSn();
-        int displayLv = forUpgradeStar ? Math.Clamp(player.Hero.Lv, 1, 3) : Math.Clamp(player.Hero.Lv + 1, 1, 3);
-        var data = new SelectRelicC2S { Lv = displayLv, SupLv = displayLv };
+        int displayLv = CurrentRelicTier(player);
+        var data = new SelectRelicC2S { Lv = displayLv, SupLv = _loopSelection == player.Id ? 0 : displayLv };
         data.Relics.AddRange(_currentRelicOffers);
         _pending = new PendingAction { Sn = sn, CmdId = CmdIds.SelectRelicC2S, PlayerId = player.Id };
         string detail = string.Join(", ", _currentRelicOffers.Select(id =>
@@ -4044,8 +3853,9 @@ public sealed partial class GameRoom
                 return $"{id}({ri.RelicQualityType}/{ri.KeyWordType})";
             return id.ToString();
         }));
-        Console.WriteLine($"[Relic] 为 {player.Nick} 弹出筹码三选一(来源={(forUpgradeStar ? "升星" : "商店")}, 档位={displayLv}星): [{detail}] (剩余刷新={player.Hero.ReRollNum})");
+        Console.WriteLine($"[Relic] 为 {player.Nick} 弹出筹码三选一(来源={(forUpgradeStar ? "升星" : _loopSelection == player.Id ? "回合奖励" : "商店")}, 档位={displayLv}星): [{detail}] (剩余刷新={player.Hero.ReRollNum})");
         await PushPredictActionLockedAsync(CmdIds.SelectRelicC2S, player.Id, sn, data);
+        return true;
     }
 
     public async Task HandleSelectRelicAsync(long upSn, SelectRelicC2S req, long playerId)
@@ -4058,6 +3868,15 @@ public sealed partial class GameRoom
             if (Room == null || Room.State != Room.Types.State.Running || hero == null || _pending?.CmdId != CmdIds.SelectRelicC2S || _pending.PlayerId != playerId || _currentRelicOffers.Count == 0)
             {
                 await _sink.SendAckAsync(CmdIds.SelectRelicS2C, upSn, new SelectRelicS2C { PlayerId = playerId, RelicId = 0, IsReroll = false });
+                return;
+            }
+
+            // 弹窗期间若池子已耗尽，按不领取结算，保留刷新次数并恢复原流程。
+            if (!HasAvailableRelicLocked(hero))
+            {
+                _currentRelicOffers.Clear();
+                await _sink.SendAckAsync(CmdIds.SelectRelicS2C, upSn, new SelectRelicS2C { PlayerId = playerId });
+                await ResumeAfterRelicChoiceLockedAsync(player, 0);
                 return;
             }
 
@@ -4080,9 +3899,10 @@ public sealed partial class GameRoom
                         Reroll = new HeroReRollChangeS2C { PlayerId = playerId, ReRollNum = hero.ReRollNum }
                     }
                 });
-                if (_festivalRelicTier > 0 && await PromptFestivalRelicLockedAsync(player, _festivalRelicTier, prevOffers)) return;
+                if (_roundMissionRelicTier > 0 && await PromptRoundMissionRelicLockedAsync(player, _roundMissionRelicTier, prevOffers)) return;
                 if (await TryHandleLibrary82016MissionRelicRerollLockedAsync(player, prevOffers)) return;
-                await PushRelicSelectionPromptLockedAsync(player, _currentRelicForUpgradeStar, prevOffers);
+                if (!await PushRelicSelectionPromptLockedAsync(player, _currentRelicForUpgradeStar, prevOffers))
+                    await ResumeAfterRelicChoiceLockedAsync(player, 0);
                 return;
             }
 
@@ -4103,30 +3923,35 @@ public sealed partial class GameRoom
                 await GrantAndApplyRelicLockedAsync(player, picked);
             }
 
-            if (await CheckVictoryLockedAsync()) return;
-
-            if (_loopSelection == player.Id)
-            {
-                _loopSelection = null;
-                await PromptAfterTurnEffectsAsync(player);
-                return;
-            }
-            if (_festivalRelicTier > 0)
-            {
-                _festivalRelicTier = 0;
-                _pending = null;
-                await BeginNextRoundLockedAsync();
-                return;
-            }
-            if (await TryHandleLibrary82016PostSelectRelicLockedAsync(player, picked)) return;
-
-            // 若是路过筹码格触发且还有剩余步数，立即继续走完剩下的步数！
-            if (_currentMoveRemaining > 0)
-                await AdvanceMovementAfterDiceLockedAsync(player);
-            else
-                await EndCurrentTurnLockedAsync();
+            await ResumeAfterRelicChoiceLockedAsync(player, picked);
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task ResumeAfterRelicChoiceLockedAsync(Player player, int picked)
+    {
+        _pending = null;
+        if (await CheckVictoryLockedAsync()) return;
+
+        if (_loopSelection == player.Id)
+        {
+            _loopSelection = null;
+            await PromptAfterTurnEffectsAsync(player);
+            return;
+        }
+        if (_roundMissionRelicTier > 0)
+        {
+            _roundMissionRelicTier = 0;
+            await BeginNextRoundLockedAsync();
+            return;
+        }
+        if (await TryHandleLibrary82016PostSelectRelicLockedAsync(player, picked)) return;
+
+        // 若是路过筹码格触发且还有剩余步数，立即继续走完剩下的步数！
+        if (_currentMoveRemaining > 0)
+            await AdvanceMovementAfterDiceLockedAsync(player);
+        else
+            await EndCurrentTurnLockedAsync();
     }
 
     private async Task GrantAndApplyRelicLockedAsync(Player player, int relicId)

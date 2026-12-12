@@ -1001,11 +1001,14 @@ public sealed partial class GameRoom
         var human = Room.Players.FirstOrDefault(p => !p.IsBot && p.Hero != null);
 
         // 阶段 1：若有待人类选择的任务筹码奖励，弹出 5211 SelectRelicC2S
-        if (_libPendingMissionRelicQueue.Count > 0 && human != null)
+        while (_libPendingMissionRelicQueue.Count > 0 && human != null)
         {
             var (missionId, tier) = _libPendingMissionRelicQueue.Dequeue();
+            var offers = PickLibraryRelicOffersForTierLocked(human, 3, tier, excludeIds: null);
+            if (offers.Count == 0) continue;
             _libWaitingMissionRelicChoice = true;
             _libCurrentMissionRelicTier = tier;
+            _currentRelicOffers = offers;
             await PushLibraryMissionRelicSelectionLockedAsync(human, missionId, tier);
             return true;
         }
@@ -1122,7 +1125,6 @@ public sealed partial class GameRoom
 
     private async Task PushLibraryMissionRelicSelectionLockedAsync(Player human, int missionId, int tier)
     {
-        _currentRelicOffers = PickLibraryRelicOffersForTierLocked(human, 3, tier, excludeIds: null);
         long sn = NextSn();
         var data = new SelectRelicC2S { Lv = tier, SupLv = 0 };
         data.Relics.AddRange(_currentRelicOffers);
@@ -1134,41 +1136,7 @@ public sealed partial class GameRoom
     private int PickLibraryMissionRelicForTierLocked(Player player, int tier)
     {
         var offers = PickLibraryRelicOffersForTierLocked(player, 3, tier, excludeIds: null);
-        return offers.Count > 0 ? offers[0] : 0;
-    }
-
-    private List<int> PickLibraryRelicOffersForTierLocked(Player player, int count, int tier, HashSet<int> excludeIds)
-    {
-        var hero = player?.Hero;
-        var owned = new HashSet<int>(hero?.SelectRelics.Where(kv => kv.Value).Select(kv => kv.Key) ?? Enumerable.Empty<int>());
-        var targetQuality = tier switch
-        {
-            1 => RelicQualityType.Blue,
-            2 => RelicQualityType.Purple,
-            _ => RelicQualityType.Orange
-        };
-
-        var pool = new List<int>();
-        if (_configs.Relic != null)
-        {
-            foreach (var r in _configs.Relic.Infos)
-            {
-                if (r.Id == 50080 || r.Id == Lib82016RelicUnsolvedForm || Lib82016EvolvedRelicIds.Contains(r.Id)) continue;
-                if (owned.Contains(r.Id)) continue;
-                if (excludeIds != null && excludeIds.Contains(r.Id)) continue;
-                if (r.MapLimit.Count > 0 && Room != null && !r.MapLimit.Contains(Room.MapId)) continue;
-                if (r.RelicQualityType == targetQuality)
-                {
-                    pool.Add(r.Id);
-                }
-            }
-        }
-
-        if (pool.Count >= count)
-        {
-            return pool.OrderBy(_ => Random.Shared.Next()).Take(count).ToList();
-        }
-        return PickRelicOffers(player, count, forUpgradeStar: false, excludeIds: excludeIds);
+        return ChooseBotRelic(player, offers);
     }
 
     /// <summary>

@@ -475,7 +475,7 @@ public sealed partial class GameRoom
     private bool ExtremeFestival => Room?.MapId == 82008 && Room.Difficulty == 4;
     private readonly HashSet<long> _retiredSpirits = new();
     private readonly List<int> _spiritSlots = new(3);
-    private int _festivalRelicTier;
+    private int _roundMissionRelicTier;
     private long _blueSoulAttacker;
 
     private void ResetFestival()
@@ -483,7 +483,8 @@ public sealed partial class GameRoom
         _spiritLinks.Clear();
         _retiredSpirits.Clear();
         _spiritSlots.Clear();
-        _festivalRelicTier = 0;
+        _roundMissionRelicTier = 0;
+        _roundRelicRewards.Clear();
         _blueSoulAttacker = 0;
     }
 
@@ -554,9 +555,34 @@ public sealed partial class GameRoom
         else if (count == 1) RemoveBuffByIdLocked(spirit, 10410101, effects);
     }
 
-    // Mission choices are offered after the monster phase. A single turn may finish multiple objectives.
-    private async Task<bool> OfferFestivalRewardsLockedAsync()
+    // 一轮内可能完成多条任务。战斗和建造结算时仅入队，避免覆盖移动/出牌的待处理指令。
+    private readonly Queue<(int Mission, int Tier)> _roundRelicRewards = new();
+
+    private bool QueueConfiguredRelicReward(int missionId)
     {
+        if (IsLibrary82016Room || Room.MapId == 82008 || _configs.PVEMission == null ||
+            !_configs.PVEMission.InfoDict.TryGetValue(missionId, out var mission)) return false;
+        int tier = 0;
+        if (mission.RewardConfigs.TryGetValue(1, out var relic) && relic.Values.Count > 0)
+            tier = relic.Values[0];
+        else if (mission.RewardConfigs.Count == 0)
+        {
+            // 旧格式的首个参数也可能是分支、事件或指定道具，只识别明确的强化筹码奖励。
+            var p = mission.RewardParam;
+            if (p.Count == 1 || (p.Count == 2 && (p[1] == -1 || p[1] is 32063 or 32064 or 32065 or 32083 or 32084)) ||
+                (p.Count == 3 && p[1] is 3200501 or 21017))
+                tier = p[0];
+        }
+        if (tier is < 1 or > 3) return false;
+        _roundRelicRewards.Enqueue((missionId, tier));
+        return true;
+    }
+
+    private async Task<bool> OfferRoundMissionRewardsLockedAsync()
+    {
+        while (_roundRelicRewards.TryDequeue(out var queued))
+            if (await GrantRoundMissionRelicsLockedAsync(queued.Mission, queued.Tier)) return true;
+
         if (Room.MapId != 82008) return false;
         foreach (var mission in Room.MapMissions)
         {
@@ -566,39 +592,73 @@ public sealed partial class GameRoom
             mission.MissionState = MapMission.Types.State.Complete;
             await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission });
             await ApplyMissionProgressLockedAsync(mission.MissionId);
-            if (reward.Count < 1) continue;
-            var effects = new List<HeroAttrEffect>();
-            foreach (var player in Room.Players.Where(p => p.Hero != null))
-            {
-                if (reward.Count == 3 && reward[1] == 21017)
-                {
-                    for (int i = 0; i < reward[2]; i++) player.Hero.Cards.Add(CreateCardInfo(21017));
-                    effects.Add(BuildCardChangeEffect(player.Id, player.Hero));
-                }
-                if (!player.IsBot) continue;
-                int pick = PickLibraryMissionRelicForTierLocked(player, reward[0]);
-                if (pick <= 0) continue;
-                await _sink.SendPushAsync(CmdIds.SelectRelicS2C, new SelectRelicS2C { PlayerId = player.Id, RelicId = pick });
-                await GrantAndApplyRelicLockedAsync(player, pick);
-            }
-            if (effects.Count > 0) await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Mission, mission.MissionId, effects);
-            var human = Room.Players.FirstOrDefault(p => !p.IsBot && p.Hero != null);
-            if (human != null && await PromptFestivalRelicLockedAsync(human, reward[0], null)) return true;
+            if (reward.Count > 0 && await GrantRoundMissionRelicsLockedAsync(mission.MissionId, reward[0])) return true;
         }
         return false;
     }
 
-    private async Task<bool> PromptFestivalRelicLockedAsync(Player p, int tier, HashSet<int> exclude)
+    private async Task<bool> GrantRoundMissionRelicsLockedAsync(int missionId, int tier)
+    {
+        var mission = _configs.PVEMission.InfoDict[missionId];
+        var reward = mission.RewardParam;
+        var effects = new List<HeroAttrEffect>();
+        if (Room.MapId == 82007 && reward.Count == 3 && reward[1] == 3200501)
+        {
+            var boss = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId == 1004 && m.Hero.Hp > 0);
+            if (boss != null)
+            {
+                PutHeroStatus(boss, reward[1], missionId, 0, 0, effects, buff_source.Types.source.Mission);
+                boss.Hero.Defense += reward[2];
+                effects.Add(new HeroAttrEffect { PlayerId = boss.Id,
+                    Def = new HeroDefChangeS2C { PlayerId = boss.Id, CurrDef = boss.Hero.Defense } });
+            }
+        }
+        foreach (var player in Room.Players.Where(p => p.Hero != null))
+        {
+            if (reward.Count == 3 && reward[1] == 21017)
+            {
+                for (int i = 0; i < reward[2]; i++) player.Hero.Cards.Add(CreateCardInfo(21017));
+                effects.Add(BuildCardChangeEffect(player.Id, player.Hero));
+            }
+            if (mission.RewardConfigs.TryGetValue(8, out var cards) && cards.Values.Count >= 3)
+            {
+                // 321210：发放筹码之外的随机植物建筑牌。配置为张数、牌 ID 和权重对。
+                var values = cards.Values;
+                int total = 0;
+                for (int i = 2; i < values.Count; i += 2) total += Math.Max(0, values[i]);
+                for (int n = 0; n < values[0] && total > 0; n++)
+                {
+                    int roll = Random.Shared.Next(total);
+                    for (int i = 2; i < values.Count; i += 2)
+                    {
+                        if ((roll -= Math.Max(0, values[i])) >= 0) continue;
+                        player.Hero.Cards.Add(CreateCardInfo(values[i - 1]));
+                        break;
+                    }
+                }
+                effects.Add(BuildCardChangeEffect(player.Id, player.Hero));
+            }
+            if (!player.IsBot) continue;
+            int pick = PickLibraryMissionRelicForTierLocked(player, tier);
+            if (pick <= 0) continue;
+            await _sink.SendPushAsync(CmdIds.SelectRelicS2C, new SelectRelicS2C { PlayerId = player.Id, RelicId = pick });
+            await GrantAndApplyRelicLockedAsync(player, pick);
+        }
+        if (effects.Count > 0) await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Mission, missionId, effects);
+        var human = Room.Players.FirstOrDefault(p => !p.IsBot && p.Hero != null);
+        return human != null && await PromptRoundMissionRelicLockedAsync(human, tier, null);
+    }
+
+    private async Task<bool> PromptRoundMissionRelicLockedAsync(Player p, int tier, HashSet<int> exclude)
     {
         var offers = PickLibraryRelicOffersForTierLocked(p, 3, tier, exclude);
-        if (offers.Count == 0 && exclude != null) offers = PickLibraryRelicOffersForTierLocked(p, 3, tier, null);
         if (offers.Count == 0) return false;
-        _festivalRelicTier = tier;
+        _roundMissionRelicTier = tier;
         _currentRelicOffers = offers;
         long sn = NextSn();
         var data = new SelectRelicC2S { Lv = tier };
         data.Relics.AddRange(offers);
-        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.SelectRelicC2S, PlayerId = p.Id, Context = "FestivalMission" };
+        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.SelectRelicC2S, PlayerId = p.Id, Context = "RoundMission" };
         await PushPredictActionLockedAsync(CmdIds.SelectRelicC2S, p.Id, sn, data);
         return true;
     }
