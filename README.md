@@ -1,8 +1,16 @@
 # Astral Party Offline Lite
 
-[下载 1.1.2 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.2-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.3 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.3-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.3 联机测试版 · 动画加速与房间修复
+
+- 修复首次启动可能跳转 Steam 或缺少本地资源配置、登录公告不显示项目链接、点击创建房间无响应的问题。
+- 修复魔法学院极限第 4 轮胜选动画结束后弹窗挡住操作的问题。手动打开的规则页仍可自行关闭。
+- 免编译包内置战斗胜率、岔路标记、选人地图预览、商店与筹码看板、回合时钟和动画加速。未加入 PVE 波次预告插件，地图原有的任务进度条保留。
+- 初次运行默认 2 倍速。按 **Delete** 在原速和记忆倍率间切换，按 **Alt + =** 加速、**Alt + -** 减速，每次调整 0.5 倍。使用 Unity 变速，系统时钟保持原速。
+- 请解压到新目录，使用随包的 Play.cmd 或 Lan.cmd。旧版的 .local 运行目录请保留，避免混用不同版本。
 
 ## 1.1.2 联机测试版 · 战斗出牌确认
 
@@ -132,7 +140,7 @@
 
 ## 第三方组件
 
-- [CesiumLoader 4.2.0 对应源码及构建文件](https://github.com/higashitaniyume/CesiumLoader/tree/79e9baa0edc903e8ef2eb5d51f2e131a607126f1) · [源码归档](https://github.com/higashitaniyume/CesiumLoader/archive/79e9baa0edc903e8ef2eb5d51f2e131a607126f1.zip) · [上游发布](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.2.0)。发行包只取原样的核心组件和 SDK。AGPL-3.0 许可证和声明见 Payload\Loader。SDK 使用 MIT 许可证。
+- [CesiumLoader 4.2.0 对应源码及构建文件](https://github.com/higashitaniyume/CesiumLoader/tree/79e9baa0edc903e8ef2eb5d51f2e131a607126f1) · [源码归档](https://github.com/higashitaniyume/CesiumLoader/archive/79e9baa0edc903e8ef2eb5d51f2e131a607126f1.zip) · [上游发布](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.2.0)。发行包使用上游原版核心组件、SDK 及六个辅助模组（CombatOddsMod、ForkDirectionMod、MapPeekMod、ShopRelicPeekMod、SpeedHackMod、TurnClockMod），对应源码见上述同一提交的 mods 目录。AGPL-3.0 许可证和声明见 Payload\Loader。SDK 使用 MIT 许可证。
 - [.NET](https://github.com/dotnet/runtime)、[ASP.NET Core](https://github.com/dotnet/aspnetcore)、[AssetsTools.NET](https://github.com/nesrak1/AssetsTools.NET)、[Google.Protobuf](https://github.com/protocolbuffers/protobuf) 等组件的许可证及声明见 Payload\Notices。
 
 请使用自己的合法游戏副本。项目不提供任何游戏资源的再分发授权。

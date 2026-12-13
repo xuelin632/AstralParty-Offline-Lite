@@ -40,6 +40,17 @@ function Confirm-Isolation {
     }
     $info=[IO.File]::ReadAllText("$root\Client\AstralParty_CN_Data\app.info").Trim() -replace '\r',''
     if($info -cne ('feimo'+[char]10+'AstralParty_CN')){throw '游戏版本不匹配。'}
+    $appId="$root\Client\steam_appid.txt"
+    $bootstrapPath="$root\Client\AstralParty_CN_Data\StreamingAssets\UELgkXDewH6YvC9R.json"
+    if(!(Test-Path -LiteralPath $appId -PathType Leaf) -or [IO.File]::ReadAllText($appId).Trim() -ne '2622000' -or
+       !(Test-Path -LiteralPath $bootstrapPath -PathType Leaf)){
+        throw '轻量版启动配置缺失或版本不匹配。请在新目录解压并运行 Play.cmd 重新准备本地文件。'
+    }
+    $bootstrap=Get-Content -LiteralPath $bootstrapPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if($bootstrap.webServerIpPort -ne '127.0.0.1:18842' -or $bootstrap.cdnUrl -ne 'http://127.0.0.1:18842' -or
+       $bootstrap.logServerIpPort -ne '127.0.0.1:8801' -or $bootstrap.noticeIp -ne '127.0.0.1'){
+        throw '资源配置未指向本机，已停止启动。请在新目录重新安装轻量版。'
+    }
     $loader=Get-Content -LiteralPath "$root\Client\AstralParty_ModLoader\doorstop_config.json" -Raw -Encoding UTF8 | ConvertFrom-Json
     if(!$loader.enabled -or $loader.profile -cne $id){throw '独立用户目录未启用。'}
     foreach($path in @($profileDir,"$profileDir\BnSdk","$profileDir\Temp","$profileDir\com.unity.addressables")){

@@ -55,6 +55,16 @@ foreach($item in 'Server\Google.Protobuf.dll','Server\Google.Protobuf.Runtime.dl
     Copy-Item -LiteralPath "$build\$item" -Destination "$dist\Host"
 }
 Copy-Item -LiteralPath "$build\Mod\OfflineMod.dll","$PSScriptRoot\src\OfflineMod\OfflineMod.json" -Destination "$dist\Mod"
+# Ship only the named, unmodified helpers from the hash-pinned upstream archive.
+$helpers=@('CombatOddsMod','ForkDirectionMod','MapPeekMod','ShopRelicPeekMod','SpeedHackMod','TurnClockMod')
+[IO.File]::WriteAllLines("$dist\Mod\Helpers.txt",[string[]]$helpers,[Text.Encoding]::ASCII)
+foreach($id in $helpers){
+    $src="$loader\AstralParty_ModLoader\mods\$id"
+    $meta=Get-Content -LiteralPath "$src\$id.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    if($meta.id -cne $id){throw "Unexpected upstream mod: $id"}
+    [void][IO.Directory]::CreateDirectory("$dist\Mod\$id")
+    Copy-Item -LiteralPath "$src\$id.dll","$src\$id.json" -Destination "$dist\Mod\$id"
+}
 foreach($item in 'version.dll','CesiumLoader.dll','CesiumLoader-LICENSE.txt','CesiumLoader-NOTICE.txt','AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll','AstralParty_ModLoader\bootstrap\CesiumLoader.Bootstrap.dll'){
     Copy-Item -LiteralPath "$loader\$item" -Destination "$dist\Loader\$item"
 }
@@ -97,7 +107,7 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.2';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.3';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

@@ -72,6 +72,9 @@ internal sealed class Peer : IDisposable
             var host = peers[0];
             var guest = peers[1];
             Check(peers.Select(x => x.Id).Distinct().Count() == 5, "unique player identities");
+            var career = (await host.Call(CmdIds.GetShowPlayerC2S, new GetShowPlayerC2S())).Parse(GetShowPlayerS2C.Parser).ShowData;
+            Check(career?.PlayerId == host.Id && career.Statistics?.RoleCardCount > 0 && career.StandingPainting > 0,
+                "lobby career before create contains player and stats");
             var create = new CreateRoomC2S { Mode = 1, MapId = 81003, Pwd = "3725", Difficulty = 1 };
             var room = (await host.Call(CmdIds.CreateRoomC2S, create)).Parse(CreateRoomS2C.Parser).Room;
             var list = (await guest.Call(CmdIds.QueryRoomC2S, new QueryRoomC2S { MapMod = 1 })).Parse(QueryRoomS2C.Parser);

@@ -648,6 +648,11 @@ internal static partial class Program
                     int election = f.Sink.Pushes.Length;
                     await Call(g, "BranchRoundStartAsync");
                     await Call(g, "BranchRoundStartAsync");
+                    var electionFrames = f.Sink.Pushes.Skip(election).ToArray();
+                    int resultIndex = Array.FindIndex(electionFrames, x => x is S4ElectionResultS2C);
+                    int waveIndex = Array.FindIndex(electionFrames, x => x is MapEventS2C m && m.EventId == basis);
+                    Require(electionFrames.OfType<S4ElectionResultS2C>().Count() == 1 && resultIndex < waveIndex,
+                        "Academy must show one election result before the winning branch");
                     var forecast = f.Sink.Pushes.Skip(election).OfType<DelayProgressMapEventS2C>().Single().DelayProgressMapEvent;
                     Require(forecast.Count == 4 && room.DelayProgressMapEvent.Count == 4, "Missing or double election branch");
                     for (int i = 0; i < offsets.Length; i++)

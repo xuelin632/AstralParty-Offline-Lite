@@ -116,6 +116,29 @@ if($prebuilt){
     $modSource="$build\ModBuild"
     Copy-Item -LiteralPath "$build\src\OfflineMod\OfflineMod.json" -Destination $modSource
 }
+# The client looks up Steam's app ID in its working directory and reads the
+# initial catalog endpoint from StreamingAssets before OfflineMod can run.
+# Generate both only under the new local build, including during -Check.
+$client="$build\Client"
+$data="$client\AstralParty_CN_Data"
+$null=[IO.Directory]::CreateDirectory("$data\StreamingAssets")
+$steamIdPath="$client\steam_appid.txt"
+$bootstrapPath="$data\StreamingAssets\UELgkXDewH6YvC9R.json"
+$bootstrap=[ordered]@{
+    webServerIpPort='127.0.0.1:18842'; cdnUrl='http://127.0.0.1:18842'
+    logServerIpPort='127.0.0.1:8801'; noticeIp='127.0.0.1'
+}
+[IO.File]::WriteAllText($steamIdPath,'2622000',[Text.Encoding]::ASCII)
+[IO.File]::WriteAllText($bootstrapPath,($bootstrap | ConvertTo-Json -Compress),[Text.Encoding]::ASCII)
+# Copy only the release's signed list, never other mods or configs from Steam.
+if($prebuilt){
+    foreach($helper in (Get-Content -LiteralPath "$modSource\Helpers.txt" -Encoding ASCII)){
+        if($helper -cnotmatch '^[A-Za-z0-9]+Mod$' -or $helper -eq 'OfflineMod'){throw '辅助模组清单无效。'}
+        $target="$client\AstralParty_ModLoader\mods\$helper"
+        [void][IO.Directory]::CreateDirectory($target)
+        Copy-Item -LiteralPath "$modSource\$helper\$helper.dll","$modSource\$helper\$helper.json" -Destination $target
+    }
+}
 if($Check){
     if($prebuilt){
         & "$build\Server\BugRegressionTests.exe" $build *> "$build\tests.log"
@@ -129,8 +152,6 @@ if($Check){
     Write-Host '预检完成。未启动客户端，未建立硬链接，未修改防火墙。'
     return
 }
-$client="$build\Client"
-$data="$client\AstralParty_CN_Data"
 $ml="$client\AstralParty_ModLoader"
 foreach($folder in @("$data\StreamingAssets\aa","$ml\bootstrap","$ml\sdk","$ml\mods\OfflineMod","$ml\configs","$ml\logs","$userDir\Temp","$userDir\BnSdk\110001933\Log")){
     $null=[IO.Directory]::CreateDirectory($folder)

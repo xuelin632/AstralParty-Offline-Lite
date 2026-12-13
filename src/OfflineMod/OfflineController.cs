@@ -57,7 +57,7 @@ public sealed partial class OfflineController : ModBase
     };
 
     public override string Name => "离线单机模式重定向";
-    public override string Version => "1.1.2";
+    public override string Version => "1.1.3";
     public override string Author => "AstralParty-Offline";
     public override string Description => "将游戏服务器重定向至本地离线服务端，跳过官服 SDK 校验并自动导出静态配置表。";
 
@@ -144,7 +144,12 @@ public sealed partial class OfflineController : ModBase
             if (_serverIp == "127.0.0.1" && SimpleSingletonProvider<UIManager>.hasInstance &&
                 SimpleSingletonProvider<UIManager>.inst.currentPanel is LoginPanel)
             {
-                try { _noticeVisible = LoginNotice.Refresh(); }
+                try
+                {
+                    bool visible = LoginNotice.Refresh();
+                    if (visible && !_noticeVisible) Log.Info("已找到离线公告窗口");
+                    _noticeVisible = visible;
+                }
                 catch (Exception ex)
                 {
                     _noticeVisible = false;
@@ -191,6 +196,82 @@ public sealed partial class OfflineController : ModBase
             () => _confirmingExit = false).Forget();
     }
 
+    private UICom_CreateRoom _localCreateForm;
+    private bool _creatingRoom;
+    private float _createDeadline;
+
+    private void BindLocalCreate(UICom_CreateRoom form)
+    {
+        if (form == _localCreateForm) return;
+        if (_localCreateForm != null)
+        {
+            Stage.inst.onKeyDown.RemoveCapture(OnLocalCreateKey);
+            FinishLocalCreate();
+        }
+        _localCreateForm = form;
+        if (form == null) return;
+        // The stock click creates a public Steam lobby before it sends 5005.
+        // Both offline modes have their own room directory and use lobby ID 0.
+        form.btn_CreateRoom.onClick.Set(new EventCallback0(CreateLocalRoom));
+        Stage.inst.onKeyDown.AddCapture(OnLocalCreateKey);
+    }
+
+    private void OnLocalCreateKey(EventContext context)
+    {
+        if (context.inputEvent.keyCode != KeyCode.Return || _localCreateForm == null ||
+            !(SimpleSingletonProvider<UIManager>.inst.currentPanel is RoomListPanel panel) ||
+            panel.UIObject.tab.selectedIndex != 1) return;
+        CreateLocalRoom();
+    }
+
+    private void Notify(string message) =>
+        UiService.Notify(message, UiNotificationLevel.Info, 4f, Context);
+
+    private void FinishLocalCreate()
+    {
+        if (!_creatingRoom) return;
+        _creatingRoom = false;
+        Stage.inst.onKeyDown.Release();
+        _localCreateForm?.btn_CreateRoom?.onClick.Release();
+    }
+
+    private void CreateLocalRoom()
+    {
+        if (_creatingRoom || _localCreateForm == null || _serverIp != "127.0.0.1") return;
+        var game = SimpleSingletonProvider<GameLogicManager>.inst;
+        if (!game.account.StartGameLicense() || !game.match.CheckOperateForMatch()) return;
+        var form = _localCreateForm;
+        _creatingRoom = true;
+        _createDeadline = UnityTime.RealtimeSinceStartup + 12f;
+        try
+        {
+            Stage.inst.onKeyDown.Retain();
+            form.btn_CreateRoom.onClick.Retain();
+            var settings = form.com_RoomSetting;
+            var password = settings.txtField_PSW.inputTextField.text;
+            game.room.roomController.roomDefaultSetting.UpdateRoomPassword(password);
+            var map = settings.GetCurrentMap();
+            var mode = game.roomList.mapModeType;
+            var difficulty = settings.GetCurrentDifficultyIndex();
+            Log.Info($"本地建房 map={map} mode={mode} difficulty={difficulty}");
+            game.room.RequestCreateC2S(game.account.GetName(), password, map, 0,
+                settings.GetCurrentCondition(), settings.GetCurrentThinkTime(), 0,
+                settings.GetCurrentGameSpeed(), mode, difficulty, settings.GetSkipStoryStatus(),
+                settings.GetRoomLabelIndex()).OnFinished.AddOnce((RPCAsyncResult result) =>
+                {
+                    if (form != _localCreateForm) return;
+                    FinishLocalCreate();
+                    if (result.errId != 0) Notify("创建房间失败，请检查房间设置后重试。");
+                });
+        }
+        catch (Exception ex)
+        {
+            FinishLocalCreate();
+            Log.Warn("创建房间失败 " + ex.Message);
+            Notify("创建房间失败，请重试。");
+        }
+    }
+
     private UIMatchEntrancePanel _offlineMenu;
     private int _pendingLocalMode;
     private float _localRoomDeadline;
@@ -200,6 +281,13 @@ public sealed partial class OfflineController : ModBase
     {
         if (_serverIp != "127.0.0.1" || !SimpleSingletonProvider<UIManager>.hasInstance) return;
         var current = SimpleSingletonProvider<UIManager>.inst.currentPanel;
+        BindLocalCreate(current is RoomListPanel rooms && rooms.UIObject?.tab?.selectedIndex == 1
+            ? rooms.UIObject.com_CreateRoom as UICom_CreateRoom : null);
+        if (_creatingRoom && now >= _createDeadline)
+        {
+            FinishLocalCreate();
+            Notify("建房超时，请重试。");
+        }
         if (_pendingLocalMode != 0 && now > _localRoomDeadline) _pendingLocalMode = 0;
         if (current is MatchEntrancePanel entrance)
         {
@@ -869,6 +957,17 @@ public sealed partial class OfflineController : ModBase
                 wrappedCount++;
             }
 
+            if (_serverIp == "127.0.0.1" && rpc.S4ElectionResultS2C != null &&
+                NeedsWrap("S4ElectionResultS2C", rpc.S4ElectionResultS2C.OnS4ElectionResultS2CServerCallBackAsync))
+            {
+                var inner = rpc.S4ElectionResultS2C.OnS4ElectionResultS2CServerCallBackAsync;
+                S4ElectionResultS2CRPC.OnS4ElectionResultS2CServerDelegate wrapped = (model, errId, isDispatch) =>
+                    SafeInvokeRpcAsync("S4ElectionResultS2C", () => FinishAcademyElectionAsync(inner, model, errId, isDispatch));
+                rpc.S4ElectionResultS2C.OnS4ElectionResultS2CServerCallBackAsync = wrapped;
+                _wrappedRpcCallbacks["S4ElectionResultS2C"] = wrapped;
+                wrappedCount++;
+            }
+
             if (rpc.MapEventS2C != null && NeedsWrap("MapEventS2C", rpc.MapEventS2C.OnMapEventS2CServerCallBackAsync))
             {
                 var inner = rpc.MapEventS2C.OnMapEventS2CServerCallBackAsync;
@@ -998,6 +1097,33 @@ public sealed partial class OfflineController : ModBase
         catch
         {
             // 启动初期单例未就绪时忽略
+        }
+    }
+
+    private async UniTask FinishAcademyElectionAsync(
+        S4ElectionResultS2CRPC.OnS4ElectionResultS2CServerDelegate inner,
+        S4ElectionResultS2C model, int errId, bool isDispatch)
+    {
+        var room = SimpleSingletonProvider<GameLogicManager>.hasInstance
+            ? SimpleSingletonProvider<GameLogicManager>.inst.room?.curRoomInfo : null;
+        var window = errId == 0 && room?.MapId == 82012 && room.Difficulty == 4 &&
+                     SimpleSingletonProvider<UIManager>.hasInstance
+            ? SimpleSingletonProvider<UIManager>.inst.Election : null;
+        try
+        {
+            // The client awaits the cut-in, winner animation and reading time.
+            await inner(model, errId, isDispatch);
+        }
+        finally
+        {
+            // TryHide refuses result mode. HideImmediately runs OnHide and restores
+            // input before the next RPC. Leave the manually opened rules view alone.
+            if (window != null && !window.isDisposed && window.isShowing &&
+                window.contentPane is UIElectionWindow view && view.btn_Close?.visible == false)
+            {
+                window.HideImmediately();
+                Log.Info("魔法学院开票演出结束，已关闭结果窗口");
+            }
         }
     }
 

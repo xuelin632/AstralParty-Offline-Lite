@@ -28,14 +28,8 @@ internal static class LoginNotice
 
     internal static bool Refresh()
     {
-        if (_windowType == null)
-        {
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                _windowType = assembly.GetType("UGUINoticeWindow", false);
-                if (_windowType != null) break;
-            }
-        }
+        // The IL2CPP player strips Assembly.GetType(string, bool). Resolve
+        // the live UGUI component once and cache its type for subsequent opens.
         Component current = null;
         if (_windowType != null)
             current = UnityEngine.Object.FindObjectOfType(_windowType) as Component;
@@ -75,7 +69,7 @@ internal static class LoginNotice
                 if (first?.GetType().GetProperty("text", Members) != null) _body = first;
             }
             if (_body == null)
-                _body = current.GetType().GetMethod("AddTextContent", Members, null, Type.EmptyTypes, null)?.Invoke(current, null);
+                _body = current.GetType().GetMethod("AddTextContent", Members)?.Invoke(current, null);
         }
         if (_body != null)
         {

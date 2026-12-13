@@ -140,6 +140,27 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                     break;
                 }
 
+                case CmdIds.GetShowPlayerC2S:
+                {
+                    // The lobby requests the local career with an empty message. A null
+                    // ShowData throws in PlayerCareer and stalls the client's entire RPC queue.
+                    var requested = req.Parse(GetShowPlayerC2S.Parser).PlayerId;
+                    var id = requested == 0 ? _playerId : requested;
+                    var player = id == _playerId ? _currentPlayer : _room?.Room?.Players.FirstOrDefault(p => p.Id == id);
+                    var info = player?.ShowPlayer;
+                    var data = new ShowPlayer
+                    {
+                        PlayerId = id,
+                        StandingPainting = info?.StandingPainting ?? 101,
+                        IsShowData = info?.IsShowData ?? false,
+                        IsShowFight = info?.IsShowFight ?? false,
+                        PraiseNum = info?.PraiseNum ?? 0,
+                        Statistics = new ShowPlayerStatistics { RoleCardCount = player?.RoleCard.Count ?? 0 }
+                    };
+                    await SendAckAsync(CmdIds.GetShowPlayerS2C, upSn, new GetShowPlayerS2C { ShowData = data });
+                    break;
+                }
+
                 // ===== 房间列表与建房 =====
                 case CmdIds.QueryRoomC2S:
                 {
