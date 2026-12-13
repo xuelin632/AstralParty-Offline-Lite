@@ -110,6 +110,7 @@ if($prebuilt){
     if($LASTEXITCODE -ne 0){throw '资源预检失败。检查国服热更新或使用 -ExtraCache 指定本机备份。'}
     Copy-Item -LiteralPath "$loader\sdk\CesiumLoader.SDK.dll" -Destination "$build\src\Protocol"
     Build-Local 'OfflineServer' 'Server'
+    Build-Local 'LanBridge' 'Server'
     Build-Local 'LocalCatalog' 'LocalCatalog'
     Build-Local 'OfflineMod' 'ModBuild'
     $modSource="$build\ModBuild"

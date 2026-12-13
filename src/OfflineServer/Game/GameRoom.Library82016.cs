@@ -140,6 +140,8 @@ public sealed partial class GameRoom
     private int _libWardenRevealMoveBonus;
     private int _libPendingDeathProgressDelta;
     private bool _libRoundEndCluesProcessed;
+    private readonly Queue<long> _libraryRecipients = new();
+    private readonly HashSet<long> _evolutionReady = new();
     private bool _libWaitingMissionRelicChoice;
     private int _libCurrentMissionRelicTier;
     private bool _libAssaultChallengeReturnToTurnPrompt;
@@ -180,6 +182,7 @@ public sealed partial class GameRoom
         _libCurrentMissionRelicTier = 1;
         _libAssaultChallengeReturnToTurnPrompt = false;
         _libPendingMissionRelicQueue.Clear();
+        _libraryRecipients.Clear();
         _libTrueCulpritPlayerIds.Clear();
         _libContendSelections.Clear();
 
@@ -929,6 +932,7 @@ public sealed partial class GameRoom
 
         _libRoundEndCluesProcessed = false;
         _libPendingMissionRelicQueue.Clear();
+        _libraryRecipients.Clear();
 
         // 1. 结算所有已达标的地图任务（TargetNum <= 0 -> Complete）
         var completedMissions = new List<(MapMission Mission, int RelicTier)>();
@@ -1003,13 +1007,18 @@ public sealed partial class GameRoom
         // 阶段 1：若有待人类选择的任务筹码奖励，弹出 5211 SelectRelicC2S
         while (_libPendingMissionRelicQueue.Count > 0 && human != null)
         {
-            var (missionId, tier) = _libPendingMissionRelicQueue.Dequeue();
-            var offers = PickLibraryRelicOffersForTierLocked(human, 3, tier, excludeIds: null);
+            var (missionId, tier) = _libPendingMissionRelicQueue.Peek();
+            if (_libraryRecipients.Count == 0)
+                foreach (var p in Room.Players.Where(p => !p.IsBot && p.Hero != null)) _libraryRecipients.Enqueue(p.Id);
+            var recipient = GetPlayer(_libraryRecipients.Dequeue());
+            if (_libraryRecipients.Count == 0) _libPendingMissionRelicQueue.Dequeue();
+            if (recipient?.Hero == null) continue;
+            var offers = PickLibraryRelicOffersForTierLocked(recipient, 3, tier, excludeIds: null);
             if (offers.Count == 0) continue;
             _libWaitingMissionRelicChoice = true;
             _libCurrentMissionRelicTier = tier;
             _currentRelicOffers = offers;
-            await PushLibraryMissionRelicSelectionLockedAsync(human, missionId, tier);
+            await PushLibraryMissionRelicSelectionLockedAsync(recipient, missionId, tier);
             return true;
         }
 
@@ -1204,7 +1213,9 @@ public sealed partial class GameRoom
             Context = "Lib82016ClueEvolve"
         };
 
-        await PushPredictActionLockedAsync(CmdIds.RelicContendC2S, human.Id, sn, data);
+        _evolutionReady.Clear();
+        foreach (var p in Room.Players.Where(p => !p.IsBot && p.Hero != null))
+            await PushPredictActionLockedAsync(CmdIds.RelicContendC2S, p.Id, p == human ? sn : NextSn(), data);
         Console.WriteLine($"[Lib82016/5413] 向 {human.Nick} 推送 RelicContendC2S 进化 4 选 1 (50098/50099/50100/50101), Sn={sn}");
 
         // 延迟 300ms 让 3 名 Bot 依次预选不同筹码并广播 RelicContendSelectS2C(5416)，让界面实时展示队友意向
@@ -1299,10 +1310,14 @@ public sealed partial class GameRoom
                 chosenRelicId = Lib82016EvolvedRelicIds[0];
             }
 
+            _libContendSelections[playerId] = chosenRelicId;
+            _evolutionReady.Add(playerId);
+            var humans = Room.Players.Where(p => !p.IsBot && p.Hero != null).ToArray();
+            if (humans.Any(p => !_evolutionReady.Contains(p.Id))) return;
             _libMilestone3EvolvePending = false;
             _pending = null;
-
-            await ResolveLibrary82016ClueRelicEvolveForAllLockedAsync(playerId, chosenRelicId);
+            var first = humans.FirstOrDefault()?.Id ?? playerId;
+            await ResolveLibrary82016ClueRelicEvolveForAllLockedAsync(first, _libContendSelections[first]);
 
             bool stillWaiting = await ContinueLibrary82016RoundEndPipelineLockedAsync();
             if (!stillWaiting)
@@ -1346,7 +1361,7 @@ public sealed partial class GameRoom
 
         // 其余 Bot 优先保留其预选且未冲突的项，否则按顺序分配剩余的进化筹码
         int idx = 0;
-        foreach (var p in Room.Players.Where(x => x.Hero != null && !assignments.ContainsKey(x.Id)))
+        foreach (var p in Room.Players.Where(x => x.Hero != null && !assignments.ContainsKey(x.Id)).OrderBy(x => x.IsBot))
         {
             int pick = 0;
             if (_libContendSelections.TryGetValue(p.Id, out int botPref) && remaining.Remove(botPref))

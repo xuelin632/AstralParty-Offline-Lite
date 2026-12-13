@@ -20,7 +20,7 @@ using UnityEngine.SceneManagement;
 
 namespace OfflineMod;
 
-public sealed class OfflineController : ModBase
+public sealed partial class OfflineController : ModBase
 {
     private string _serverIp = "127.0.0.1";
     private int _serverPort = 8800;
@@ -57,7 +57,7 @@ public sealed class OfflineController : ModBase
     };
 
     public override string Name => "离线单机模式重定向";
-    public override string Version => "1.0.9";
+    public override string Version => "1.1.0";
     public override string Author => "AstralParty-Offline";
     public override string Description => "将游戏服务器重定向至本地离线服务端，跳过官服 SDK 校验并自动导出静态配置表。";
 
@@ -796,6 +796,45 @@ public sealed class OfflineController : ModBase
                     return false;
                 }
                 return true;
+            }
+
+            // Stay in the local lobby. The original join/leave handlers also invoke Steam matchmaking.
+            if (LanEnabled && _serverIp == "127.0.0.1")
+            {
+                if (rpc.JoinRoomS2C != null && NeedsWrap("JoinRoomS2C", rpc.JoinRoomS2C.OnJoinRoomS2CServerCallBackAsync))
+                {
+                    JoinRoomS2CRPC.OnJoinRoomS2CServerDelegate wrapped = (m,e,d) => JoinLocalRoom(m?.Room,e);
+                    rpc.JoinRoomS2C.OnJoinRoomS2CServerCallBackAsync = wrapped;
+                    _wrappedRpcCallbacks["JoinRoomS2C"] = wrapped;
+                    wrappedCount++;
+                }
+                if (rpc.QuickJoinRoomS2C != null && NeedsWrap("QuickJoinRoomS2C", rpc.QuickJoinRoomS2C.OnQuickJoinRoomS2CServerCallBackAsync))
+                {
+                    QuickJoinRoomS2CRPC.OnQuickJoinRoomS2CServerDelegate wrapped = (m,e,d) => JoinLocalRoom(m?.Room,e);
+                    rpc.QuickJoinRoomS2C.OnQuickJoinRoomS2CServerCallBackAsync = wrapped;
+                    _wrappedRpcCallbacks["QuickJoinRoomS2C"] = wrapped;
+                    wrappedCount++;
+                }
+                if (rpc.ExitRoomS2C != null && NeedsWrap("ExitRoomS2C", rpc.ExitRoomS2C.OnExitRoomS2CServerCallBackAsync))
+                {
+                    ExitRoomS2CRPC.OnExitRoomS2CServerDelegate wrapped = LeaveLocalRoom;
+                    rpc.ExitRoomS2C.OnExitRoomS2CServerCallBackAsync = wrapped;
+                    _wrappedRpcCallbacks["ExitRoomS2C"] = wrapped;
+                    wrappedCount++;
+                }
+                if (rpc.SearchRoomS2C != null && NeedsWrap("SearchRoomS2C", rpc.SearchRoomS2C.OnSearchRoomS2CServerCallBackAsync))
+                {
+                    var inner = rpc.SearchRoomS2C.OnSearchRoomS2CServerCallBackAsync;
+                    SearchRoomS2CRPC.OnSearchRoomS2CServerDelegate wrapped = (m,e,d) =>
+                    {
+                        if (e == 0) return inner(m,e,d);
+                        LanMessage("没有找到房间。请确认房间号、联机版本和所选网络。");
+                        return UniTask.CompletedTask;
+                    };
+                    rpc.SearchRoomS2C.OnSearchRoomS2CServerCallBackAsync = wrapped;
+                    _wrappedRpcCallbacks["SearchRoomS2C"] = wrapped;
+                    wrappedCount++;
+                }
             }
 
             if (rpc.UpdateHeroAttrS2C != null && NeedsWrap("UpdateHeroAttrS2C", rpc.UpdateHeroAttrS2C.OnUpdateHeroAttrS2CServerCallBackAsync))

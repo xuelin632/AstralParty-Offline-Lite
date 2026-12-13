@@ -76,7 +76,7 @@ public sealed partial class GameRoom
             }
             var table = _configs.GetLandParams(LandType.RollGold);
             if (table.Count == 0) table = new[] { 2, 3, 4, 5, 10 };
-            int idx = (req.DevPoint >= 0 && req.DevPoint < table.Count && req.DevPoint != 0)
+            int idx = (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 0 && req.DevPoint < table.Count && req.DevPoint != 0)
                 ? req.DevPoint
                 : Random.Shared.Next(table.Count);
             gain = table[idx];
@@ -915,20 +915,19 @@ public sealed partial class GameRoom
         _activeGambleTriggerPlayerId = triggerPlayer.Id;
 
         // Bot 提前选好单(1)/双(2)，人类决定后切入掷骰
-        var human = Room.Players.FirstOrDefault(p => !p.IsBot);
-        var humanRole = human != null ? hall.Roles.FirstOrDefault(r => r.PlayerId == human.Id) : null;
-        bool humanCanJoin = humanRole != null && !humanRole.IsDie && !humanRole.GoldLack;
+        var humans = Room.Players.Where(p => !p.IsBot).ToArray();
+        var participants = humans.Where(p => hall.Roles.Any(r => r.PlayerId == p.Id && !r.IsDie && !r.GoldLack)).ToArray();
 
         foreach (var role in hall.Roles)
         {
-            if (human != null && role.PlayerId == human.Id) continue;
+            if (humans.Any(p => p.Id == role.PlayerId)) continue;
             if (!role.IsDie && !role.GoldLack)
             {
                 role.GuessCode = Random.Shared.Next(1, 3);
             }
         }
 
-        if (human != null && humanCanJoin)
+        foreach (var human in participants)
         {
             long sn = NextSn();
             _pending = new PendingAction { Sn = sn, CmdId = CmdIds.StartGambleC2S, PlayerId = human.Id };
@@ -937,11 +936,11 @@ public sealed partial class GameRoom
                 Hall = hall,
                 IsExec = true
             });
-            return;
         }
+        if (participants.Length > 0) return;
 
         // 人类不能参加（阵亡或钱不够）则直接播观战 + 自动结算
-        if (human != null)
+        if (humans.Length != 0)
         {
             await _sink.SendPushAsync(CmdIds.GambleObServeS2C, new GambleObServeS2C { Hall = hall });
         }
@@ -966,20 +965,24 @@ public sealed partial class GameRoom
                 myRole.GuessCode = (req.GuessCode == 1 || req.GuessCode == 2) ? req.GuessCode : 1;
             }
 
+            if (_activeGamble.Roles.Any(r => !r.IsDie && !r.GoldLack && r.GuessCode == 0)) return;
             // 切换到 Throw 阶段，让人类点击投掷赌场骰子！
             _activeGamble.S = Gamble.Types.state.Throw;
             foreach (var r in _activeGamble.Roles)
             {
-                if (r.PlayerId != playerId && !r.IsDie && !r.GoldLack)
+                if (GetPlayer(r.PlayerId)?.IsBot == true && !r.IsDie && !r.GoldLack)
                 {
                     r.Point = Random.Shared.Next(1, 7);
                 }
             }
             await _sink.SendPushAsync(CmdIds.GambleChangeS2C, new GambleChangeS2C { Hall = _activeGamble });
 
-            long sn = NextSn();
-            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.GambleThrowDicC2S, PlayerId = playerId };
-            await PushPredictActionLockedAsync(CmdIds.GambleThrowDicC2S, playerId, sn, new GambleThrowDicC2S());
+            foreach (var role in _activeGamble.Roles.Where(r => !r.IsDie && !r.GoldLack && GetPlayer(r.PlayerId)?.IsBot == false))
+            {
+                long sn = NextSn();
+                _pending = new PendingAction { Sn = sn, CmdId = CmdIds.GambleThrowDicC2S, PlayerId = role.PlayerId };
+                await PushPredictActionLockedAsync(CmdIds.GambleThrowDicC2S, role.PlayerId, sn, new GambleThrowDicC2S());
+            }
         }
         finally { _gate.Release(); }
     }
@@ -989,7 +992,7 @@ public sealed partial class GameRoom
         await _gate.WaitAsync();
         try
         {
-            int pt = (req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : Random.Shared.Next(1, 7);
+            int pt = (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : Random.Shared.Next(1, 7);
             await _sink.SendAckAsync(CmdIds.GambleThrowDicS2C, upSn, new GambleThrowDicS2C
             {
                 PlayerId = playerId,
@@ -1004,6 +1007,7 @@ public sealed partial class GameRoom
 
             var myRole = _activeGamble.Roles.FirstOrDefault(r => r.PlayerId == playerId);
             if (myRole != null) myRole.Point = pt;
+            if (_activeGamble.Roles.Any(r => !r.IsDie && !r.GoldLack && r.Point == 0)) return;
 
             await AdvanceGambleToResultLockedAsync();
         }

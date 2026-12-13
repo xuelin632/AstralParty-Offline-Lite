@@ -18,14 +18,16 @@ public sealed class OfflineTcpServer
     private readonly int _logPort;
     private readonly ConfigStore _configs;
     private readonly AccountStore _accounts;
+    private readonly LanNode _lan;
 
-    public OfflineTcpServer(string bindIp, int gamePort, int logPort, ConfigStore configs, AccountStore accounts)
+    public OfflineTcpServer(string bindIp, int gamePort, int logPort, ConfigStore configs, AccountStore accounts, LanNode lan = null)
     {
         _bindAddress = IPAddress.Parse(bindIp);
         _gamePort = gamePort;
         _logPort = logPort;
         _configs = configs;
         _accounts = accounts;
+        _lan = lan;
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -47,7 +49,7 @@ public sealed class OfflineTcpServer
             while (!ct.IsCancellationRequested)
             {
                 TcpClient client = await listener.AcceptTcpClientAsync(ct);
-                var session = new ClientSession(client, _configs, _accounts);
+                var session = new ClientSession(client, _configs, _accounts, _lan);
                 _ = Task.Run(() => session.RunAsync(ct), ct);
             }
         }

@@ -55,7 +55,7 @@ public sealed class NetFrame
         return buf;
     }
 
-    public static async Task<NetFrame> ReadFromStreamAsync(NetworkStream stream, CancellationToken ct)
+    public static async Task<NetFrame> ReadFromStreamAsync(NetworkStream stream, CancellationToken ct, int maxLength = 16 * 1024 * 1024)
     {
         byte[] head = new byte[HeadLength];
         if (!await ReadExactAsync(stream, head, HeadLength, ct))
@@ -64,7 +64,7 @@ public sealed class NetFrame
         }
 
         int bodyLen = BinaryPrimitives.ReadInt32BigEndian(head.AsSpan(0, 4));
-        if (bodyLen < 0 || bodyLen > 16 * 1024 * 1024)
+        if (bodyLen < 0 || bodyLen > maxLength)
         {
             throw new InvalidDataException($"非法帧长度: {bodyLen}");
         }

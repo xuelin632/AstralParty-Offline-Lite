@@ -348,7 +348,7 @@ public sealed partial class GameRoom
 
     public async Task HandleBombThrowDiceAsync(long upSn, BombThrowDiceC2S req, long playerId)
     {
-        int pt = (req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : Random.Shared.Next(1, 7);
+        int pt = (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : Random.Shared.Next(1, 7);
         bool explodes = pt <= 2; // 1~2 点引爆，3~6 点传递给下一位玩家
         await _gate.WaitAsync();
         try

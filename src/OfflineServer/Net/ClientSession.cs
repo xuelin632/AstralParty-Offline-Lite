@@ -15,7 +15,7 @@ namespace OfflineServer.Net;
 /// <summary>
 /// 单个客户端 TCP 会话，负责收发 35 字节头 Protobuf 帧并路由至大厅或离线房间。
 /// </summary>
-public sealed class ClientSession : GameRoom.IPushSink
+public sealed partial class ClientSession : GameRoom.IPushSink
 {
     private readonly TcpClient _tcp;
     private readonly NetworkStream _stream;
@@ -28,13 +28,15 @@ public sealed class ClientSession : GameRoom.IPushSink
     private Player _currentPlayer;
     private GameRoom _room;
 
-    public ClientSession(TcpClient tcp, ConfigStore configs, AccountStore accounts)
+    public ClientSession(TcpClient tcp, ConfigStore configs, AccountStore accounts, LanNode lan = null)
     {
         _tcp = tcp;
         _tcp.NoDelay = true;
         _stream = tcp.GetStream();
         _configs = configs;
         _accounts = accounts;
+        _lan = lan;
+        _playerId = lan == null ? accounts.Profile.PlayerId : System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000000, 2000000000);
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -47,7 +49,7 @@ public sealed class ClientSession : GameRoom.IPushSink
             {
                 NetFrame frame = await NetFrame.ReadFromStreamAsync(_stream, ct);
                 if (frame == null) break;
-                await DispatchAsync(frame);
+                if (_lan == null || !await RouteLan(frame)) await DispatchAsync(frame);
             }
         }
         catch (OperationCanceledException) { }
@@ -58,6 +60,7 @@ public sealed class ClientSession : GameRoom.IPushSink
         }
         finally
         {
+            await CloseLan();
             _room?.DisposeRoom();
             try { _tcp.Close(); } catch { }
             Console.WriteLine($"[Net] 客户端断开连接: {ep}");
@@ -76,25 +79,30 @@ public sealed class ClientSession : GameRoom.IPushSink
 
     private async Task SendFrameAsync(int cmdId, long upSn, IMessage msg, short err)
     {
-        byte[] body = msg?.ToByteArray() ?? Array.Empty<byte>();
-        long dsn = Interlocked.Increment(ref _downSn);
-        var frame = new NetFrame
-        {
-            SessionId = _sessionId,
-            CmdId = (short)cmdId,
-            Ver1 = 0,
-            Ver2 = 0,
-            Ver3 = 0,
-            UpSn = upSn,
-            DownSn = dsn,
-            Err = err,
-            Body = body
-        };
-        byte[] raw = frame.Encode();
+        await WriteBody(cmdId, upSn, msg?.ToByteArray() ?? Array.Empty<byte>(), err);
+    }
+
+    private async Task WriteBody(int cmdId, long upSn, byte[] body, short err)
+    {
         await _writeLock.WaitAsync();
         try
         {
-            await _stream.WriteAsync(raw);
+            long dsn = Interlocked.Increment(ref _downSn);
+            var frame = new NetFrame
+            {
+                SessionId = _sessionId,
+                CmdId = (short)cmdId,
+                Ver1 = 0,
+                Ver2 = 0,
+                Ver3 = 0,
+                UpSn = upSn,
+                DownSn = dsn,
+                Err = err,
+                Body = body
+            };
+            byte[] raw = frame.Encode();
+            using var limit = new CancellationTokenSource(5000);
+            await _stream.WriteAsync(raw, limit.Token);
             await _stream.FlushAsync();
         }
         finally
@@ -184,7 +192,7 @@ public sealed class ClientSession : GameRoom.IPushSink
                     if (_currentPlayer != null) _currentPlayer.RoomReady = rr.IsReady;
                     await SendAckAsync(CmdIds.RoomReadyS2C, upSn, new RoomReadyS2C
                     {
-                        PlayerId = _accounts.Profile.PlayerId,
+                        PlayerId = _playerId,
                         IsReady = rr.IsReady
                     });
                     break;
@@ -202,7 +210,7 @@ public sealed class ClientSession : GameRoom.IPushSink
                 case CmdIds.ChoiceHeroC2S2:
                 {
                     var ch = req.Parse(ChoiceHeroC2S2.Parser);
-                    if (_room != null) await _room.HandleChoiceHeroAsync(upSn, ch, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleChoiceHeroAsync(upSn, ch, _playerId);
                     else await SendAckAsync(CmdIds.ChoiceHeroS2C2, upSn, new ChoiceHeroS2C2());
                     break;
                 }
@@ -210,7 +218,7 @@ public sealed class ClientSession : GameRoom.IPushSink
                 case CmdIds.ApplyChangeSlotC2S:
                 {
                     var acs = req.Parse(ApplyChangeSlotC2S.Parser);
-                    if (_room != null) await _room.HandleApplyChangeSlotAsync(upSn, acs, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleApplyChangeSlotAsync(upSn, acs, _playerId);
                     else await SendAckAsync(CmdIds.ApplyChangeSlotS2C, upSn, new ApplyChangeSlotS2C());
                     break;
                 }
@@ -222,7 +230,7 @@ public sealed class ClientSession : GameRoom.IPushSink
                 case CmdIds.AffirmHeroC2S:
                 {
                     var ah = req.Parse(AffirmHeroC2S.Parser);
-                    if (_room != null) await _room.HandleAffirmHeroAsync(upSn, ah, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleAffirmHeroAsync(upSn, ah, _playerId);
                     else await SendAckAsync(CmdIds.AffirmHeroS2C, upSn, new AffirmHeroS2C());
                     break;
                 }
@@ -230,7 +238,7 @@ public sealed class ClientSession : GameRoom.IPushSink
                 case CmdIds.ChooseSkinC2S:
                 {
                     var cs = req.Parse(ChooseSkinC2S.Parser);
-                    if (_room != null) await _room.HandleChooseSkinAsync(upSn, cs, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleChooseSkinAsync(upSn, cs, _playerId);
                     else await SendAckAsync(CmdIds.ChooseSkinS2C, upSn, new ChooseSkinS2C());
                     break;
                 }
@@ -238,7 +246,7 @@ public sealed class ClientSession : GameRoom.IPushSink
                 case CmdIds.RefreshRoomStateC2S:
                 {
                     var rrs = req.Parse(RefreshRoomStateC2S.Parser);
-                    if (_room != null) await _room.HandleRefreshRoomStateAsync(upSn, rrs, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleRefreshRoomStateAsync(upSn, rrs, _playerId);
                     else await SendAckAsync(CmdIds.RefreshRoomStateS2C, upSn, new RefreshRoomStateS2C());
                     break;
                 }
@@ -259,8 +267,8 @@ public sealed class ClientSession : GameRoom.IPushSink
                     await SendAckAsync(CmdIds.ExitRoomS2C, upSn, new ExitRoomS2C
                     {
                         RoomId = rid,
-                        MasterId = _accounts.Profile.PlayerId,
-                        PlayerId = _accounts.Profile.PlayerId,
+                        MasterId = _playerId,
+                        PlayerId = _playerId,
                         Dissolve = true,
                         GameFinish = false
                     });
@@ -271,264 +279,264 @@ public sealed class ClientSession : GameRoom.IPushSink
                 case CmdIds.UseEffectCardC2S:
                 {
                     var uec = req.Parse(UseEffectCardC2S.Parser);
-                    if (_room != null) await _room.HandleUseEffectCardAsync(upSn, uec, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleUseEffectCardAsync(upSn, uec, _playerId);
                     break;
                 }
 
                 case CmdIds.ThrowDiceC2S:
                 {
                     var td = req.Parse(ThrowDiceC2S.Parser);
-                    if (_room != null) await _room.HandleThrowDiceAsync(upSn, td, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleThrowDiceAsync(upSn, td, _playerId);
                     break;
                 }
 
                 case CmdIds.MoveC2S:
                 {
                     var mv = req.Parse(MoveC2S.Parser);
-                    if (_room != null) await _room.HandleMoveAsync(upSn, mv, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleMoveAsync(upSn, mv, _playerId);
                     break;
                 }
 
                 case CmdIds.AskBattleC2S:
                 {
                     var ab = req.Parse(AskBattleC2S.Parser);
-                    if (_room != null) await _room.HandleAskBattleAsync(upSn, ab, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleAskBattleAsync(upSn, ab, _playerId);
                     break;
                 }
 
                 case CmdIds.BattleUseCardC2S:
                 {
                     var buc = req.Parse(BattleUseCardC2S.Parser);
-                    if (_room != null) await _room.HandleBattleUseCardAsync(upSn, buc, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleBattleUseCardAsync(upSn, buc, _playerId);
                     break;
                 }
 
                 case CmdIds.BattleThrowDiceC2S:
                 {
                     var btd = req.Parse(BattleThrowDiceC2S.Parser);
-                    if (_room != null) await _room.HandleBattleThrowDiceAsync(upSn, btd, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleBattleThrowDiceAsync(upSn, btd, _playerId);
                     break;
                 }
 
                 case CmdIds.BattleChoiceC2S:
                 {
                     var bc = req.Parse(BattleChoiceC2S.Parser);
-                    if (_room != null) await _room.HandleBattleChoiceAsync(upSn, bc, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleBattleChoiceAsync(upSn, bc, _playerId);
                     break;
                 }
 
                 case CmdIds.ShopBuyC2S:
                 {
                     var sb = req.Parse(ShopBuyC2S.Parser);
-                    if (_room != null) await _room.HandleShopBuyAsync(upSn, sb, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleShopBuyAsync(upSn, sb, _playerId);
                     break;
                 }
 
                 case CmdIds.PVEShopBuyC2S:
                 {
                     var psb = req.Parse(PVEShopBuyC2S.Parser);
-                    if (_room != null) await _room.HandlePveShopBuyAsync(upSn, psb, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandlePveShopBuyAsync(upSn, psb, _playerId);
                     break;
                 }
 
                 case CmdIds.ThrowDiceResultC2S:
                 {
                     var tdr = req.Parse(ThrowDiceResultC2S.Parser);
-                    if (_room != null) await _room.HandleThrowDiceResultAsync(upSn, tdr, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleThrowDiceResultAsync(upSn, tdr, _playerId);
                     break;
                 }
 
                 case CmdIds.VoteSelectC2S:
                 {
                     var vote = req.Parse(VoteSelectC2S.Parser);
-                    if (_room != null) await _room.HandleBranchVoteAsync(upSn, _accounts.Profile.PlayerId, vote.SelectId, false);
+                    if (_room != null) await _room.HandleBranchVoteAsync(upSn, _playerId, vote.SelectId, false);
                     break;
                 }
                 case CmdIds.VoteC2S:
                 {
                     var vote = req.Parse(VoteC2S.Parser);
-                    if (_room != null) await _room.HandleBranchVoteAsync(upSn, _accounts.Profile.PlayerId, 0, true, vote.Info?.Sn ?? 0);
+                    if (_room != null) await _room.HandleBranchVoteAsync(upSn, _playerId, 0, true, vote.Info?.Sn ?? 0);
                     break;
                 }
 
                 case CmdIds.SelectRelicC2S:
                 {
                     var sr = req.Parse(SelectRelicC2S.Parser);
-                    if (_room != null) await _room.HandleSelectRelicAsync(upSn, sr, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleSelectRelicAsync(upSn, sr, _playerId);
                     break;
                 }
 
                 case CmdIds.SelectCardC2S:
                 {
-                    if (_room != null) await _room.HandleHero308DiscoverCardRawAsync(upSn, req.Body, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleHero308DiscoverCardRawAsync(upSn, req.Body, _playerId);
                     break;
                 }
 
                 case CmdIds.RelicContendC2S:
                 {
                     var rc = req.Parse(RelicContendC2S.Parser);
-                    if (_room != null) await _room.HandleRelicContendAsync(upSn, rc, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleRelicContendAsync(upSn, rc, _playerId);
                     break;
                 }
 
                 case CmdIds.RelicContendSelectC2S:
                 {
                     var rcs = req.Parse(RelicContendSelectC2S.Parser);
-                    if (_room != null) await _room.HandleRelicContendSelectAsync(upSn, rcs, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleRelicContendSelectAsync(upSn, rcs, _playerId);
                     break;
                 }
 
                 case CmdIds.RelicContendPkEndC2S:
                 {
                     var rpe = req.Parse(RelicContendPkEndC2S.Parser);
-                    if (_room != null) await _room.HandleRelicContendPkEndAsync(upSn, rpe, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleRelicContendPkEndAsync(upSn, rpe, _playerId);
                     break;
                 }
 
                 case CmdIds.BuyRelicC2S:
                 {
                     var br = req.Parse(BuyRelicC2S.Parser);
-                    if (_room != null) await _room.HandleBuyRelicAsync(upSn, br, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleBuyRelicAsync(upSn, br, _playerId);
                     break;
                 }
 
                 case CmdIds.MoveAgainC2S:
                 {
                     var ma = req.Parse(MoveAgainC2S.Parser);
-                    if (_room != null) await _room.HandleMoveAgainAsync(upSn, ma, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleMoveAgainAsync(upSn, ma, _playerId);
                     break;
                 }
 
                 case CmdIds.MonsterPursuitC2S:
                 {
                     var mp = req.Parse(MonsterPursuitC2S.Parser);
-                    if (_room != null) await _room.HandleMonsterPursuitAsync(upSn, mp, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleMonsterPursuitAsync(upSn, mp, _playerId);
                     break;
                 }
 
                 case CmdIds.PursuitC2S:
                 {
                     var ps = req.Parse(PursuitC2S.Parser);
-                    if (_room != null) await _room.HandlePursuitAsync(upSn, ps, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandlePursuitAsync(upSn, ps, _playerId);
                     break;
                 }
 
                 case CmdIds.LotteryChoiceC2S:
                 {
                     var lc = req.Parse(LotteryChoiceC2S.Parser);
-                    if (_room != null) await _room.HandleLotteryChoiceAsync(upSn, lc, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleLotteryChoiceAsync(upSn, lc, _playerId);
                     break;
                 }
 
                 case CmdIds.TriggerEventC2S:
                 {
                     var te = req.Parse(TriggerEventC2S.Parser);
-                    if (_room != null) await _room.HandleTriggerEventAsync(upSn, te, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleTriggerEventAsync(upSn, te, _playerId);
                     break;
                 }
 
                 case CmdIds.SelectEventC2S:
                 {
                     var se = req.Parse(SelectEventC2S.Parser);
-                    if (_room != null) await _room.HandleSelectEventAsync(upSn, se, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleSelectEventAsync(upSn, se, _playerId);
                     break;
                 }
 
                 case CmdIds.AbandonCardC2S:
                 {
                     var ac = req.Parse(AbandonCardC2S.Parser);
-                    if (_room != null) await _room.HandleAbandonCardAsync(upSn, ac, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleAbandonCardAsync(upSn, ac, _playerId);
                     break;
                 }
 
                 case CmdIds.UseQuickCardC2S:
                 {
                     var uq = req.Parse(UseQuickCardC2S.Parser);
-                    if (_room != null) await _room.HandleUseQuickCardAsync(upSn, uq, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleUseQuickCardAsync(upSn, uq, _playerId);
                     break;
                 }
 
                 case CmdIds.BombThrowDiceC2S:
                 {
                     var bt = req.Parse(BombThrowDiceC2S.Parser);
-                    if (_room != null) await _room.HandleBombThrowDiceAsync(upSn, bt, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleBombThrowDiceAsync(upSn, bt, _playerId);
                     break;
                 }
 
                 case CmdIds.RollGoldC2S:
                 {
                     var rg = req.Parse(RollGoldC2S.Parser);
-                    if (_room != null) await _room.HandleRollGoldAsync(upSn, rg, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleRollGoldAsync(upSn, rg, _playerId);
                     break;
                 }
 
                 case CmdIds.StopOrContinueC2S:
                 {
                     var sc = req.Parse(StopOrContinueC2S.Parser);
-                    if (_room != null) await _room.HandleStopOrContinueAsync(upSn, sc, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleStopOrContinueAsync(upSn, sc, _playerId);
                     break;
                 }
 
                 case CmdIds.TriggerHospitalC2S:
                 {
                     var th = req.Parse(TriggerHospitalC2S.Parser);
-                    if (_room != null) await _room.HandleTriggerHospitalAsync(upSn, th, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleTriggerHospitalAsync(upSn, th, _playerId);
                     break;
                 }
 
                 case CmdIds.LandChoiceTargetC2S:
                 {
                     var lct = req.Parse(LandChoiceTargetC2S.Parser);
-                    if (_room != null) await _room.HandleLandChoiceTargetAsync(upSn, lct, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleLandChoiceTargetAsync(upSn, lct, _playerId);
                     break;
                 }
 
                 case CmdIds.TriggerDestinyC2S:
                 {
                     var td = req.Parse(TriggerDestinyC2S.Parser);
-                    if (_room != null) await _room.HandleTriggerDestinyAsync(upSn, td, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleTriggerDestinyAsync(upSn, td, _playerId);
                     break;
                 }
 
                 case CmdIds.TriggerDivinationC2S:
                 {
                     var tdv = req.Parse(TriggerDivinationC2S.Parser);
-                    if (_room != null) await _room.HandleTriggerDivinationAsync(upSn, tdv, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleTriggerDivinationAsync(upSn, tdv, _playerId);
                     break;
                 }
 
                 case CmdIds.StartGambleC2S:
                 {
                     var sg = req.Parse(StartGambleC2S.Parser);
-                    if (_room != null) await _room.HandleStartGambleAsync(upSn, sg, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleStartGambleAsync(upSn, sg, _playerId);
                     break;
                 }
 
                 case CmdIds.GambleThrowDicC2S:
                 {
                     var gt = req.Parse(GambleThrowDicC2S.Parser);
-                    if (_room != null) await _room.HandleGambleThrowDiceAsync(upSn, gt, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleGambleThrowDiceAsync(upSn, gt, _playerId);
                     break;
                 }
 
                 case CmdIds.AskReviveTeammateC2S:
                 {
                     var ar = req.Parse(AskReviveTeammateC2S.Parser);
-                    if (_room != null) await _room.HandleAskReviveTeammateAsync(upSn, ar, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleAskReviveTeammateAsync(upSn, ar, _playerId);
                     break;
                 }
 
                 case CmdIds.SelectMechanismC2S:
                 {
                     var sm = req.Parse(SelectMechanismC2S.Parser);
-                    if (_room != null) await _room.HandleSelectMechanismAsync(upSn, sm, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleSelectMechanismAsync(upSn, sm, _playerId);
                     break;
                 }
 
                 case CmdIds.VendorBuyCardC2S:
                 {
                     var vb = req.Parse(VendorBuyCardC2S.Parser);
-                    if (_room != null) await _room.HandleVendorBuyCardAsync(upSn, vb, _accounts.Profile.PlayerId);
+                    if (_room != null) await _room.HandleVendorBuyCardAsync(upSn, vb, _playerId);
                     break;
                 }
 
@@ -549,7 +557,7 @@ public sealed class ClientSession : GameRoom.IPushSink
                     var sc = req.Parse(SendChatC2S.Parser);
                     await SendAckAsync(CmdIds.SendChatS2C, upSn, new SendChatS2C
                     {
-                        PlayerId = _accounts.Profile.PlayerId,
+                        PlayerId = _playerId,
                         ExpressionId = sc.ExpressionId
                     });
                     break;
@@ -560,7 +568,7 @@ public sealed class ClientSession : GameRoom.IPushSink
                     var rsc = req.Parse(RoomShortChatC2S.Parser);
                     await SendAckAsync(CmdIds.RoomShortChatS2C, upSn, new RoomShortChatS2C
                     {
-                        PlayerId = _accounts.Profile.PlayerId,
+                        PlayerId = _playerId,
                         Index = rsc.Index
                     });
                     break;
@@ -675,6 +683,7 @@ public sealed class ClientSession : GameRoom.IPushSink
 
         var account = _accounts.BuildAccountInfo(nick);
         _currentPlayer = _accounts.BuildLobbyPlayer();
+        account.PlayerId = _currentPlayer.Id = _playerId;
 
         var resp = new ConnectS2C
         {

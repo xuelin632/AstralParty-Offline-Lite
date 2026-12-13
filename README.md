@@ -1,8 +1,20 @@
 # Astral Party Offline Lite
 
-[下载 Windows x64 免编译版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.0 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.0-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.0 局域网联机测试版
+
+保留单机入口 **Play.cmd**。只有双击 **Lan.cmd** 才会启动联机桥，首次运行同样需要准备本机游戏资源。
+
+1. 每个人都使用相同的联机测试版。异地玩家先在 Radmin VPN（小蓝盾）加入同一可信私人网络。同一局域网内可以直接使用 Wi-Fi 或以太网。
+2. 各自运行 **Lan.cmd**，选择所用网卡，默认优先小蓝盾。首次搜房时，房主地址一栏留空回车。防火墙若询问，请仅允许联机桥在可信网络通信。不要关闭防火墙。
+3. 房主在房间大厅创建房间，可设置密码。朋友进入相同模式，刷新列表加入，或输入六位房间号。快速加入仅选择公开、未满且符合模式及难度的房间。
+4. 客人准备后由房主开始，缺少的席位自动补机器人。等待期间可以退出或被房主移出。进入选角后，任一真人主动离开或掉线将结束本局，需要重新建房。测试版暂不支持重连和房主迁移。
+5. 若虚拟网络不传递广播，客人重新运行 **Lan.cmd**，在第二个提示中输入房主启动窗口显示的同网段 IPv4 地址。仍需在游戏里刷新或输入房号。此方式不要求公网 IP，也不会遍历网段。
+
+仅用于可信好友。每局使用临时房间号，房号本身不能代替密码。联机桥使用 UDP/TCP 38842，UDP 发现请求只返回公开房间摘要和临时证书指纹，TCP 对局通过 TLS 连接。发现服务不验证对方的真实身份。游戏、账号和资源服务仍使用本机回环地址。请勿在公共游戏群组或不信任的网络开放房间。
 
 ## 开始游戏
 

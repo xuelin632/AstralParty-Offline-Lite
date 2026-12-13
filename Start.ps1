@@ -69,7 +69,8 @@ try {
     $res=Start-Process -FilePath $catalog -WorkingDirectory ([IO.Path]::GetDirectoryName($catalog)) -WindowStyle Hidden -PassThru
     $children+=$res
     Wait-LocalPort $res 18842
-    $srv=Start-Process -FilePath $server -WorkingDirectory $root -ArgumentList ('127.0.0.1 8800 "' + $PSScriptRoot + '\Appearance.txt"') -WindowStyle Hidden -PassThru
+    $lanArg=if($env:AP_LAN_GAME -eq '1'){' --lan'}else{''}
+    $srv=Start-Process -FilePath $server -WorkingDirectory $root -ArgumentList ('127.0.0.1 8800 "' + $PSScriptRoot + '\Appearance.txt"'+$lanArg) -WindowStyle Hidden -PassThru
     $children+=$srv
     Wait-LocalPort $srv 8800
     Write-Status '本地服务已就绪。'

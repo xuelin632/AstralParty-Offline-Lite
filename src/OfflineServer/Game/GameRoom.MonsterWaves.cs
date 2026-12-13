@@ -368,11 +368,18 @@ public sealed partial class GameRoom
         _branchChoice = ids[0];
         Room.VoteIds.Clear();
         Room.VoteIds.AddRange(ids);
-        long sn = NextSn();
-        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.VoteC2S, PlayerId = human.Id };
+        _votes.Clear();
+        _ballots.Clear();
         var vote = new VoteC2S();
         vote.VoteIds.AddRange(ids);
-        await PushPredictActionLockedAsync(CmdIds.VoteC2S,human.Id,sn,vote);
+        foreach (var voter in Room.Players.Where(p => !p.IsBot && p.Hero != null))
+        {
+            long serial = NextSn();
+            _ballots[voter.Id] = serial;
+            _votes[voter.Id] = ids[0];
+            if (voter == human) _pending = new PendingAction { Sn = serial, CmdId = CmdIds.VoteC2S, PlayerId = human.Id };
+            await PushPredictActionLockedAsync(CmdIds.VoteC2S, voter.Id, serial, vote);
+        }
         return true;
     }
 
@@ -382,19 +389,22 @@ public sealed partial class GameRoom
         try
         {
             bool valid = Room?.State == Room.Types.State.Running && _pending?.CmdId == CmdIds.VoteC2S
-                && _pending.PlayerId == playerId && (sn == 0 || sn == _pending.Sn);
+                && _ballots.TryGetValue(playerId, out long serial) && (sn == 0 || sn == serial);
             if (!confirm)
             {
-                if (valid && Room.VoteIds.Contains(selected)) _branchChoice = selected;
+                if (valid && Room.VoteIds.Contains(selected)) _votes[playerId] = selected;
                 await _sink.SendAckAsync(CmdIds.VoteSelectS2C,upSn,new VoteSelectS2C
-                    { PlayerId = playerId, SelectId = valid ? _branchChoice : 0 });
+                    { PlayerId = playerId, SelectId = valid ? _votes[playerId] : 0 });
                 return;
             }
             await _sink.SendAckAsync(CmdIds.VoteS2C,upSn,new VoteS2C
-                { PlayerId = playerId, SelectId = valid ? _branchChoice : 0 });
+                { PlayerId = playerId, SelectId = valid ? _votes[playerId] : 0 });
             if (!valid) return;
+            _ballots.Remove(playerId);
+            if (_ballots.Count != 0) return;
+            // Most human votes wins. Break ties in seat order; bots follow that result.
+            _branchChoice = _votes.Values.GroupBy(x => x).OrderByDescending(g => g.Count()).First().Key;
             _pending = null;
-            // Offline bots follow the local player's choice, so no tie roll is needed.
             foreach (var bot in Room.Players.Where(p => p.IsBot))
                 await _sink.SendPushAsync(CmdIds.VoteS2C,new VoteS2C { PlayerId = bot.Id, SelectId = _branchChoice });
             await _sink.SendPushAsync(CmdIds.PkAfterVoteS2C,new PkAfterVoteS2C { CampId = _branchChoice });
@@ -499,6 +509,9 @@ public sealed partial class GameRoom
     private bool ExtremeFestival => Room?.MapId == 82008 && Room.Difficulty == 4;
     private readonly HashSet<long> _retiredSpirits = new();
     private readonly List<int> _spiritSlots = new(3);
+    private readonly Queue<long> _missionRecipients = new();
+    private readonly Dictionary<long, int> _votes = new();
+    private readonly Dictionary<long, long> _ballots = new();
     private int _roundMissionRelicTier;
     private long _blueSoulAttacker;
 
@@ -507,6 +520,9 @@ public sealed partial class GameRoom
         _spiritLinks.Clear();
         _retiredSpirits.Clear();
         _spiritSlots.Clear();
+        _missionRecipients.Clear();
+        _votes.Clear();
+        _ballots.Clear();
         _roundMissionRelicTier = 0;
         _roundRelicRewards.Clear();
         _blueSoulAttacker = 0;
@@ -669,8 +685,19 @@ public sealed partial class GameRoom
             await GrantAndApplyRelicLockedAsync(player, pick);
         }
         if (effects.Count > 0) await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Mission, missionId, effects);
-        var human = Room.Players.FirstOrDefault(p => !p.IsBot && p.Hero != null);
-        return human != null && await PromptRoundMissionRelicLockedAsync(human, tier, null);
+        _missionRecipients.Clear();
+        foreach (var p in Room.Players.Where(p => !p.IsBot && p.Hero != null)) _missionRecipients.Enqueue(p.Id);
+        return await NextMissionRecipient(tier);
+    }
+
+    private async Task<bool> NextMissionRecipient(int tier)
+    {
+        while (_missionRecipients.TryDequeue(out var id))
+        {
+            var p = GetPlayer(id);
+            if (p?.Hero != null && await PromptRoundMissionRelicLockedAsync(p, tier, null)) return true;
+        }
+        return false;
     }
 
     private async Task<bool> PromptRoundMissionRelicLockedAsync(Player p, int tier, HashSet<int> exclude)

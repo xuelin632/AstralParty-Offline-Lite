@@ -40,7 +40,10 @@ internal static class Program
             cts.Cancel();
         };
 
-        var server = new OfflineTcpServer(bindIp, gamePort, 8801, configs, accounts);
+        using var lan = args.Contains("--lan") ? new LanNode(
+            Environment.GetEnvironmentVariable("AP_LAN_ADDRESS"),
+            Environment.GetEnvironmentVariable("AP_LAN_PEERS")) : null;
+        var server = new OfflineTcpServer(lan == null ? bindIp : "127.0.0.1", gamePort, 8801, configs, accounts, lan);
         await server.RunAsync(cts.Token);
     }
 

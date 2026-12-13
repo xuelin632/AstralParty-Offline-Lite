@@ -3,6 +3,8 @@
 !/.gitattributes
 !/README.md
 !/Appearance.txt
+!/Lan.cmd
+!/Lan.ps1
 !/Play.cmd
 !/Play.ps1
 !/Publish.ps1

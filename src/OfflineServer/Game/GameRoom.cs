@@ -12,7 +12,7 @@ using party.protocol;
 namespace OfflineServer.Game;
 
 /// <summary>
-/// 单个离线房间与完整对局状态机（含 1 名玩家 + 3 名本地 Bot）。
+/// 单个离线房间与完整对局状态机（支持局域网多人和本地 Bot）。
 /// 支持：建房/改房/选人/选皮肤/加载进图 -> 回合轮转 -> 出牌 -> 掷骰 -> 选路移动 ->
 /// 遭遇战攻防拼点与反击 -> 各类地块结算 -> 升星胜利与对局结算回大厅。
 /// </summary>
@@ -127,7 +127,7 @@ public sealed partial class GameRoom
 
         Room = new Room
         {
-            Id = Interlocked.Increment(ref _nextRoomId),
+            Id = _sink is OfflineServer.Net.HostedRoom ? System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000) : Interlocked.Increment(ref _nextRoomId),
             Name = string.IsNullOrWhiteSpace(req.Name) ? "星趴离线房间" : req.Name,
             Pwd = req.Pwd ?? "",
             MaxTime = req.MaxTime > 0 ? req.MaxTime : 30,
@@ -399,7 +399,8 @@ public sealed partial class GameRoom
             bar.Affirm = true;
 
             // 先给所有 Bot 分配与玩家不重复的英雄并锁定
-            AssignBotHeroesLocked(affirmBots: true);
+            bool allLocked = Room.Players.Where(x => !x.IsBot).All(x => Room.Box.Box[x.Id].Affirm);
+            AssignBotHeroesLocked(affirmBots: allLocked);
 
             await _sink.SendAckAsync(CmdIds.AffirmHeroS2C, upSn, new AffirmHeroS2C
             {
@@ -409,6 +410,11 @@ public sealed partial class GameRoom
                 UseAdorn = bar.UseAdorn
             });
 
+            if (!allLocked)
+            {
+                await _sink.SendPushAsync(CmdIds.HeroBarBoxChangeS2C, new HeroBarBoxChangeS2C { Box = Room.Box });
+                return;
+            }
             // 广播 Bot 选人锁定与 HeroBarBox 刷新
             await _sink.SendPushAsync(CmdIds.HeroBarBoxChangeS2C, new HeroBarBoxChangeS2C { Box = Room.Box });
             foreach (var p in Room.Players.Where(x => x.IsBot))
@@ -443,7 +449,7 @@ public sealed partial class GameRoom
             if (req.UseAdorn != 0)
             {
                 bar.UseAdorn = _accounts.VisibleSkin(bar.HeroId, req.UseAdorn);
-                _accounts.UpdateHeroSkin(bar.HeroId, req.UseAdorn);
+                if (playerId == Room.MasterId) _accounts.UpdateHeroSkin(bar.HeroId, req.UseAdorn);
             }
             if (req.SkinPendant != 0) bar.SkinPendant = _accounts.ExtendedAppearance ? req.SkinPendant : 0;
             bar.AffirmedSkin = req.Affirmed;
@@ -457,7 +463,7 @@ public sealed partial class GameRoom
             });
             await _sink.SendPushAsync(CmdIds.HeroBarBoxChangeS2C, new HeroBarBoxChangeS2C { Box = Room.Box });
 
-            if (req.Affirmed)
+            if (req.Affirmed && Room.State == Room.Types.State.ChoiceSkin && Room.Box.Box.Values.All(x => x.Affirm && x.AffirmedSkin))
             {
                 await EnterReadyLoadingStateLockedAsync();
             }
@@ -616,7 +622,7 @@ public sealed partial class GameRoom
             resp.PlayerIds.AddRange(Room.Players.Select(x => x.Id));
             await _sink.SendAckAsync(CmdIds.RefreshRoomStateS2C, upSn, resp);
 
-            if (Room.State == Room.Types.State.Ready1 && req.Progress >= 100)
+            if (Room.State == Room.Types.State.Ready1 && req.Progress >= 100 && Room.Players.All(x => x.Progress >= 100))
             {
                 Room.State = Room.Types.State.Running;
                 Room.Round = 1;
@@ -626,7 +632,7 @@ public sealed partial class GameRoom
                 shouldStartBattle = true;
                 Console.WriteLine($"[Battle] 加载 100%，推送 RunningGameS2C 正式开局！");
             }
-            else if (Room.State == Room.Types.State.Ready1)
+            else if (Room.State == Room.Types.State.Ready1 && _sink is not OfflineServer.Net.HostedRoom)
             {
                 await _sink.SendPushAsync(CmdIds.RunningGameS2C, new RunningGameS2C { Room = Room });
             }
@@ -1665,7 +1671,7 @@ public sealed partial class GameRoom
                 _turnFixedDice.Remove(playerId);
                 CollectChargeMonsters(player, charge);
             }
-            else if (req.DevPoint >= 1 && req.DevPoint <= 6)
+            else if (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6)
             {
                 rolls.Add(req.DevPoint);
             }
@@ -2954,7 +2960,7 @@ public sealed partial class GameRoom
             var atkRole = _battle.Proto.Attacker;
 
             int dice;
-            if (devPoint >= 1 && devPoint <= 6)
+            if (_sink is not OfflineServer.Net.HostedRoom && devPoint >= 1 && devPoint <= 6)
             {
                 dice = devPoint;
             }
@@ -3048,7 +3054,7 @@ public sealed partial class GameRoom
             var defRole = _battle.Proto.Defender;
 
             int dice;
-            if (devPoint >= 1 && devPoint <= 6)
+            if (_sink is not OfflineServer.Net.HostedRoom && devPoint >= 1 && devPoint <= 6)
             {
                 dice = devPoint;
             }

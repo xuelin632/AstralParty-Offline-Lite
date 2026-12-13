@@ -34,7 +34,7 @@ foreach($name in 'OfflineServer','LocalCatalog'){
     Copy-Item -LiteralPath "$build\src\OfflineMod\ReleaseIdentity.cs" -Destination "$build\src\$name"
 }
 
-foreach($project in 'OfflineServer','LocalCatalog','Prepare','BugRegressionTests'){
+foreach($project in 'OfflineServer','LocalCatalog','Prepare','BugRegressionTests','LanBridge'){
     $output=if($project -eq 'OfflineServer'){"$build\Server"}else{"$build\$project"}
     & dotnet publish "$build\src\$project" -c Release -r win-x64 --self-contained true -o $output -p:DebugType=None -p:DebugSymbols=false -v:q
     if($LASTEXITCODE){throw "Build failed: $project"}
@@ -46,7 +46,7 @@ if($LASTEXITCODE){throw 'Mod build failed.'}
 Get-ChildItem -LiteralPath "$build\LocalCatalog" -File | Where-Object {$_.Extension -in '.json','.dll','.exe'} | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination "$dist\Host"
 }
-foreach($item in @('Server\AstralParty.OfflineServer','Prepare\Prepare','BugRegressionTests\BugRegressionTests')){
+foreach($item in @('Server\AstralParty.OfflineServer','LanBridge\AstralParty.LanBridge','Prepare\Prepare','BugRegressionTests\BugRegressionTests')){
     foreach($ext in '.dll','.exe','.deps.json','.runtimeconfig.json'){
         Copy-Item -LiteralPath "$build\$item$ext" -Destination "$dist\Host"
     }
@@ -68,7 +68,7 @@ foreach($framework in $runtime.includedFrameworks){
         Copy-Item -LiteralPath "$pkgs\$($framework.name).Runtime.win-x64\$($framework.version)\$name" -Destination "$dist\Notices\$($framework.name)-$name"
     }
 }
-foreach($name in 'Play.cmd','Play.ps1','Setup.ps1','Start.ps1','Firewall.ps1','README.md','Appearance.txt'){
+foreach($name in 'Play.cmd','Play.ps1','Lan.cmd','Lan.ps1','Setup.ps1','Start.ps1','Firewall.ps1','README.md','Appearance.txt'){
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination $package
 }
 # A local preference must never change the public default.
@@ -89,13 +89,15 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
         'Payload\Mod\OfflineMod.json' {'Client\AstralParty_ModLoader\mods\OfflineMod\OfflineMod.json'}
         'Payload\Host\AstralParty.LocalCatalog.dll' {'Server\AstralParty.LocalCatalog.dll'}
         'Payload\Host\AstralParty.LocalCatalog.exe' {'Server\AstralParty.LocalCatalog.exe'}
+        'Payload\Host\AstralParty.LanBridge.dll' {'Server\AstralParty.LanBridge.dll'}
+        'Payload\Host\AstralParty.LanBridge.exe' {'Server\AstralParty.LanBridge.exe'}
         'Payload\Host\AstralParty.OfflineServer.dll' {'Server\AstralParty.OfflineServer.dll'}
         'Payload\Host\AstralParty.OfflineServer.exe' {'Server\AstralParty.OfflineServer.exe'}
         default {''}
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.0.9';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.0';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

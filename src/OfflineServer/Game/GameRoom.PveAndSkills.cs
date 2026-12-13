@@ -3684,7 +3684,7 @@ public sealed partial class GameRoom
                 return;
             }
             playerRef = player;
-            int dice = (req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : RollMovementDie();
+            int dice = (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : RollMovementDie();
             int moveBonus = GetEffectiveMoveBonusLocked(player);
             int movePt = Math.Max(1, dice + moveBonus);
             player.Hero.MovePoint = movePt;
@@ -3945,6 +3945,7 @@ public sealed partial class GameRoom
         }
         if (_roundMissionRelicTier > 0)
         {
+            if (await NextMissionRecipient(_roundMissionRelicTier)) return;
             _roundMissionRelicTier = 0;
             await BeginNextRoundLockedAsync();
             return;
