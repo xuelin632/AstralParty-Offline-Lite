@@ -20,6 +20,15 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("LAN identity roster", () => CheckLanIdentity("roster")),
+            ("LAN identity pvp", () => CheckLanIdentity("pvp")),
+            ("LAN identity bond", () => CheckLanIdentity("bond")),
+            ("LAN identity give", () => CheckLanIdentity("give")),
+            ("LAN identity death", () => CheckLanIdentity("death")),
+            ("LAN identity death-odd", () => CheckLanIdentity("death-odd")),
+            ("LAN identity death-bond", () => CheckLanIdentity("death-bond")),
+            ("LAN identity attack", () => CheckLanIdentity("attack")),
+            ("LAN identity defense", () => CheckLanIdentity("defense")),
             ("LAN timeout reuses bot battle cards, rejects stale actions and returns control", BattleTimeout),
             ("Damaged preferences survive load and updates", () => PreferenceSafety(true)),
             ("Valid preferences are saved atomically with backup", () => PreferenceSafety(false)),

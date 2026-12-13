@@ -1,8 +1,15 @@
 # Astral Party Offline Lite
 
-[下载 1.1.5 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.5-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.6 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.6-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.6 · 联机战斗与角色修复
+
+- 房间按怪物名单识别怪物。联机真人使用玩家的战斗骰和出牌流程，进攻、防守时都能选择战斗牌并手动确认。
+- 修复真人队友被技能跳过、艾玛赠牌目标错误、希罗与艾玛开局羁绊缺失，以及普通倒地时金币被清空、复活计时异常的问题。
+- 进入地图前通过客户端资源目录预加载战斗界面和图集。预加载失败或等待超过 4 秒时继续原加载流程，在 OfflineMod 日志中记录原因。
+- 联机请全员更新，尤其是房主。解压到新目录后用 Lan.cmd 启动。单机仍用 Play.cmd。
 
 ## 1.1.5 · 修复启动误拦截与错误提示
 

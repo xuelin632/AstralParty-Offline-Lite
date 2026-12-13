@@ -154,7 +154,8 @@ internal sealed class Peer : IDisposable
             foreach (var p in active.Skip(1)) Check((await p.Read(CmdIds.ExitRoomS2C)).Parse(ExitRoomS2C.Parser).Dissolve, "host closure");
             await guest.Call(CmdIds.SearchRoomC2S, new SearchRoomC2S { RoomId = room.Id }, true);
             create.Mode = 4;
-            create.MapId = 82008;
+            bool identityScenario = args.Contains("--identity");
+            create.MapId = identityScenario ? 82012 : 82008;
             create.Difficulty = 4;
             create.Pwd = "";
             var second = (await host.Call(CmdIds.CreateRoomC2S, create)).Parse(CreateRoomS2C.Parser).Room;
@@ -166,8 +167,8 @@ internal sealed class Peer : IDisposable
             await guest.Read(CmdIds.StartGameS2C);
             await guest.Call(CmdIds.ApplyChangeSlotC2S, new ApplyChangeSlotC2S { TargetId = host.Id });
             await host.Call(CmdIds.OpsChangeSlotC2S, new OpsChangeSlotC2S { ApplyId = guest.Id, IsAgree = true });
-            await guest.Call(CmdIds.ChoiceHeroC2S2, new ChoiceHeroC2S2 { HeroId = 101 });
-            await host.Call(CmdIds.ChoiceHeroC2S2, new ChoiceHeroC2S2 { HeroId = 102 });
+            await guest.Call(CmdIds.ChoiceHeroC2S2, new ChoiceHeroC2S2 { HeroId = identityScenario ? 308 : 101 });
+            await host.Call(CmdIds.ChoiceHeroC2S2, new ChoiceHeroC2S2 { HeroId = identityScenario ? 307 : 102 });
             await host.Call(CmdIds.AffirmHeroC2S, new AffirmHeroC2S());
             await guest.Call(CmdIds.AffirmHeroC2S, new AffirmHeroC2S());
             await guest.Call(CmdIds.ChooseSkinC2S, new ChooseSkinC2S { Affirmed = true });
@@ -202,6 +203,46 @@ internal sealed class Peer : IDisposable
             var prompt = (await guest.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions[0];
             Check(prompt.PlayerId == guest.Id, "guest first action");
             await host.Read(CmdIds.PredictActionS2C);
+            if (identityScenario)
+            {
+                var emma = game.Room.Players.Single(p => p.Id == guest.Id);
+                var hiro = game.Room.Players.Single(p => p.Id == host.Id);
+                Check(hiro.Hero.Buffs.Values.Any(b => b.BuffId == 3071301 && b.Progress == 1), "Hiro revive ready with Emma");
+                int oldH = hiro.Hero.Cards.Count, oldE = emma.Hero.Cards.Count;
+                await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { UseSkill = true, SkillId = 30802, TargetIds = { host.Id } });
+                async Task<party.model.Action> FindAction(Peer peer, int id)
+                {
+                    var pa = (await peer.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions.Single();
+                    Check(pa.Id == id && pa.PlayerId == guest.Id, "correct seat for prompt " + pa.Id + " expected " + id);
+                    return pa;
+                }
+                await FindAction(guest, 5403);
+                await FindAction(host, 5403);
+                await guest.Call(CmdIds.SelectCardC2S, new SelectCardC2S { Idx = 1 });
+                await host.Read(CmdIds.SelectCardS2C);
+                await FindAction(guest, 5055);
+                await FindAction(host, 5055);
+                Check(hiro.Hero.Cards.Count == oldH + 1 && emma.Hero.Cards.Count == oldE + 1 && emma.Hero.Cards.Last().CardId == hiro.Hero.Cards.Last().CardId, "guest gives host card and gains copy");
+
+                var monster = game.Room.Monsters.First();
+                // Force a deterministic fight after the normal LAN skill exchange.
+                hand.Clear();
+                hand.Add(new CardInfo { CardId = 10001, UniqueId = 554411, BattleCost = 1 });
+                await (Task)game.GetType().GetMethod("StartFightLockedAsync", flags).Invoke(game, new object[] { emma, monster, false, false, 0 });
+                var card = await FindAction(guest, 5035);
+                await FindAction(host, 5035);
+                await host.Call(CmdIds.BattleUseCardC2S, new BattleUseCardC2S(), true);
+                var used = await guest.Call(CmdIds.BattleUseCardC2S, new BattleUseCardC2S { CardUid = 554411, Info = new ActionInfo { Sn = card.Sn } });
+                Check((await host.Read(CmdIds.BattleUseCardS2C)).Body.SequenceEqual(used.Body) && hand.Count == 0, "same card spent once at both ends");
+                // Spending the card must return to confirmation, not start the roll.
+                var confirm = await FindAction(guest, 5035);
+                await FindAction(host, 5035);
+                await guest.Call(CmdIds.BattleUseCardC2S, new BattleUseCardC2S { CardUid = 0, Info = new ActionInfo { Sn = confirm.Sn } });
+                await FindAction(guest, 5037);
+                await FindAction(host, 5037);
+                Console.WriteLine("LAN IDENTITY PASS");
+                return;
+            }
             var victim = game.Room.Monsters.First(m => m.Hero.Hp > 6);
             int before = victim.Hero.Hp;
             foreach (var bad in new[] { new UseEffectCardC2S { UseSkill = true, SkillId = int.MaxValue },

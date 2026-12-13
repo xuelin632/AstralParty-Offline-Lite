@@ -57,7 +57,7 @@ public sealed partial class OfflineController : ModBase
     };
 
     public override string Name => "离线单机模式重定向";
-    public override string Version => "1.1.5";
+    public override string Version => "1.1.6";
     public override string Author => "AstralParty-Offline";
     public override string Description => "将游戏服务器重定向至本地离线服务端，跳过官服 SDK 校验并自动导出静态配置表。";
 
@@ -1008,6 +1008,16 @@ public sealed partial class OfflineController : ModBase
                 wrappedCount++;
             }
 
+            if (rpc.RoomNotifyS2C != null && NeedsWrap("RoomNotifyS2C", rpc.RoomNotifyS2C.OnRoomNotifyS2CServerCallBackAsync))
+            {
+                var inner = rpc.RoomNotifyS2C.OnRoomNotifyS2CServerCallBackAsync;
+                RoomNotifyS2CRPC.OnRoomNotifyS2CServerDelegate wrapped = (model, errId, isDispatch) =>
+                    PrepareFightUiAsync(inner, model, errId, isDispatch);
+                rpc.RoomNotifyS2C.OnRoomNotifyS2CServerCallBackAsync = wrapped;
+                _wrappedRpcCallbacks["RoomNotifyS2C"] = wrapped;
+                wrappedCount++;
+            }
+
             if (rpc.BattleS2C != null && NeedsWrap("BattleS2C", rpc.BattleS2C.OnBattleS2CServerCallBackAsync))
             {
                 var inner = rpc.BattleS2C.OnBattleS2CServerCallBackAsync;
@@ -1125,6 +1135,31 @@ public sealed partial class OfflineController : ModBase
                 Log.Info("魔法学院开票演出结束，已关闭结果窗口");
             }
         }
+    }
+
+    // BattleShow enables its panels before FightWindow normally loads the package.
+    // The panels' legacy Assets/ path cannot be used in a player build.
+    private async UniTask PrepareFightUiAsync(RoomNotifyS2CRPC.OnRoomNotifyS2CServerDelegate inner,
+        RoomNotifyS2C model, int errId, bool isDispatch)
+    {
+        if (errId == 0 && model?.Room?.State == party.model.Room.Types.State.Ready1)
+        {
+            try
+            {
+                if (UIPackage.GetByName("Fight") == null)
+                {
+                    var package = await UIPackage.AddPackageAsync("Fight", string.Empty)
+                        .Timeout(TimeSpan.FromSeconds(4), DelayType.Realtime);
+                    if (package == null) Log.Warn("Fight 界面包未注册，保留客户端默认加载流程");
+                    else Log.Info("Fight 界面包和图集预加载完成");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Fight 界面预加载失败，继续加载地图 " + ex.Message);
+            }
+        }
+        await inner(model, errId, isDispatch);
     }
 
     private async UniTask SafeInvokeRpcAsync(string rpcName, Func<UniTask> invoker)

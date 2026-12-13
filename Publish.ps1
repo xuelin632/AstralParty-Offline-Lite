@@ -107,6 +107,11 @@ if($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$build\lan-tests.log" -
     throw "联机回归测试失败，已停止打包。请检查 $build\lan-tests.log"
 }
 Write-Host 'LAN PASS'
+& "$lanTests\LanTests.exe" $TestServerData --identity *> "$build\lan-identity.log"
+if($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$build\lan-identity.log" -Pattern '^LAN IDENTITY PASS$' -Quiet)){
+    throw "联机身份与战斗测试失败，已停止打包。请检查 $build\lan-identity.log"
+}
+Write-Host 'LAN IDENTITY PASS'
 # Sign a file manifest for this build. The independent GitHub ZIP digest remains the
 # trusted reference for downloads. No private signing key is written to disk.
 $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName){
@@ -125,7 +130,7 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.5';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.6';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

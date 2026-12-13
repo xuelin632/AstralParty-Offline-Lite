@@ -382,7 +382,9 @@ public sealed partial class GameRoom
 
     private bool IsPveRoom => Room != null && _configs.IsPveMode(Room.MapType);
 
-    private bool IsMonsterActor(Player actor) => actor != null && actor.Id >= 200000;
+    // LAN player IDs overlap and exceed the monster ID range. Match the room roster by ID so protobuf snapshots work too.
+    private bool IsMonsterActor(Player actor) =>
+        actor != null && Room?.Monsters.Any(monster => monster.Id == actor.Id) == true;
 
     /// <summary>
     /// 统一按实体 ID 查找玩家或怪物（技能、卡牌、战斗与击杀均走此方法）。
