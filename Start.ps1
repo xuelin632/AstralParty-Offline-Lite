@@ -27,9 +27,29 @@ function Write-Status([string]$msg) {
     Write-Host $line
     Add-Content -LiteralPath $log -Value $line -Encoding UTF8
 }
-function Confirm-Isolation {
-    $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore)
-    if ($profiles.Count -ne 3 -or ($profiles | Where-Object {$_.Enabled -ne 'True' -or $_.AllowLocalFirewallRules -eq 'False'})) { throw '防火墙未启用或本地规则不可用。' }
+# INetFwPolicy2.CurrentProfileTypes is a bitmask. A VPN and a physical
+# adapter may be on different profiles at the same time.
+function Get-ActiveFirewallMask($policy){
+    try { $mask=[int]$policy.CurrentProfileTypes } catch { return 7 }
+    if ($mask -lt 1 -or $mask -gt 7) { return 7 }
+    return $mask
+}
+function Assert-ActiveFirewallProfiles([int]$mask, [object[]]$profiles){
+    $names=@{1='Domain';2='Private';4='Public'}
+    $labels=@{1='域网络';2='专用网络';4='公用网络'}
+    foreach($bit in 1,2,4){
+        if(!($mask -band $bit)){continue}
+        $match=@($profiles | Where-Object { $_.Name -eq $names[$bit] })
+        $label="$($labels[$bit]) ($($names[$bit]))"
+        if($match.Count -ne 1){throw "无法确认 $label 的防火墙状态。请检查 Windows 防火墙服务。"}
+        if([string]$match[0].Enabled -ne 'True'){throw "$label 的防火墙未开启。请在 Windows 安全中心的「防火墙和网络保护」中检查此网络。"}
+        if([string]$match[0].AllowLocalFirewallRules -notin 'True','NotConfigured'){
+            throw "$label 不允许或无法确认本地防火墙规则。请联系设备管理员确认网络策略。"
+        }
+    }
+}
+function Confirm-Firewall([int]$mask){
+    Assert-ActiveFirewallProfiles $mask @(Get-NetFirewallProfile -PolicyStore ActiveStore)
     foreach ($file in @($game,$server,$catalog)) {
         $name='AstralParty-Lite-'+$id+'-'+[IO.Path]::GetFileNameWithoutExtension($file)
         $r=Get-NetFirewallRule -PolicyStore ActiveStore -Name $name -ErrorAction SilentlyContinue
@@ -38,6 +58,8 @@ function Confirm-Isolation {
         $addr=$r | Get-NetFirewallAddressFilter
         if($r.Action -ne 'Block' -or $r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Profile -ne 'Any' -or $filter.Program -ne $file -or (Compare-Object $ranges $addr.RemoteAddress)){throw "请检查防火墙规则 $name"}
     }
+}
+function Confirm-Isolation {
     $info=[IO.File]::ReadAllText("$root\Client\AstralParty_CN_Data\app.info").Trim() -replace '\r',''
     if($info -cne ('feimo'+[char]10+'AstralParty_CN')){throw '游戏版本不匹配。'}
     $appId="$root\Client\steam_appid.txt"
@@ -69,6 +91,9 @@ function Wait-LocalPort($proc,[int]$port){
     throw "本地服务未就绪 $port"
 }
 try {
+    $policy=try { New-Object -ComObject HNetCfg.FwPolicy2 } catch { $null }
+    $mask=Get-ActiveFirewallMask $policy
+    Confirm-Firewall $mask
     Confirm-Isolation
     $env:CESIUM_PROFILE=$id
     Write-Status '检查本地资源并锁定共享文件，请勿在游戏运行中关闭此窗口。'
@@ -85,12 +110,25 @@ try {
     $children+=$srv
     Wait-LocalPort $srv 8800
     Write-Status '本地服务已就绪。'
+    # Profiles can change while preparing the game, e.g. when a VPN connects.
+    $mask=Get-ActiveFirewallMask $policy
+    Confirm-Firewall $mask
     $client=Start-Process -FilePath $game -WorkingDirectory "$root\Client" -ArgumentList ('-logFile "'+$root+'\Client\Player.log"') -PassThru
-    $client.WaitForExit()
+    while (!$client.WaitForExit(1000)){
+        $current=Get-ActiveFirewallMask $policy
+        if($current -eq $mask){continue}
+        try { Confirm-Firewall $current }
+        catch {
+            # Only terminate the client we started when network isolation is lost.
+            if(!$client.HasExited){ $client.Kill(); $null=$client.WaitForExit(4000) }
+            throw "网络切换后无法确认隔离，已停止本次游戏。$($_.Exception.Message)"
+        }
+        $mask=$current
+    }
     if($client.ExitCode -ne 0){throw "游戏退出代码 $($client.ExitCode)"}
 } catch {
     Write-Status ("ERROR " + $_.Exception.Message)
-    exit 1
+    throw
 } finally {
     foreach ($child in $children){if(!$child.HasExited){$child.Kill(); $null=$child.WaitForExit(4000)}}
     foreach($stream in $locks){$stream.Dispose()}

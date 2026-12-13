@@ -24,7 +24,7 @@ function Resolve-Game([string]$Given) {
     foreach($candidate in $locations){
         if(Test-Path -LiteralPath "$candidate\AstralParty_CN.exe" -PathType Leaf){return (Get-Item -LiteralPath $candidate).FullName}
     }
-    throw '未找到国服。请用 -GameRoot 指定包含 AstralParty_CN.exe 的目录。'
+    throw '未找到 Steam 国服。请先运行国服并完成资源更新。若已安装，可在本目录的 cmd 中运行 Play.cmd -GameRoot "包含 AstralParty_CN.exe 的文件夹路径"。'
 }
 function Require-File([string]$Path){
     if(!(Test-Path -LiteralPath $Path -PathType Leaf)){throw "本机缺少 $Path"}
@@ -34,6 +34,7 @@ function Build-Local([string]$Project,[string]$Dest,[string[]]$Props=@()){
     if($LASTEXITCODE -ne 0){throw "构建失败 $Project"}
 }
 $game=Resolve-Game $GameRoot
+Write-Host "已找到国服 $game"
 $low="$env:USERPROFILE\AppData\LocalLow\feimo"
 $online="$low\AstralParty_CN"
 $version='catalog_3.3.0'
@@ -58,7 +59,11 @@ foreach($file in 'version.dll','AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll',
 foreach($file in 'AstralParty_CN.exe','UnityPlayer.dll','baselib.dll','GameAssembly.dll',"$aa\settings.json","$aa\catalog.bundle","AstralParty_CN_Data\app.info"){
     Require-File "$game\$file"
 }
-foreach($ext in 'json','hash'){Require-File "$online\com.unity.addressables\$version.$ext"}
+foreach($ext in 'json','hash'){
+    if(!(Test-Path -LiteralPath "$online\com.unity.addressables\$version.$ext" -PathType Leaf)){
+        throw "当前 Windows 用户缺少 $version.$ext。请先打开 Steam 国服完成资源更新，再退出重试。该版本需要 3.3.0 资源。"
+    }
+}
 if($ExtraCache){$ExtraCache=(Get-Item -LiteralPath $ExtraCache).FullName}else{$ExtraCache='-'}
 if(!$prebuilt -and (!(Get-Command dotnet -ErrorAction SilentlyContinue) -or !(& dotnet --list-sdks | Where-Object {$_ -match '^10\.'}))){throw '需要 .NET 10 SDK x64。'}
 if(!$RuntimeRoot){$RuntimeRoot="$PSScriptRoot.local"}
@@ -69,6 +74,7 @@ if($Check){
     $build="$build.check-$id"
     $userDir="$build\ProfileTest"
     $mode='check'
+    Write-Host '当前为预检模式，只检查游戏文件，不会启动游戏。'
 }else{
     $mode='install'
     if([IO.Path]::GetPathRoot($game) -ne [IO.Path]::GetPathRoot($build)){
@@ -80,7 +86,7 @@ if($Check){
 foreach($base in @($game,$online,$loader,$PSScriptRoot)){
     if($build.StartsWith($base.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw '运行目录必须位于游戏、用户缓存和源码目录之外。'}
 }
-if(Test-Path -LiteralPath $build){throw "目标目录已存在，未覆盖。已装好请运行 Start.cmd。若需重建请选择新的 AP_LITE_HOME。 $build"}
+if(Test-Path -LiteralPath $build){throw "运行目录已存在且未完成安装。请保留并改名后重试，或解压到新目录。 $build"}
 Write-Host "本地运行目录 $build"
 if($prebuilt){
     $prep="$PSScriptRoot\Payload\Host\Prepare.exe"
@@ -141,6 +147,7 @@ if($prebuilt){
 }
 if($Check){
     if($prebuilt){
+        Write-Host '资源提取完成，正在运行回归测试，请稍候。'
         & "$build\Server\BugRegressionTests.exe" $build *> "$build\tests.log"
     }else{
         Build-Local 'BugRegressionTests' 'Tests'

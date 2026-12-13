@@ -1,14 +1,35 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Start.ps1" %*
-if not errorlevel 1 exit /b 0
+setlocal DisableDelayedExpansion
+cd /d "%~dp0" || goto location
+set "PSModulePath="
+set "ps=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+set "log=%~dp0Start-error.log"
+echo [Astral Party Lite] Start - Please keep this window open.
+if not exist "%~dp0Start.ps1" goto location
+if not exist "%ps%" goto nops
+2>nul >"%log%" echo [Start] %date% %time%
+if errorlevel 1 goto direct
+"%ps%" -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Start.ps1" %* 2>>"%log%"
+set "rc=%errorlevel%"
+if "%rc%"=="0" goto done
 echo.
-for /f "tokens=2 delims=:" %%i in ('chcp') do set "oldcp=%%i"
-chcp 65001 >nul
-echo 启动失败，请查看上面的错误信息。
-echo 如果提示脚本未签名，请先核对下载来源和 SHA-256 校验值。
-echo 确认可信后，在原 ZIP 文件的属性中勾选“解除锁定”，再解压到新目录。
-if defined oldcp chcp %oldcp% >nul
+type "%log%"
+echo.
+echo Start failed. Exit code %rc%. Log: "%log%"
+echo For a blocked script, verify the original ZIP and see README.md.
+goto failed
+:direct
+echo Cannot write a log here. Showing errors in this window.
+"%ps%" -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0Start.ps1" %*
+if "%errorlevel%"=="0" goto done
+goto failed
+:nops
+echo Windows PowerShell 5.1 was not found.
+goto failed
+:location
+echo Extract the entire win-x64.zip into a local folder before running Start.cmd.
+:failed
 pause
 exit /b 1
+:done
+exit /b 0

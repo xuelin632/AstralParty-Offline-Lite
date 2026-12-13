@@ -90,6 +90,8 @@ foreach($f in Get-ChildItem -LiteralPath $package -Recurse -File){
     if($f.Name -match '^(AstralParty_CN|AstralParty\.Runtime|Unity|GameAssembly|player_save|catalog_|__data|__info)' -or $f.Extension -in '.bin','.bundle','.log','.pdb','.es3'){throw $f.Name}
     if($f.Extension -eq '.dll' -and $f.Name -ne 'CesiumLoader.SDK.dll' -and $private -contains (Get-FileHash $f.FullName).Hash){throw $f.Name}
 }
+& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\Test-Launcher.ps1"
+if($LASTEXITCODE -ne 0){throw "Launcher tests failed."}
 # Exercise the staged server with real loopback peers and the release bridge.
 # Test files and local tables stay outside the package.
 if(!$TestServerData){$TestServerData=Join-Path (Split-Path (Split-Path $ProtocolDir -Parent) -Parent) 'ServerData'}
@@ -123,7 +125,7 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.4';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.5';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

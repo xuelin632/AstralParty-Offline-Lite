@@ -1,8 +1,15 @@
 # Astral Party Offline Lite
 
-[下载 1.1.4 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.4-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.5 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.5) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.5 · 修复启动误拦截与错误提示
+
+- 按 Windows 当前生效的网络配置检查防火墙。未使用的域网络关闭时，不会影响专用和公用网络。多张网卡同时联网时会检查所有生效的配置。无法识别网络类型时，仍按全部配置检查。
+- 保留三个程序的出站规则检查。游戏运行时切换到未受保护的网络会停止本次游戏，请先检查防火墙再切换网络。
+- 启动出错时，请查看窗口中「请按任意键继续」上方的信息，或打开解压目录的 Play-error.log、Lan-error.log。反馈时请遮盖用户名和个人路径。若 PowerShell 阻止脚本，请核对下载来源和 SHA-256 后按照下方步骤重新解压。
+- 请用新目录完整解压免编译包。Play.cmd 单机启动，Lan.cmd 联机启动。Play.cmd -Check 只检查本地资源并运行测试，不启动游戏，也不检查已安装的防火墙规则。
 
 ## 1.1.4 联机测试版 · 超时代选与投票修复
 
