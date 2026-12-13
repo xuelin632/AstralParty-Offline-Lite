@@ -905,8 +905,12 @@ public sealed partial class GameRoom
             {
                 if (_triggeredProgressEvents.Contains(id) || !_configs.MapEvent.InfoDict.TryGetValue(id, out var e)) continue;
                 var p = e.Triggerparams;
-                if (p.Count == 1 && p[0] == step ||
-                    p.Count == 2 && _waveStart.TryGetValue(p[0], out int start) && step == start + p[1])
+                bool due = p.Count == 1 && p[0] == step;
+                if (p.Count == 2)
+                    due = AcademyElection
+                        ? Room.DelayProgressMapEvent.TryGetValue(id, out int scheduled) && scheduled == step
+                        : _waveStart.TryGetValue(p[0], out int start) && step == start + p[1];
+                if (due)
                 {
                     await RunWaveEventLockedAsync(id);
                     _waveStart[id] = step;

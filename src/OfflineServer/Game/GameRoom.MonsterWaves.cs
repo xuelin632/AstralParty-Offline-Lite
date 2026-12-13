@@ -221,6 +221,7 @@ public sealed partial class GameRoom
     private void ResetWaveBranches()
     {
         _waveStart.Clear();
+        Room.DelayProgressMapEvent.Clear();
         _waveDefeats.Clear();
         _nextCreation = _branchChoice = _academyWinner = 0;
         _investigatingPhoenix = _deputySummoned = false;
@@ -438,6 +439,25 @@ public sealed partial class GameRoom
         await RunWaveEventLockedAsync(eventId);
     }
 
+    // 极限学院的第二段进度取决于选举结果。预览、房间快照和实际刷怪使用同一张表。
+    private async Task ScheduleAcademyWavesLockedAsync(int electedEvent)
+    {
+        int start = _waveStart[electedEvent];
+        var message = new DelayProgressMapEventS2C();
+        message.DelayProgressMapEvent[electedEvent] = start;
+        foreach (int id in Room.MapEventIds)
+        {
+            if (!_configs.MapEvent.InfoDict.TryGetValue(id, out var evt)) continue;
+            var trigger = evt.Triggerparams;
+            if (trigger.Count != 2 || trigger[0] != electedEvent) continue;
+            int step = start + trigger[1];
+            if (step > start && step < _pveProgressLimit) message.DelayProgressMapEvent[id] = step;
+        }
+        foreach (var pair in message.DelayProgressMapEvent)
+            Room.DelayProgressMapEvent[pair.Key] = pair.Value;
+        await _sink.SendPushAsync(CmdIds.DelayProgressMapEventS2C, message);
+    }
+
     private async Task BranchRoundStartAsync()
     {
         if (!AcademyElection) return;
@@ -450,7 +470,11 @@ public sealed partial class GameRoom
             var config = rules[_academyWinner].RewardConfigs;
             await _sink.SendPushAsync(CmdIds.S4ElectionResultS2C,new S4ElectionResultS2C());
             foreach (int id in config[13].Values) await ActivateBranchMissionAsync(id);
-            foreach (int id in config[12].Values) await RunWaveEventLockedAsync(id);
+            foreach (int id in config[12].Values)
+            {
+                await RunWaveEventLockedAsync(id);
+                await ScheduleAcademyWavesLockedAsync(id);
+            }
         }
         if (_deputySummoned || _academyWinner == 0) return;
         var boss = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId is 1018 or 1019 && m.Hero.Hp > 0);

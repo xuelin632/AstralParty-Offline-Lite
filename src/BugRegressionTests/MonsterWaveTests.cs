@@ -606,6 +606,75 @@ internal static partial class Program
                 Positions((1034,2),(1034,8),(1034,38),(1035,22),(1040,5),(1040,22),(1036,35),(1034,0),(1034,10));
                 break;
             }
+            case "AcademyPreview":
+            {
+                foreach (int route in new[] { 8201201, 8201202 })
+                foreach (bool guard in new[] { true, false })
+                {
+                    room.Round = 1;
+                    Init(82012, route, 4);
+                    Require(room.DelayProgressMapEvent.Count == 0, "Election schedule leaked from last game");
+                    var events = room.MapEventIds.ToArray();
+                    void CheckCard(int id, IEnumerable<Player> wave, params int[] expected)
+                    {
+                        var actual = wave.Select(m => m.Hero.HeroId).OrderBy(x => x).ToArray();
+                        Require(actual.SequenceEqual(expected.OrderBy(x => x)), $"Wrong wave {id}: {string.Join(",", actual)}");
+                        var text = _configs.GetMapEventDesc(id);
+                        foreach (var group in expected.GroupBy(x => x))
+                        {
+                            var nameInCard = group.Key switch
+                            {
+                                1018 => "安全官登场",
+                                1019 => "大院长登场",
+                                _ => $"{group.Count()}个{_configs.GetMonsterName(group.Key)}"
+                            };
+                            Require(text.Contains(nameInCard), $"Card {id} disagrees with roster: {text}");
+                        }
+                    }
+                    CheckCard(32141, room.Monsters, 1021, 1022, 1023, 1023, 1023);
+                    Require(room.Monsters.Select(m => m.Hero.NodeId).Distinct().Count() == 5, "Stacked opening monsters");
+                    int begin = f.Sink.Pushes.Length;
+                    await Advance(2);
+                    CheckCard(32142, f.Sink.Pushes.Skip(begin).OfType<MonsterRefreshS2C>().Select(x => x.Monster), 1021, 1022);
+                    await Advance(route == 8201201 ? 1 : 2);
+                    int start = room.GameProgress;
+                    room.Round = 4;
+                    if (guard) room.Monsters.First(m => m.Hero.HeroId == 1022).Hero.Hp = 0;
+                    int basis = guard ? 32151 : 32161;
+                    int[] offsets = { 0, 3, 5, 8 };
+                    int[][] roster = guard
+                        ? new[] { new[] { 1018 }, new[] { 1021,1021 }, new[] { 1020,1022 }, new[] { 1020,1021 } }
+                        : new[] { new[] { 1019 }, new[] { 1021,1022 }, new[] { 1022,1022,1023,1023 }, new[] { 1021,1022,1022 } };
+                    int election = f.Sink.Pushes.Length;
+                    await Call(g, "BranchRoundStartAsync");
+                    await Call(g, "BranchRoundStartAsync");
+                    var forecast = f.Sink.Pushes.Skip(election).OfType<DelayProgressMapEventS2C>().Single().DelayProgressMapEvent;
+                    Require(forecast.Count == 4 && room.DelayProgressMapEvent.Count == 4, "Missing or double election branch");
+                    for (int i = 0; i < offsets.Length; i++)
+                    {
+                        int id = basis + i, step = start + offsets[i];
+                        Require(events.Contains(id) && forecast[id] == step && room.DelayProgressMapEvent[id] == step,
+                            $"Preview and room snapshot disagree on {id} at {step}");
+                        int marker = election;
+                        if (i > 0)
+                        {
+                            marker = f.Sink.Pushes.Length;
+                            await Advance(step - room.GameProgress - 1);
+                            Require(!f.Sink.Pushes.Skip(marker).OfType<MonsterRefreshS2C>().Any(), "Early reinforcement");
+                            await Advance(1);
+                        }
+                        var pushed = f.Sink.Pushes.Skip(marker).ToArray();
+                        Require(pushed.OfType<MapEventS2C>().Single().EventId == id && room.GameProgress == step, "Wrong preview event");
+                        CheckCard(id, pushed.OfType<MonsterRefreshS2C>().Select(x => x.Monster), roster[i]);
+                    }
+                    int old = room.Monsters.Count;
+                    room.GameProgress = start;
+                    await Advance(8);
+                    Require(room.Monsters.Count == old, "Rewinding duplicated the wave");
+                }
+                break;
+            }
+
             case "BranchAcademy":
             {
                 foreach (bool guardWins in new[]{true,false})

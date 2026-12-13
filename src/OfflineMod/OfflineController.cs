@@ -57,7 +57,7 @@ public sealed class OfflineController : ModBase
     };
 
     public override string Name => "离线单机模式重定向";
-    public override string Version => "1.0.8";
+    public override string Version => "1.0.9";
     public override string Author => "AstralParty-Offline";
     public override string Description => "将游戏服务器重定向至本地离线服务端，跳过官服 SDK 校验并自动导出静态配置表。";
 
@@ -124,6 +124,8 @@ public sealed class OfflineController : ModBase
 
     public override void OnUpdate()
     {
+        try { RefreshBattleExit(); }
+        catch (Exception ex) { Log.Warn("局内菜单更新失败 " + ex.Message); }
         // 每 0.25 秒检查一次，避免每帧产生多余开销
         float now = UnityTime.RealtimeSinceStartup;
         if (now < _nextTickTime) return;
@@ -156,6 +158,37 @@ public sealed class OfflineController : ModBase
         {
             Log.Warn("OfflineMod Tick 异常: " + ex.Message);
         }
+    }
+
+    private UISettingInBattleWindow _boundBattleMenu;
+    private bool _confirmingExit;
+
+    // OnShown reattaches the stock logout action on every open. Check before the slow polling interval.
+    private void RefreshBattleExit()
+    {
+        if (_serverIp != "127.0.0.1" || !SimpleSingletonProvider<UIManager>.hasInstance) return;
+        var stack = SimpleSingletonProvider<UIManager>.inst.propUpWindows;
+        var menu = stack.Count > 0 && stack.Peek() is SettingInBattleWindow window
+            ? window.contentPane as UISettingInBattleWindow : null;
+        if (menu == null) { _boundBattleMenu = null; return; }
+        if (ReferenceEquals(menu, _boundBattleMenu) && menu.btn_QuitGame.title == "退出游戏") return;
+        foreach (var button in new[] { menu.btn_QuitGame, menu.btn_AudienceQuitGame })
+        {
+            if (button == null) continue;
+            button.title = "退出游戏";
+            button.onClick.Set(new EventCallback0(ConfirmBattleExit));
+        }
+        _boundBattleMenu = menu;
+    }
+
+    private void ConfirmBattleExit()
+    {
+        if (_confirmingExit || _serverIp != "127.0.0.1" || !SimpleSingletonProvider<UIManager>.hasInstance) return;
+        _confirmingExit = true;
+        SimpleSingletonProvider<UIManager>.inst.messageBox.ShowOKCancelWithTitle(
+            "确定退出游戏吗？当前对局将结束，游戏窗口会关闭。", "退出游戏", "退出游戏", "取消", false,
+            () => { _confirmingExit = false; UnityEngine.Application.Quit(); },
+            () => _confirmingExit = false).Forget();
     }
 
     private UIMatchEntrancePanel _offlineMenu;
@@ -772,6 +805,28 @@ public sealed class OfflineController : ModBase
                     SafeInvokeUpdateHeroAttrAsync(inner, model, errId, isDispatch);
                 rpc.UpdateHeroAttrS2C.OnUpdateHeroAttrS2CServerCallBackAsync = wrapped;
                 _wrappedRpcCallbacks["UpdateHeroAttrS2C"] = wrapped;
+                wrappedCount++;
+            }
+
+            // The stock receiver updates the visible progress bar only. Persist the same schedule
+            // for rebuilding the panel within this room.
+            if (_serverIp == "127.0.0.1" && rpc.DelayProgressMapEventS2C != null &&
+                NeedsWrap("DelayProgressMapEventS2C", rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync))
+            {
+                var inner = rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync;
+                DelayProgressMapEventS2CRPC.OnDelayProgressMapEventS2CServerDelegate wrapped = (model, errId, isDispatch) =>
+                {
+                    if (errId == 0 && model != null && SimpleSingletonProvider<GameLogicManager>.hasInstance)
+                    {
+                        var room = SimpleSingletonProvider<GameLogicManager>.inst.room?.curRoomInfo;
+                        if (room?.MapId == 82012 && room.Difficulty == 4 && room.info != null)
+                            foreach (var pair in model.DelayProgressMapEvent)
+                                room.info.DelayProgressMapEvent[pair.Key] = pair.Value;
+                    }
+                    return inner(model, errId, isDispatch);
+                };
+                rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync = wrapped;
+                _wrappedRpcCallbacks["DelayProgressMapEventS2C"] = wrapped;
                 wrappedCount++;
             }
 

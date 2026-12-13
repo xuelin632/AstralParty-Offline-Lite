@@ -82,6 +82,7 @@ internal static partial class Program
             ("PVE SceneTown", () => MonsterWaveTest("SceneTown")),
             ("PVE SceneSports", () => MonsterWaveTest("SceneSports")),
             ("PVE BranchAlley", () => MonsterWaveTest("BranchAlley")),
+            ("PVE AcademyPreview", () => MonsterWaveTest("AcademyPreview")),
             ("PVE BranchAcademy", () => MonsterWaveTest("BranchAcademy")),
             ("PVE BranchDragon", () => MonsterWaveTest("BranchDragon")),
             ("PVE BranchGarden", () => MonsterWaveTest("BranchGarden")),
