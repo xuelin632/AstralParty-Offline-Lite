@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.4 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.4-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.4 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.4-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
