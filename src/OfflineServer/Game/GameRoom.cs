@@ -1027,7 +1027,22 @@ public sealed partial class GameRoom
             // 仅首次出牌时扣除手牌（反制放行/反弹回调复用原已扣除的手牌，不重复扣第二张）
             var cardItem = hero.Cards.FirstOrDefault(c => c.CardId == req.CardId);
             if (cardItem != null) hero.Cards.Remove(cardItem);
-            effects.Add(BuildCardChangeEffect(caster.Id, hero));
+            // The client derives animation targets from EffectDatas. Consuming the
+            // card is a separate, neutral update, even if a counter cancels the hit.
+            await PushHeroAttrsLockedAsync(caster.Id, CauseOrigin.Types.source.Unknown, 0, new[]
+            {
+                BuildCardChangeEffect(caster.Id, hero),
+                new HeroAttrEffect
+                {
+                    PlayerId = caster.Id,
+                    UseCardNum = new HeroUseCardNumChangeS2C
+                    {
+                        PlayerId = caster.Id,
+                        UseCardNum = Math.Max(0, hero.UseCardMaxNum - _turnCardUsedCount.GetValueOrDefault(caster.Id)),
+                        UseCardMaxNum = hero.UseCardMaxNum
+                    }
+                }
+            });
         }
 
         var cfg = _configs.Card?.InfoDict.GetValueOrDefault(req.CardId);
@@ -1041,18 +1056,9 @@ public sealed partial class GameRoom
         var killedMonsters = new List<Player>();
 
         // 反制牌拦截窗口（20003 保护屏障 / 20015 以牙还牙 / 20017 错误的目标）
-        if (!skipQuickCardCheck && CanTargetCounterCardLocked(caster, targetPlayer, req.CardId))
-        {
-            if (effects.Count > 0)
-            {
-                await PushHeroAttrsLockedAsync(caster.Id, CauseOrigin.Types.source.Card, req.CardId, effects);
-            }
-            if (await TryInterceptWithQuickCardLockedAsync(caster, targetPlayer, req, returnToCasterTurnPrompt: !caster.IsBot, alreadySentEnterReverse: alreadySentEnterReverse))
-            {
-                return true;
-            }
-            effects.Clear();
-        }
+        if (!skipQuickCardCheck && await TryInterceptWithQuickCardLockedAsync(caster, targetPlayer, req,
+            returnToCasterTurnPrompt: !caster.IsBot, alreadySentEnterReverse: alreadySentEnterReverse))
+            return true;
 
         bool startQuickFight = false;
         Player quickFightMonster = null;
@@ -1091,6 +1097,7 @@ public sealed partial class GameRoom
                     RealChangeHp = -realDmg,
                     RealHp = victim.Hero.Hp,
                     MaxHp = victim.Hero.MaxHp,
+                    DamageType = 2,
                     Killer = victim.Hero.Hp == 0 ? caster.Id : 0
                 }
             });
@@ -1117,6 +1124,7 @@ public sealed partial class GameRoom
             if (IsPveRoom)
             {
                 HealWithOverflowLocked(target, amount, effects);
+                effects[^1].Hp.DamageType = 2;
                 return;
             }
             if (target.Hero.HeroId == 110) amount += 2;
@@ -1128,7 +1136,7 @@ public sealed partial class GameRoom
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = target.Id,
-                    Hp = new HeroHpChangeS2C { PlayerId = target.Id, ChangeHp = real, OriHp = ori, CurrHp = target.Hero.Hp, RealChangeHp = real, RealHp = target.Hero.Hp, MaxHp = target.Hero.MaxHp }
+                    Hp = new HeroHpChangeS2C { PlayerId = target.Id, DamageType = 2, ChangeHp = real, OriHp = ori, CurrHp = target.Hero.Hp, RealChangeHp = real, RealHp = target.Hero.Hp, MaxHp = target.Hero.MaxHp }
                 });
             }
         }
@@ -1526,6 +1534,9 @@ public sealed partial class GameRoom
             }
         }
 
+        // Keep passive/relic rewards and secondary hits out of the original animation.
+        int cardEffectCount = effects.Count;
+
         // 小町(104) 被动「复制忍者」(10411/10412)：每使用 3 张效果牌，复制最后使用的那张效果牌加入手牌；
         // 突破 10401 额外使主动技能 CD -1 且永久效果牌伤害 +1
         if (!IsMonsterActor(caster) && hero.HeroId == 104)
@@ -1566,7 +1577,7 @@ public sealed partial class GameRoom
         }
         CheckGrantedCardsLocked(caster, priorHands, effects);
 
-        await PushHeroAttrsLockedAsync(caster.Id, CauseOrigin.Types.source.Unknown, req.CardId, effects);
+        await PushEffectCardResultLockedAsync(caster.Id, req.CardId, effects, cardEffectCount);
         if (hero.SelectRelics.Count != priorRelics) await SyncChipListAsync(caster);
         await FlushLibrary82016PendingDeathProgressLockedAsync();
         if (Room == null || Room.State != Room.Types.State.Running) return true;
@@ -4525,9 +4536,42 @@ public sealed partial class GameRoom
         };
     }
 
+    // CardShowAction uses Cause.Id to select the stock animation. Some cards
+    // have a visual even without an immediate attribute change (e.g. double dice).
+    private async Task PushEffectCardResultLockedAsync(long casterId, int cardId, List<HeroAttrEffect> effects, int cardEffectCount)
+    {
+        PrepareHeroAttrsLocked(cardId, effects);
+        var visual = new List<HeroAttrEffect>();
+        var followUp = new List<HeroAttrEffect>();
+        for (int i = 0; i < effects.Count; i++)
+        {
+            var e = effects[i];
+            bool primary = i < cardEffectCount && cardId switch
+            {
+                // Only direct hits, not a kill reward, linked damage or a reactive buff.
+                20001 or 20012 or 20013 or 20031 or 21001 or 21007 or 21012 or 21013 => e.Hp?.DamageType == 2,
+                21002 => e.Card != null && e.PlayerId != casterId,
+                21003 => false,
+                20008 or 21005 => e.Atk != null || e.Def != null,
+                20006 or 21004 => e.Hp != null || e.Atk != null,
+                _ => true
+            };
+            (primary ? visual : followUp).Add(e);
+        }
+        await SendHeroAttrsAsync(casterId, CauseOrigin.Types.source.Card, cardId, visual);
+        if (followUp.Count != 0)
+            await SendHeroAttrsAsync(casterId, CauseOrigin.Types.source.Unknown, 0, followUp);
+    }
+
     private Task PushHeroAttrsLockedAsync(long playerId, CauseOrigin.Types.source source, long causeId, IEnumerable<HeroAttrEffect> effects)
     {
         var effList = effects.ToList();
+        PrepareHeroAttrsLocked(causeId, effList);
+        return SendHeroAttrsAsync(playerId, source, causeId, effList);
+    }
+
+    private void PrepareHeroAttrsLocked(long causeId, List<HeroAttrEffect> effList)
+    {
         ApplyChipCardGains(effList);
         foreach (var id in effList.Where(e => e?.Place != null).Select(e => e.PlayerId).Distinct().ToArray())
         {
@@ -4544,6 +4588,10 @@ public sealed partial class GameRoom
                 eff.Buff.Buff.Source = new buff_source { S = buff_source.Types.source.Unknown, Id = 0 };
             }
         }
+    }
+
+    private Task SendHeroAttrsAsync(long playerId, CauseOrigin.Types.source source, long causeId, List<HeroAttrEffect> effList)
+    {
         var msg = new UpdateHeroAttrS2C
         {
             PlayerId = playerId,

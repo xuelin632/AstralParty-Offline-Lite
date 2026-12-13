@@ -20,6 +20,16 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("Effect card presentation 21001", () => CardPresentation(21001)),
+            ("Effect card presentation 21012", () => CardPresentation(21012)),
+            ("Effect card presentation 21013", () => CardPresentation(21013)),
+            ("Effect card presentation 21007", () => CardPresentation(21007)),
+            ("Effect card presentation 20002", () => CardPresentation(20002)),
+            ("Effect card presentation 21002", () => CardPresentation(21002)),
+            ("Effect card presentation 21003", () => CardPresentation(21003)),
+            ("Laser counter presentation 0", () => CounterPresentation(0)),
+            ("Laser counter presentation 20003", () => CounterPresentation(20003)),
+            ("Laser counter presentation 20015", () => CounterPresentation(20015)),
             ("Appearance defaults and missing or invalid options", () => CheckAppearance("defaults")),
             ("Appearance inventory and all six slots", () => CheckAppearance("inventory")),
             ("Appearance legacy profile round trip", () => CheckAppearance("restore")),

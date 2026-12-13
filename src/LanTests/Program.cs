@@ -159,11 +159,34 @@ internal sealed class Peer : IDisposable
             await host.Call(CmdIds.RefreshRoomStateC2S, new RefreshRoomStateC2S { Progress = 100 });
             phase = (await host.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
             Check(phase.State == Room.Types.State.Ready1 && phase.Players[0].Id == guest.Id, "loading barrier + seat exchange");
+            // Seed a deterministic test hand before the final loading acknowledgement.
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var hosted = typeof(LanNode).GetField("Current", flags).GetValue(host.node);
+            var game = (OfflineServer.Game.GameRoom)hosted.GetType().GetField("Game",flags).GetValue(hosted);
+            var hand = game.Room.Players.First(p => p.Id == guest.Id).Hero.Cards;
+            hand.Clear();
+            hand.Add(new CardInfo { CardId = 21001, UniqueId = 898989 });
             await guest.Call(CmdIds.RefreshRoomStateC2S, new RefreshRoomStateC2S { Progress = 100 });
             await guest.Read(CmdIds.RunningGameS2C);
             await host.Read(CmdIds.RunningGameS2C);
             var prompt = (await guest.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions[0];
             Check(prompt.PlayerId == guest.Id, "guest first action");
+            await host.Read(CmdIds.PredictActionS2C);
+            var victim = game.Room.Monsters.First(m => m.Hero.Hp > 6);
+            int before = victim.Hero.Hp;
+            await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { CardId = 21001, TargetIds = { victim.Id } });
+            await host.Read(CmdIds.UseEffectCardS2C);
+            foreach (var peer in new[]{guest,host})
+            {
+                var cost = (await peer.Read(CmdIds.UpdateHeroAttrS2C)).Parse(UpdateHeroAttrS2C.Parser);
+                var fx = (await peer.Read(CmdIds.UpdateHeroAttrS2C)).Parse(UpdateHeroAttrS2C.Parser);
+                Check(cost.Cause.S == CauseOrigin.Types.source.Unknown && cost.EffectDatas.Any(e => e.Card != null) &&
+                    fx.PlayerId == guest.Id && fx.Cause.S == CauseOrigin.Types.source.Card && fx.Cause.Id == 21001 &&
+                    fx.EffectDatas.Single().Hp?.PlayerId == victim.Id && fx.EffectDatas.Single().Hp.CurrHp == before-6,
+                    $"21001 correct visual target and damage on {peer.Id}");
+            }
+            Check(victim.Hero.Hp == before-6, "single server-side hit");
+            prompt = (await guest.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions[0];
             if (prompt.Id == CmdIds.UseEffectCardC2S)
                 await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S());
             dice = await guest.Call(CmdIds.ThrowDiceC2S, new ThrowDiceC2S());

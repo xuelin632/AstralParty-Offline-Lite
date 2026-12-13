@@ -1,10 +1,16 @@
 # Astral Party Offline Lite
 
-[下载 1.1.0 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.0-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.1 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.1-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
-## 1.1.0 局域网联机测试版
+## 1.1.1 联机测试版 · 效果牌特效修复
+
+修复轨道炮、激光、板砖等效果牌只扣血、不触发卡牌演出的问题。出牌消耗、目标命中和追加效果分开发送。反制期间等待玩家决定，再按最终目标播放效果。单机和局域网共用这项修复。
+
+请将新版本解压到独立目录，联机时建议所有玩家一起更新。旧版房主仍会发送旧的出牌消息。
+
+## 局域网联机说明
 
 保留单机入口 **Play.cmd**。只有双击 **Lan.cmd** 才会启动联机桥，首次运行同样需要准备本机游戏资源。
 
