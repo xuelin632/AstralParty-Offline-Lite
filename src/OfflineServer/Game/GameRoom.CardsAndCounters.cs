@@ -111,17 +111,16 @@ public sealed partial class GameRoom
             return true;
         }
 
-        // Bot 持有反制牌时 70% 概率主动反制（优先 20015 以牙还牙 > 20003 保护屏障 > 20017 错误的目标）
-        int chosenCounter = 0;
-        if (Random.Shared.Next(100) < 70)
-        {
-            chosenCounter = counterCards.FirstOrDefault(c => c.CardId == 20015)?.CardId
-                         ?? counterCards.FirstOrDefault(c => c.CardId == 20003)?.CardId
-                         ?? counterCards[0].CardId;
-        }
-
-        await ResolveQuickCardDecisionLockedAsync(target, chosenCounter, upSn: 0);
+        await ResolveQuickCardDecisionLockedAsync(target, ChooseBotCounter(counterCards), upSn: 0);
         return true;
+    }
+
+    private static int ChooseBotCounter(List<CardInfo> counterCards)
+    {
+        if (counterCards.Count == 0 || Random.Shared.Next(100) >= 70) return 0;
+        return counterCards.FirstOrDefault(c => c.CardId == 20015)?.CardId
+            ?? counterCards.FirstOrDefault(c => c.CardId == 20003)?.CardId
+            ?? counterCards[0].CardId;
     }
 
     public async Task HandleUseQuickCardAsync(long upSn, UseQuickCardC2S req, long playerId)

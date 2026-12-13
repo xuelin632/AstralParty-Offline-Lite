@@ -10,7 +10,7 @@ using party.protocol;
 
 namespace OfflineServer.Net;
 
-internal sealed class HostedRoom : GameRoom.IPushSink
+internal sealed partial class HostedRoom : GameRoom.IPushSink
 {
     readonly LanNode node;
     readonly ClientSession owner;
@@ -18,7 +18,24 @@ internal sealed class HostedRoom : GameRoom.IPushSink
     readonly SemaphoreSlim serial = new(1);
     readonly AsyncLocal<ClientSession> actor = new();
     readonly ConcurrentDictionary<long, ClientSession> seats = new();
-    readonly ConcurrentDictionary<long, int> prompts = new();
+    // A new prompt can replace the previous one with the same command during dispatch.
+    // Compare references when consuming it so that the new action survives.
+    sealed class Prompt(party.model.Action action, int round)
+    {
+        internal readonly party.model.Action Action = action;
+        internal readonly int Round = round;
+        internal long LastActivity = Environment.TickCount64;
+        internal bool Retried;
+    }
+    sealed class Attempt(int command, long serial, Prompt prompt)
+    {
+        internal readonly int Command = command;
+        internal readonly long Serial = serial;
+        internal readonly Prompt Prompt = prompt;
+        internal bool Accepted;
+    }
+    readonly AsyncLocal<Attempt> attempt = new();
+    readonly ConcurrentDictionary<long, Prompt> prompts = new();
     readonly Dictionary<long, long> swaps = new();
     internal readonly GameRoom Game;
     internal volatile byte[] Summary;
@@ -180,6 +197,8 @@ internal sealed class HostedRoom : GameRoom.IPushSink
                     r.Pwd = "";
                     await SendAckAsync(cmd+1, sn, new StartGameS2C { Room = r });
                     Game.ScheduleBotPreselectAfterOpen();
+                    TrackStage(Environment.TickCount64);
+                    using (ExecutionContext.SuppressFlow()) _ = WatchRoomAsync();
                     return;
                 case CmdIds.SyncRoomC2S:
                     await from.SendAckAsync(cmd+1, sn, new SyncRoomS2C { Room = PublicRoom() });
@@ -239,15 +258,31 @@ internal sealed class HostedRoom : GameRoom.IPushSink
                     break;
                 default:
                     int required = PromptFor(cmd);
-                    if (r.State != Room.Types.State.Running || !ClientSession.RoomCommand(cmd) ||
-                        (required != 0 && (!prompts.TryGetValue(from.Id, out var expected) || expected != required)))
+                    if (r.State != Room.Types.State.Running || !ClientSession.RoomCommand(cmd))
                     { await Reject(); return; }
-                    if (cmd == required) prompts.TryRemove(from.Id, out _);
+                    if (required != 0)
+                    {
+                        if (!prompts.TryGetValue(from.Id, out var expected) || expected.Action.Id != required)
+                        { await Reject(); return; }
+                        attempt.Value = new Attempt(cmd, sn, expected);
+                    }
                     break;
             }
+            int priorProgress = player.Progress;
             await from.HandleGame(request);
+            if (cmd is CmdIds.ChoiceHeroC2S2 or CmdIds.AffirmHeroC2S or CmdIds.ChooseSkinC2S ||
+                (cmd == CmdIds.RefreshRoomStateC2S && player.Progress > priorProgress))
+            {
+                TrackStage(Environment.TickCount64);
+                stageActivity[from.Id] = Environment.TickCount64;
+            }
+            var handled = attempt.Value;
+            if (handled?.Accepted == true && handled.Command != handled.Prompt.Action.Id)
+                handled.Prompt.LastActivity = Environment.TickCount64;
+            if (handled?.Accepted == true && handled.Command == handled.Prompt.Action.Id)
+                prompts.TryRemove(new KeyValuePair<long, Prompt>(from.Id, handled.Prompt));
         }
-        finally { actor.Value = null; serial.Release(); }
+        finally { attempt.Value = null; actor.Value = null; serial.Release(); }
     }
 
     internal async Task Shutdown()
@@ -269,6 +304,7 @@ internal sealed class HostedRoom : GameRoom.IPushSink
         if (dissolve)
         {
             Closed = true;
+            stopTimers.Cancel();
             Summary = null;
             if (node.Current == this) node.Current = null;
             exit.GameFinish = State.State == Room.Types.State.Running;
@@ -323,15 +359,44 @@ internal sealed class HostedRoom : GameRoom.IPushSink
         if (Closed) return Task.CompletedTask;
         if (msg is ActionStartNotifyS2C) prompts.Clear();
         if (msg is PredictActionS2C action)
-            foreach (var item in action.Actions) prompts[item.PlayerId] = item.Id;
+            foreach (var item in action.Actions) prompts[item.PlayerId] = new Prompt(item.Clone(), action.RoomRound);
         return Broadcast(cmdId, msg);
+    }
+
+    public async Task RetryActionAsync(int reply, long upSn, IMessage response, PredictActionS2C prompt = null)
+    {
+        var from = actor.Value;
+        if (from == null || Closed) return;
+        // Do not publish a rejected action or another player's vote to observers.
+        await from.SendAckAsync(reply, upSn, response, 1);
+        var previous = attempt.Value?.Prompt;
+        if (previous == null || !prompts.TryGetValue(from.Id, out var current) || previous != current) return;
+        if (current.Action.Id == CmdIds.VoteC2S && prompt == null) return;
+        // Allow one fresh decision window, but repeated invalid requests cannot stall the room.
+        if (!current.Retried)
+        {
+            current.Retried = true;
+            current.LastActivity = Environment.TickCount64;
+        }
+        await Deliver(from, CmdIds.PredictActionS2C, prompt ?? new PredictActionS2C
+        {
+            RoomRound = current.Round, Actions = { current.Action.Clone() }
+        });
     }
 
     public async Task SendAckAsync(int cmdId, long upSn, IMessage msg, short err = 0)
     {
         var from = actor.Value;
         if (Closed) return;
-        if (from == null || upSn == 0) { await Broadcast(cmdId, msg); return; }
+        if (from == null || upSn == 0)
+        {
+            // The move handler sends a separate authoritative push after its local ACK.
+            if (cmdId != CmdIds.MoveS2C) await Broadcast(cmdId, msg);
+            return;
+        }
+        var pending = attempt.Value;
+        if (pending != null && pending.Serial == upSn && pending.Command + 1 == cmdId)
+            pending.Accepted = err == 0;
         await from.SendAckAsync(cmdId, upSn, msg, err);
         // Move has a second, authoritative push. Acknowledgements retain the
         // request serial only on the originating socket, even for identical serials.

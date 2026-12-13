@@ -33,6 +33,7 @@ public sealed class ConfigStore
     public string FallbackConfigDir { get; }
     public string MapDir { get; }
 
+    public ChoosingTimeLimitConfigure ChoosingTime { get; private set; }
     public CharacterConfigure Character { get; private set; }
     public SkinConfigure Skin { get; private set; }
     public ItemConfigure Item { get; private set; }
@@ -85,6 +86,7 @@ public sealed class ConfigStore
 
     public void Reload()
     {
+        ChoosingTime = TryLoad("ChoosingTimeLimit.bin", ChoosingTimeLimitConfigure.Parser) ?? ChoosingTime;
         Character = TryLoad("Character.bin", CharacterConfigure.Parser) ?? Character;
         Skin = TryLoad("Skin.bin", SkinConfigure.Parser) ?? Skin;
         Item = TryLoad("Item.bin", ItemConfigure.Parser) ?? Item;

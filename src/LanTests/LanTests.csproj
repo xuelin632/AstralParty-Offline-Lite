@@ -25,4 +25,20 @@
     </Reference>
     <PackageReference Include="Google.Protobuf" Version="3.29.3" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LanBridge\LanBridge.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Target Name="CopyLanBridge" AfterTargets="Build">
+    <PropertyGroup>
+      <BridgeOut>$(MSBuildProjectDirectory)\..\LanBridge\bin\$(Configuration)\$(TargetFramework)\</BridgeOut>
+      <BridgeOut Condition="'$(RuntimeIdentifier)' != '' and Exists('$(BridgeOut)$(RuntimeIdentifier)\AstralParty.LanBridge.exe')">$(BridgeOut)$(RuntimeIdentifier)\</BridgeOut>
+    </PropertyGroup>
+    <ItemGroup>
+      <BridgeFiles Include="$(BridgeOut)AstralParty.LanBridge.exe;$(BridgeOut)AstralParty.LanBridge.dll;$(BridgeOut)AstralParty.LanBridge.deps.json;$(BridgeOut)AstralParty.LanBridge.runtimeconfig.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BridgeFiles)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishLanBridge" AfterTargets="Publish">
+    <Copy SourceFiles="@(BridgeFiles)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

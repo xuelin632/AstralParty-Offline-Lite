@@ -1,8 +1,16 @@
 # Astral Party Offline Lite
 
-[下载 1.1.3 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.3-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.4 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.4-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.4 联机测试版 · 超时代选与投票修复
+
+- 联机时，超时后由人机代选当前操作，下一次操作仍由本人决定。单机模式保持原样。
+- 修复出牌或技能请求被拒后无法继续操作的问题，分支投票收到过期确认时保留已选项并重新提示。
+- 按玩家分别同步技能冷却，机器人也独立计算。
+- 保存偏好设置时保留上一份备份。原文件损坏时临时使用默认设置，并保留原文件。
+- 请所有联机玩家更新到同一版本，解压到新目录。保留旧版的 .local 目录。
 
 ## 1.1.3 联机测试版 · 动画加速与房间修复
 
@@ -23,6 +31,10 @@
 请将新版本解压到独立目录，联机时建议所有玩家一起更新。旧版房主仍会发送旧的出牌消息。
 
 ## 局域网联机说明
+
+联机开局后，选角连续 90 秒无操作会优先确认当前可用角色，装扮连续 60 秒无操作会确认当前选择。加载进度连续 120 秒不变时，房主会向该玩家重发加载通知。玩家仍须实际完成加载才能开局。
+
+局内按房间的短、中、长档计时。出牌基础时间为 15、30、60 秒，其他操作为 10、20、40 秒。房主在游戏计时结束后再留 15 秒，投票和筹码选择留 30 秒。仍未操作时，由人机代选本次操作，下一次操作交还玩家。分支投票优先确认本人已经点选的选项。普通离线启动不启用联机代选。
 
 保留单机入口 **Play.cmd**。只有双击 **Lan.cmd** 才会启动联机桥，首次运行同样需要准备本机游戏资源。
 
@@ -136,7 +148,7 @@
 
 先运行 .\Setup.ps1 -Check 验证。运行 Setup.cmd 构建本地副本，然后在同一用户的管理员 Windows PowerShell 中运行 .\Firewall.ps1，最后以普通用户运行 Start.cmd。源码目录内的 Play.cmd 只提供下载提示。
 
-发布维护脚本 Publish.ps1 使用预检目录的 src\Protocol、上游原始 cesium-loader-4.2.0.zip、第三方声明目录和一个新工作目录。脚本只生成待测试的发行目录，不上传任何文件。请勿发布本地构建目录、开发用 Protocol、Steam 目录、.local 或玩家文件。
+发布维护脚本 Publish.ps1 使用预检目录的 src\Protocol、上游原始 cesium-loader-4.2.0.zip、第三方声明目录和一个新工作目录。签名前会运行联机回归测试。如果预检生成的 ServerData 不在 src 同级目录，用 -TestServerData 指定其路径。脚本只生成待测试的发行目录，不上传任何文件。请勿发布本地构建目录、开发用 Protocol、Steam 目录、.local 或玩家文件。
 
 ## 第三方组件
 

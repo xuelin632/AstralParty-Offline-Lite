@@ -22,6 +22,12 @@ public sealed partial class GameRoom
     {
         Task SendPushAsync(int cmdId, IMessage msg);
         Task SendAckAsync(int cmdId, long upSn, IMessage msg, short err = 0);
+        // Solo has one recipient. A LAN room retries only on the originating seat.
+        async Task RetryActionAsync(int reply, long upSn, IMessage response, PredictActionS2C prompt = null)
+        {
+            await SendAckAsync(reply, upSn, response, 1);
+            if (prompt != null) await SendPushAsync(CmdIds.PredictActionS2C, prompt);
+        }
     }
 
     private sealed class PendingAction
@@ -693,6 +699,11 @@ public sealed partial class GameRoom
                 {
                     h.SkillCds[activeSk] = 0;
                 }
+                // The current client indexes cooldowns by seat, even for duplicate heroes.
+                var perPlayer = new HeroSkillCds { PlayerId = p.Id };
+                perPlayer.SkillCds.Add(h.SkillCds);
+                roundStart.PlayerSkillCds.Add(perPlayer);
+                // Keep the legacy map for older clients.
                 foreach (var kv in h.SkillCds)
                 {
                     roundStart.SkillCds[kv.Key] = kv.Value;
@@ -937,7 +948,7 @@ public sealed partial class GameRoom
                 {
                     var rejected = new UseEffectCardS2C { PlayerId = player.Id };
                     foreach (var kv in hero.SkillCds) rejected.SkillCds[kv.Key] = kv.Value;
-                    await _sink.SendAckAsync(CmdIds.UseEffectCardS2C, upSn, rejected);
+                    await _sink.RetryActionAsync(CmdIds.UseEffectCardS2C, upSn, rejected);
                     return;
                 }
                 bool tookOver = await ResolveActiveSkillLockedAsync(player, req, upSn);
@@ -957,12 +968,12 @@ public sealed partial class GameRoom
             }
 
             // Reject stale input before consuming cards or triggering any on-play hooks.
-            if (IsPveRoom && (_battle != null || _inMonsterPhase || hero.Hp <= 0 ||
+            if (_battle != null || _inMonsterPhase || hero.Hp <= 0 ||
                 _currentTurnIndex < 0 || _currentTurnIndex >= Room.Players.Count || Room.Players[_currentTurnIndex].Id != player.Id ||
                 (req.CardId != 0 && (_turnCardUsedCount.GetValueOrDefault(player.Id) >= hero.UseCardMaxNum ||
-                    !GetUsableEffectCardIds(hero).Contains(req.CardId)))))
+                    !GetUsableEffectCardIds(hero).Contains(req.CardId))))
             {
-                await _sink.SendAckAsync(CmdIds.UseEffectCardS2C, upSn, new UseEffectCardS2C { PlayerId = player.Id });
+                await _sink.RetryActionAsync(CmdIds.UseEffectCardS2C, upSn, new UseEffectCardS2C { PlayerId = player.Id });
                 return;
             }
             if (!ValidateSpecialCardTarget(player, req))
@@ -4425,7 +4436,10 @@ public sealed partial class GameRoom
         return hp;
     }
 
-    private Task PushPredictActionLockedAsync(int actionCmdId, long playerId, long sn, IMessage data)
+    private Task PushPredictActionLockedAsync(int actionCmdId, long playerId, long sn, IMessage data) =>
+        _sink.SendPushAsync(CmdIds.PredictActionS2C, BuildPrompt(actionCmdId, playerId, sn, data));
+
+    private PredictActionS2C BuildPrompt(int actionCmdId, long playerId, long sn, IMessage data)
     {
         var pa = new PredictActionS2C { RoomRound = Room?.Round ?? 1 };
         pa.Actions.Add(new party.model.Action
@@ -4436,7 +4450,7 @@ public sealed partial class GameRoom
             Data = ByteString.CopyFrom(data.ToByteArray()),
             NotBro = false
         });
-        return _sink.SendPushAsync(CmdIds.PredictActionS2C, pa);
+        return pa;
     }
 
     private Buff CreateBuff(int buffId, int keepRound, int progress, buff_source.Types.source sourceType = buff_source.Types.source.Unknown, int sourceId = 0)

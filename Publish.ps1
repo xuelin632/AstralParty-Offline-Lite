@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$LoaderZip,
     [Parameter(Mandatory)][string]$NoticesDir,
     [Parameter(Mandatory)][string]$Workspace,
+    [string]$TestServerData,
     [ValidatePattern('^[0-9a-f]{64}$')][string]$ReleaseId=([guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N'))
 )
 $ErrorActionPreference='Stop'
@@ -89,6 +90,21 @@ foreach($f in Get-ChildItem -LiteralPath $package -Recurse -File){
     if($f.Name -match '^(AstralParty_CN|AstralParty\.Runtime|Unity|GameAssembly|player_save|catalog_|__data|__info)' -or $f.Extension -in '.bin','.bundle','.log','.pdb','.es3'){throw $f.Name}
     if($f.Extension -eq '.dll' -and $f.Name -ne 'CesiumLoader.SDK.dll' -and $private -contains (Get-FileHash $f.FullName).Hash){throw $f.Name}
 }
+# Exercise the staged server with real loopback peers and the release bridge.
+# Test files and local tables stay outside the package.
+if(!$TestServerData){$TestServerData=Join-Path (Split-Path (Split-Path $ProtocolDir -Parent) -Parent) 'ServerData'}
+if(!(Test-Path -LiteralPath "$TestServerData\configs\Character.bin")){
+    throw '请传入 -TestServerData，指向预检生成的 ServerData 目录。'
+}
+$lanTests="$build\LanTests"
+& dotnet publish "$build\src\LanTests" -c Release -r win-x64 --self-contained true -o $lanTests -v:q
+if($LASTEXITCODE){throw 'LAN test build failed'}
+Copy-Item -Path "$build\LanBridge\AstralParty.LanBridge.*" -Destination $lanTests -Force
+& "$lanTests\LanTests.exe" $TestServerData *> "$build\lan-tests.log"
+if($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath "$build\lan-tests.log" -Pattern '^LAN PASS$' -Quiet)){
+    throw "联机回归测试失败，已停止打包。请检查 $build\lan-tests.log"
+}
+Write-Host 'LAN PASS'
 # Sign a file manifest for this build. The independent GitHub ZIP digest remains the
 # trusted reference for downloads. No private signing key is written to disk.
 $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName){
@@ -107,7 +123,7 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.3';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.4';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

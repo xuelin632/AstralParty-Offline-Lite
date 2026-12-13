@@ -51,33 +51,57 @@ public sealed class AccountStore
         LoadOrCreate();
     }
 
+    private readonly object _saveGate = new();
+    private bool _readOnly;
+
     private void LoadOrCreate()
     {
-        if (File.Exists(_savePath))
+        try
         {
-            try
+            if (File.Exists(_savePath))
             {
                 Profile = JsonSerializer.Deserialize<SavedPlayerProfile>(File.ReadAllText(_savePath));
+                if (Profile?.FashionPlans == null || Profile.FashionPlans.Values.Any(plan => plan == null)
+                    || Profile.HeroSkins == null || Profile.ClientSettings == null)
+                    throw new JsonException("配置内容为空或缺少必要字段");
             }
-            catch { }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _readOnly = true;
+            Profile = null;
+            Console.WriteLine($"[Profile] 偏好配置读取失败，保留原文件，本次使用临时设置：{e.Message}");
         }
         Profile ??= new SavedPlayerProfile();
         Profile.AutoNick ??= IsPlaceholder(Profile.Nick);
         if (Profile.AutoNick == true)
             Profile.Nick = LocalNickname(Environment.UserName, Environment.MachineName);
         EnsureDefaultFashion();
-        Save();
+        if (!_readOnly && !File.Exists(_savePath)) Save();
     }
 
     public void Save()
     {
-        try
+        if (_readOnly) return;
+        lock (_saveGate)
         {
-            var opts = new JsonSerializerOptions { WriteIndented = true };
-            File.WriteAllText(_savePath, JsonSerializer.Serialize(Profile, opts));
+            string temp = _savePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                var opts = new JsonSerializerOptions { WriteIndented = true };
+                File.WriteAllText(temp, JsonSerializer.Serialize(Profile, opts));
+                if (File.Exists(_savePath)) File.Replace(temp, _savePath, _savePath + ".bak");
+                else File.Move(temp, _savePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                Console.WriteLine($"[Profile] 未能保存偏好配置：{ex.Message}");
+                try { File.Delete(temp); }
+                catch (Exception cleanup) { Console.WriteLine($"[Profile] 清理临时文件失败：{cleanup.Message}"); }
+            }
         }
-        catch { }
     }
+
 
     public void EnsureDefaultFashion()
     {

@@ -20,6 +20,9 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("LAN timeout reuses bot battle cards, rejects stale actions and returns control", BattleTimeout),
+            ("Damaged preferences survive load and updates", () => PreferenceSafety(true)),
+            ("Valid preferences are saved atomically with backup", () => PreferenceSafety(false)),
             ("Attack waits after last card with spare cost", () => CombatConfirmation(true, 3, 1)),
             ("Attack waits after spending all cost", () => CombatConfirmation(true, 1, 1)),
             ("Defense waits after spending all cost", () => CombatConfirmation(false, 1, 1)),
@@ -948,6 +951,36 @@ internal static partial class Program
             Require(Array.FindIndex(turn.Pushes, x => ReferenceEquals(x, turn.Move)) > diceIndex, "Monster movement was published before its roll.");
         }
         Require(f.First.Hero.NodeId == 1 + expectedPathLength, "Monster's final position does not match the broadcast path.");
+    }
+
+    private static Task PreferenceSafety(bool damaged)
+    {
+        var dir = Directory.CreateTempSubdirectory("ap-prefs-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "player_save.json");
+            if (damaged)
+            {
+                foreach (var input in new[] { "{", "null", "{\"HeroSkins\":null}" })
+                {
+                    File.WriteAllText(path, input);
+                    var scratch = new AccountStore(_configs, dir.FullName);
+                    scratch.UpdateNick("Temporary");
+                    Require(File.ReadAllText(path) == input && !File.Exists(path + ".bak"), "Original was overwritten");
+                }
+            }
+            else
+            {
+                var store = new AccountStore(_configs, dir.FullName);
+                store.UpdateNick("Previous");
+                string old = File.ReadAllText(path);
+                store.UpdateNick("Current");
+                Require(new AccountStore(_configs, dir.FullName).Profile.Nick == "Current" &&
+                    File.ReadAllText(path + ".bak") == old && !dir.EnumerateFiles("*.tmp").Any(), "Backup or save mismatch");
+            }
+            return Task.CompletedTask;
+        }
+        finally { dir.Delete(true); }
     }
 
     private sealed class Fixture : IDisposable

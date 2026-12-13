@@ -59,6 +59,18 @@ internal sealed class Peer : IDisposable
 
     static async Task Main(string[] args)
     {
+        if (args.Length == 0)
+        {
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            {
+                var data = Path.Combine(dir.FullName, "ServerData");
+                if (!File.Exists(Path.Combine(data, "configs", "Character.bin"))) continue;
+                args = new[] { data };
+                break;
+            }
+        }
+        if (args.Length == 0 || !File.Exists(Path.Combine(args[0], "configs", "Character.bin")))
+            throw new ArgumentException("LanTests requires a prepared ServerData directory.");
         var scratch = Directory.CreateTempSubdirectory("PartyLAN-").FullName;
         var peers = new List<Peer>();
         try
@@ -125,9 +137,14 @@ internal sealed class Peer : IDisposable
                 await p.Read(CmdIds.RunningGameS2C);
                 var round = (await p.Read(CmdIds.RoundStartS2C)).Parse(RoundStartS2C.Parser);
                 Check(round.PlayerId == p.Id, "per-player round " + p.Id);
+                Check(round.PlayerSkillCds.Select(x => x.PlayerId).Order().SequenceEqual(active.Select(x => x.Id).Order()),
+                    "round carries every seat's cooldowns " + p.Id);
                 await p.Read(CmdIds.PredictActionS2C);
             }
             await guest.Call(CmdIds.ThrowDiceC2S, new ThrowDiceC2S(), true);
+            await host.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { CardId = int.MaxValue }, true);
+            var retry = (await host.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions.Single();
+            Check(retry.Id == CmdIds.UseEffectCardC2S && retry.PlayerId == host.Id, "invalid PvP card leaves the turn playable");
             await host.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S());
             var dice = await host.Call(CmdIds.ThrowDiceC2S, new ThrowDiceC2S());
             foreach (var p in active.Skip(1))
@@ -169,14 +186,32 @@ internal sealed class Peer : IDisposable
             var hand = game.Room.Players.First(p => p.Id == guest.Id).Hero.Cards;
             hand.Clear();
             hand.Add(new CardInfo { CardId = 21001, UniqueId = 898989 });
+            const int sharedSkill = 999999;
+            for (int i = 0; i < game.Room.Players.Count; i++)
+                game.Room.Players[i].Hero.SkillCds[sharedSkill] = 2 + i;
             await guest.Call(CmdIds.RefreshRoomStateC2S, new RefreshRoomStateC2S { Progress = 100 });
             await guest.Read(CmdIds.RunningGameS2C);
             await host.Read(CmdIds.RunningGameS2C);
+            foreach (var peer in new[] { host, guest })
+            {
+                var begin = (await peer.Read(CmdIds.RoundStartS2C)).Parse(RoundStartS2C.Parser);
+                Check(begin.PlayerSkillCds.Count == 4 && game.Room.Players.Select((p,i) =>
+                    begin.PlayerSkillCds.Single(x => x.PlayerId == p.Id).SkillCds[sharedSkill] == i + 1).All(v => v),
+                    "same skill cooldowns remain independent for humans and bots " + peer.Id);
+            }
             var prompt = (await guest.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions[0];
             Check(prompt.PlayerId == guest.Id, "guest first action");
             await host.Read(CmdIds.PredictActionS2C);
             var victim = game.Room.Monsters.First(m => m.Hero.Hp > 6);
             int before = victim.Hero.Hp;
+            foreach (var bad in new[] { new UseEffectCardC2S { UseSkill = true, SkillId = int.MaxValue },
+                new UseEffectCardC2S { CardId = 21012 } })
+            {
+                await guest.Call(CmdIds.UseEffectCardC2S, bad, true);
+                var again = (await guest.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions.Single();
+                Check(again.Equals(prompt) && hand.Count == 1 && victim.Hero.Hp == before,
+                    "rejected guest input keeps prompt and hand " + bad.UseSkill);
+            }
             await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { CardId = 21001, TargetIds = { victim.Id } });
             await host.Read(CmdIds.UseEffectCardS2C);
             foreach (var peer in new[]{guest,host})
@@ -194,9 +229,79 @@ internal sealed class Peer : IDisposable
                 await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S());
             dice = await guest.Call(CmdIds.ThrowDiceC2S, new ThrowDiceC2S());
             Check((await host.Read(CmdIds.ThrowDiceS2C)).Body.SequenceEqual(dice.Body), "guest to host dice");
+            // Open a real branch ballot in the isolated two-human room. Verify each
+            // seat owns its serial even when an old confirmation arrives late.
+            game.Room.MapId = 82013;
+            game.Room.CampId = 0;
+            game.Room.MapMissions.Add(new MapMission { MissionId = 320500, MissionState = MapMission.Types.State.Complete });
+            var offer = typeof(OfflineServer.Game.GameRoom).GetMethod("OfferBranchVoteAsync", flags);
+            Check(await (Task<bool>)offer.Invoke(game, null), "branch vote starts");
+            async Task<party.model.Action> Ballot(Peer peer)
+            {
+                while (true)
+                {
+                    var next = (await peer.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser);
+                    var item = next.Actions.FirstOrDefault(x => x.Id == CmdIds.VoteC2S && x.PlayerId == peer.Id);
+                    if (item != null) return item;
+                }
+            }
+            var ballot = await Ballot(guest);
+            var other = await Ballot(host);
+            await guest.Call(CmdIds.VoteSelectC2S, new VoteSelectC2S { SelectId = 2027 });
+            await guest.Call(CmdIds.VoteC2S, new VoteC2S { Info = new ActionInfo { Sn = other.Sn } }, true);
+            Check(ballot.Equals(await Ballot(guest)), "stale confirmation replays current ballot");
+            var accepted = (await guest.Call(CmdIds.VoteC2S, new VoteC2S { Info = new ActionInfo { Sn = ballot.Sn } })).Parse(VoteS2C.Parser);
+            Check(accepted.SelectId == 2027, "vote choice survives a retry");
+            await guest.Call(CmdIds.VoteC2S, new VoteC2S { Info = new ActionInfo { Sn = ballot.Sn } }, true);
+            var open = (Dictionary<long,long>)typeof(OfflineServer.Game.GameRoom).GetField("_ballots", flags).GetValue(game);
+            Check(open.Count == 1 && open[host.Id] == other.Sn, "accepted ballot consumed once, other seat still pending");
             guest.client.Close();
             Check((await host.Read(CmdIds.ExitRoomS2C)).Parse(ExitRoomS2C.Parser).GameFinish, "disconnected peer resolves match");
             await host.Call(CmdIds.CreateRoomC2S, create);
+            await host.Call(CmdIds.StartGameC2S, new StartGameC2S());
+            var waiting = typeof(LanNode).GetField("Current", flags).GetValue(host.node);
+            var solo = (OfflineServer.Game.GameRoom)waiting.GetType().GetField("Game", flags).GetValue(waiting);
+            var mutex = (SemaphoreSlim)waiting.GetType().GetField("serial", flags).GetValue(waiting);
+            var tick = waiting.GetType().GetMethod("CheckTimeoutsLockedAsync", flags);
+            async Task Advance(int seconds)
+            {
+                await mutex.WaitAsync();
+                try { await (Task)tick.Invoke(waiting, new object[] { Environment.TickCount64 + 1000L * seconds }); }
+                finally { mutex.Release(); }
+            }
+            await Advance(1);
+            Check(solo.Room.State == Room.Types.State.ChoiceHero && !solo.Room.Box.Box[host.Id].Affirm, "no early autopick");
+            await Advance(95);
+            Check(solo.Room.State == Room.Types.State.ChoiceSkin && solo.Room.Box.Box[host.Id].Affirm &&
+                solo.Room.Box.Box.Values.Select(b => b.HeroId).Distinct().Count() == 4, "idle seat gets a unique playable hero");
+            await Advance(160);
+            Check(solo.Room.State == Room.Types.State.Ready1 && !solo.Room.Players[0].IsBot, "idle skin confirmed without converting human to bot");
+            await host.Read(CmdIds.RoomNotifyS2C);
+            solo.Room.Players[0].Hero.Cards.Clear();
+            solo.Room.Players[0].Hero.Cards.Add(new CardInfo { CardId = 21001, UniqueId = 898989 });
+            await Advance(285);
+            await host.Read(CmdIds.RoomNotifyS2C);
+            Check(solo.Room.State == Room.Types.State.Ready1 && solo.Room.Players[0].Progress < 100, "loading retry never fakes completion");
+            await host.Call(CmdIds.RefreshRoomStateC2S, new RefreshRoomStateC2S { Progress = 100 });
+            await host.Read(CmdIds.RunningGameS2C);
+            var initial = (await host.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions.Single();
+            Check(initial.Id == CmdIds.UseEffectCardC2S, "timeout fixture has a card prompt");
+            await Advance(2);
+            // Age the prompt and wait for the real background timer to handle it.
+            await mutex.WaitAsync();
+            try
+            {
+                var prompts = waiting.GetType().GetField("prompts", flags).GetValue(waiting);
+                var pending = prompts.GetType().GetProperty("Item").GetValue(prompts, new object[] { host.Id });
+                var action = (party.model.Action)pending.GetType().GetField("Action", flags).GetValue(pending);
+                Check(action.Sn == initial.Sn && action.Id == initial.Id, "active prompt survives before deadline");
+                pending.GetType().GetField("LastActivity", flags).SetValue(pending, Environment.TickCount64 - 95000L);
+            }
+            finally { mutex.Release(); }
+            var next = (await host.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions.Single();
+            Check(next.Id == CmdIds.ThrowDiceC2S && !solo.Room.Players[0].IsBot, "one timeout advances one decision");
+            await host.Call(CmdIds.ThrowDiceC2S, new ThrowDiceC2S());
+            Check(solo.Room.Players[0].Id == host.Id, "control returns immediately after timeout");
             await host.Call(CmdIds.ExitRoomC2S, new ExitRoomC2S());
             Console.WriteLine("LAN PASS");
         }

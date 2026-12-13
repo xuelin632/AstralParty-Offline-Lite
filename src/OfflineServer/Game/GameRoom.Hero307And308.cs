@@ -766,7 +766,8 @@ public sealed partial class GameRoom
             int skillId = ctx?.SkillId ?? (IsPveRoom ? SkillEmaPveActive : SkillEmaPvpActive);
             var candidates = ctx?.CandidateCardIds ?? PickEmaDiscoverCandidatesLocked(3);
 
-            int chosenCardId = DecodeSelectedDiscoverCardId(payload, candidates);
+            int chosenCardId = upSn == 0 ? PickBotBestDiscoverCardLocked(target, candidates)
+                : DecodeSelectedDiscoverCardId(payload, candidates);
 
             // 先回传 SelectCardS2C(5404) 成功确认包（双 DLL 兼容：12.08 新 DLL 走原生 SelectCardS2C，旧 DLL 走 wire 编码）
             await _sink.SendAckAsync(CmdIds.SelectCardS2C, upSn, BuildSelectCardS2CMessage(caster.Id, chosenCardId));

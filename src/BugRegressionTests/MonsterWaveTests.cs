@@ -718,8 +718,15 @@ internal static partial class Program
                     }
                     await Call(g,"BeginNextRoundLockedAsync");
                     Require(PendingCommand(g)==5309 && room.VoteIds.Count==2,"Vote not offered");
+                    var originalVote = f.Sink.Pushes.OfType<PredictActionS2C>().SelectMany(x => x.Actions)
+                        .Last(x => x.Id == CmdIds.VoteC2S && x.PlayerId == p.Id);
+                    await g.HandleBranchVoteAsync(900, p.Id, 0, true, originalVote.Sn + 1);
+                    var retryVote = f.Sink.Pushes.OfType<PredictActionS2C>().Last().Actions.Single();
+                    Require(retryVote.Equals(originalVote) && PendingCommand(g) == CmdIds.VoteC2S &&
+                        f.Sink.Frames.Last().UpSn == 0, "Expired confirmation must restore the ballot");
                     await g.HandleBranchVoteAsync(1,p.Id,allyId,false);
-                    await g.HandleBranchVoteAsync(2,p.Id,0,true);
+                    await Call(g, "TryBotDecisionAsync", retryVote);
+                    Require(room.CampId == allyId && !p.IsBot, "Auto-confirm must keep the highlighted option");
                     await g.HandleBranchVoteAsync(3,p.Id,0,true);
                     Require(PendingCommand(g) == CmdIds.SelectRelicC2S && Get<int>(g,"_roundMissionRelicTier") == 2,
                         "Missing tier 2 reward after vote");
@@ -750,6 +757,12 @@ internal static partial class Program
                 await Call(g,"BeginNextRoundLockedAsync");
                 Require(Cards(p).Contains(21020) && room.VoteIds.SequenceEqual(new[]{1046,1053}),"Garden vote");
                 bool investigate=name=="BranchPhoenix";
+                var originalVote = f.Sink.Pushes.OfType<PredictActionS2C>().SelectMany(x => x.Actions)
+                    .Last(x => x.Id == CmdIds.VoteC2S && x.PlayerId == p.Id);
+                await g.HandleBranchVoteAsync(900, p.Id, 0, true, originalVote.Sn + 1);
+                var retryVote = f.Sink.Pushes.OfType<PredictActionS2C>().Last().Actions.Single();
+                Require(retryVote.Equals(originalVote) && PendingCommand(g) == CmdIds.VoteC2S &&
+                    f.Sink.Frames.Last().UpSn == 0, "Expired confirmation must restore the ballot");
                 await g.HandleBranchVoteAsync(1,p.Id,investigate?1053:1046,false);
                 await g.HandleBranchVoteAsync(2,p.Id,0,true);
                 if (investigate)

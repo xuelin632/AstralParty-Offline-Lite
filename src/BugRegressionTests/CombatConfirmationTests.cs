@@ -4,6 +4,31 @@ using party.protocol;
 
 internal static partial class Program
 {
+    private static async Task BattleTimeout()
+    {
+        using var f = new Fixture();
+        var game = f.Game;
+        Get<CancellationTokenSource>(game, "_roomCts").Cancel();
+        f.Player.Hero.Cards.Clear();
+        f.Player.Hero.Cards.Add(new CardInfo { CardId = 10001, UniqueId = 81, BattleCost = 1 });
+        await Call(game, "StartFightLockedAsync", f.Player, f.First, false, false, 0);
+        var state = Get<object>(game, "_battle");
+        var battle = Get<Battle>(state, "Proto");
+        battle.Attacker.Cost = 3;
+        await Call(game, "StartBattleUseCardPhaseAsync", battle.BattleId);
+        var prompt = f.Sink.Pushes.OfType<PredictActionS2C>().SelectMany(x => x.Actions)
+            .Last(x => x.Id == CmdIds.BattleUseCardC2S && x.PlayerId == f.Player.Id);
+        var late = prompt.Clone();
+        late.Sn++;
+        await Call(game, "TryBotDecisionAsync", late);
+        Require(!battle.CardUseState.GetValueOrDefault(f.Player.Id) && f.Player.Hero.Cards.Count == 1, "old timer played a card");
+        await Call(game, "TryBotDecisionAsync", prompt);
+        Require(!f.Player.IsBot && f.Player.Hero.Cards.Count == 0 && battle.CardUseState[f.Player.Id], "bot failed to finish card phase");
+        int before = f.Sink.Frames.Length;
+        await Call(game, "TryBotDecisionAsync", prompt);
+        Require(f.Sink.Frames.Length == before, "timeout fired twice");
+    }
+
     private static async Task CombatConfirmation(bool attack, int budget, int count, bool invalid = false, bool duel = false)
     {
         using var f = new Fixture();

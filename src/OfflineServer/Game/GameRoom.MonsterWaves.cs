@@ -370,6 +370,7 @@ public sealed partial class GameRoom
         Room.VoteIds.AddRange(ids);
         _votes.Clear();
         _ballots.Clear();
+        _manualVotes.Clear();
         var vote = new VoteC2S();
         vote.VoteIds.AddRange(ids);
         foreach (var voter in Room.Players.Where(p => !p.IsBot && p.Hero != null))
@@ -388,18 +389,33 @@ public sealed partial class GameRoom
         await _gate.WaitAsync();
         try
         {
-            bool valid = Room?.State == Room.Types.State.Running && _pending?.CmdId == CmdIds.VoteC2S
-                && _ballots.TryGetValue(playerId, out long serial) && (sn == 0 || sn == serial);
-            if (!confirm)
+            bool pending = _ballots.TryGetValue(playerId, out long serial) &&
+                Room?.State == Room.Types.State.Running && _pending?.CmdId == CmdIds.VoteC2S;
+            if (!pending || (sn != 0 && sn != serial) || (!confirm && !Room.VoteIds.Contains(selected)))
             {
-                if (valid && Room.VoteIds.Contains(selected)) _votes[playerId] = selected;
-                await _sink.SendAckAsync(CmdIds.VoteSelectS2C,upSn,new VoteSelectS2C
-                    { PlayerId = playerId, SelectId = valid ? _votes[playerId] : 0 });
+                PredictActionS2C retry = null;
+                if (pending)
+                {
+                    var options = new VoteC2S();
+                    options.VoteIds.AddRange(Room.VoteIds);
+                    retry = BuildPrompt(CmdIds.VoteC2S, playerId, serial, options);
+                }
+                if (confirm)
+                    await _sink.RetryActionAsync(CmdIds.VoteS2C, upSn, new VoteS2C { PlayerId = playerId }, retry);
+                else
+                    await _sink.RetryActionAsync(CmdIds.VoteSelectS2C, upSn, new VoteSelectS2C { PlayerId = playerId }, retry);
                 return;
             }
-            await _sink.SendAckAsync(CmdIds.VoteS2C,upSn,new VoteS2C
-                { PlayerId = playerId, SelectId = valid ? _votes[playerId] : 0 });
-            if (!valid) return;
+            if (!confirm)
+            {
+                _manualVotes.Add(playerId);
+                _votes[playerId] = selected;
+                await _sink.SendAckAsync(CmdIds.VoteSelectS2C, upSn, new VoteSelectS2C
+                    { PlayerId = playerId, SelectId = selected });
+                return;
+            }
+            await _sink.SendAckAsync(CmdIds.VoteS2C, upSn, new VoteS2C
+                { PlayerId = playerId, SelectId = _votes[playerId] });
             _ballots.Remove(playerId);
             if (_ballots.Count != 0) return;
             // Most human votes wins. Break ties in seat order; bots follow that result.
@@ -510,6 +526,7 @@ public sealed partial class GameRoom
     private readonly HashSet<long> _retiredSpirits = new();
     private readonly List<int> _spiritSlots = new(3);
     private readonly Queue<long> _missionRecipients = new();
+    private readonly HashSet<long> _manualVotes = new();
     private readonly Dictionary<long, int> _votes = new();
     private readonly Dictionary<long, long> _ballots = new();
     private int _roundMissionRelicTier;
@@ -523,6 +540,7 @@ public sealed partial class GameRoom
         _missionRecipients.Clear();
         _votes.Clear();
         _ballots.Clear();
+        _manualVotes.Clear();
         _roundMissionRelicTier = 0;
         _roundRelicRewards.Clear();
         _blueSoulAttacker = 0;
