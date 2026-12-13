@@ -2409,10 +2409,7 @@ public sealed partial class GameRoom
                 // 人类玩家作为攻方时，无论手里是否有可用战斗牌，始终推送 5035 BattleUseCardC2S，
                 // 让客户端正常显示出牌确认面板与「攻击/确定」按钮（5037 在 3.3.0 客户端会自动掷骰，没有按钮！）
                 var playable = GetPlayableBattleCardsLocked(curAtk, isAttacker: true, atkRole.Cost);
-                long sn = NextSn();
-                _battle.AttackerCardActionSn = sn;
-                _pending = new PendingAction { Sn = sn, CmdId = CmdIds.BattleUseCardC2S, PlayerId = curAtk.Id };
-                await PushPredictActionLockedAsync(CmdIds.BattleUseCardC2S, curAtk.Id, sn, new BattleUseCardC2S());
+                await PromptHumanBattleCardLockedAsync(curAtk.Id, isAttacker: true);
                 Console.WriteLine($"[Fight] 等待攻方 {curAtk.Nick} 确认战斗出牌/点击攻击 (可用 {playable.Count} 张, 剩余费用 {atkRole.Cost})");
             }
             else
@@ -2440,10 +2437,7 @@ public sealed partial class GameRoom
             {
                 // 人类玩家作为守方时，同样始终推送 5035 让玩家确认准备/选择防御战斗牌
                 var playable = GetPlayableBattleCardsLocked(curDef, isAttacker: false, defRole.Cost);
-                long sn = NextSn();
-                _battle.DefenderCardActionSn = sn;
-                _pending = new PendingAction { Sn = sn, CmdId = CmdIds.BattleUseCardC2S, PlayerId = curDef.Id };
-                await PushPredictActionLockedAsync(CmdIds.BattleUseCardC2S, curDef.Id, sn, new BattleUseCardC2S());
+                await PromptHumanBattleCardLockedAsync(curDef.Id, isAttacker: false);
                 Console.WriteLine($"[Fight] 等待守方 {curDef.Nick} 确认防守出牌 (可用 {playable.Count} 张, 剩余费用 {defRole.Cost})");
             }
             else
@@ -2807,7 +2801,7 @@ public sealed partial class GameRoom
                 {
                     PlayerId = playerId,
                     CardId = 0,
-                    NoCard = true
+                    NoCard = false
                 });
                 await _sink.SendPushAsync(CmdIds.BattleS2C, new BattleS2C { Battle = _battle.Proto });
                 Console.WriteLine($"[Fight] {player.Nick}({(isAttacker ? "攻" : "守")}) 结束战斗出牌");
@@ -2837,27 +2831,7 @@ public sealed partial class GameRoom
                     CardId = -1,
                     NoCard = false
                 });
-                var retryPlayable = GetPlayableBattleCardsLocked(player, isAttacker, role.Cost);
-                if (retryPlayable.Count > 0)
-                {
-                    long nextSn = NextSn();
-                    if (isAttacker) _battle.AttackerCardActionSn = nextSn;
-                    else _battle.DefenderCardActionSn = nextSn;
-                    _pending = new PendingAction { Sn = nextSn, CmdId = CmdIds.BattleUseCardC2S, PlayerId = playerId };
-                    await PushPredictActionLockedAsync(CmdIds.BattleUseCardC2S, playerId, nextSn, new BattleUseCardC2S());
-                }
-                else
-                {
-                    if (isAttacker) _battle.AttackerCardFinished = true;
-                    else _battle.DefenderCardFinished = true;
-                    _battle.Proto.CardUseState[playerId] = true;
-                    await _sink.SendPushAsync(CmdIds.BattleUseCardS2C, new BattleUseCardS2C { PlayerId = playerId, CardId = 0, NoCard = true });
-                    await _sink.SendPushAsync(CmdIds.BattleS2C, new BattleS2C { Battle = _battle.Proto });
-                    if (_battle.AttackerCardFinished && _battle.DefenderCardFinished)
-                    {
-                        TryScheduleAdvanceToAttackDiceLocked(battleId, 40);
-                    }
-                }
+                await PromptHumanBattleCardLockedAsync(playerId, isAttacker);
                 return;
             }
 
@@ -2878,78 +2852,19 @@ public sealed partial class GameRoom
             attrEffects.AddRange(extraEffects);
             await PushHeroAttrsLockedAsync(playerId, CauseOrigin.Types.source.Card, playedCardId, attrEffects);
 
-            // 4. 客户端 RPCMsgManager._OnPushRPCMsg 严格按 FIFO 串行消费：
-            //    ACK 的 OnFinishedOnly (清 useBattleCardSn 并释放旧卡) 必然在下一条 5035 之前完成，直接同步推送下一轮 5035 消除连出卡顿！
-            var morePlayable = GetPlayableBattleCardsLocked(player, isAttacker, role.Cost);
-            if (morePlayable.Count > 0)
-            {
-                long nextSn = NextSn();
-                if (isAttacker) _battle.AttackerCardActionSn = nextSn;
-                else _battle.DefenderCardActionSn = nextSn;
-                _pending = new PendingAction { Sn = nextSn, CmdId = CmdIds.BattleUseCardC2S, PlayerId = playerId };
-                await PushPredictActionLockedAsync(CmdIds.BattleUseCardC2S, playerId, nextSn, new BattleUseCardC2S());
-            }
-            else
-            {
-                if (isAttacker) _battle.AttackerCardFinished = true;
-                else _battle.DefenderCardFinished = true;
-                _battle.Proto.CardUseState[playerId] = true;
-
-                await _sink.SendPushAsync(CmdIds.BattleUseCardS2C, new BattleUseCardS2C
-                {
-                    PlayerId = playerId,
-                    CardId = 0,
-                    NoCard = true
-                });
-                await _sink.SendPushAsync(CmdIds.BattleS2C, new BattleS2C { Battle = _battle.Proto });
-
-                if (_battle.AttackerCardFinished && _battle.DefenderCardFinished)
-                {
-                    TryScheduleAdvanceToAttackDiceLocked(battleId, 40);
-                }
-            }
+            await PromptHumanBattleCardLockedAsync(playerId, isAttacker);
         }
         finally { _gate.Release(); }
     }
 
-    private async Task PushNextBattleUseCardActionAsync(long battleId, long playerId, bool isAttacker)
+    // 官服即使剩余费用为 0 也会再发 5035。真人用 CardUid = 0 确认后才能进入自动掷骰阶段。
+    private Task PromptHumanBattleCardLockedAsync(long playerId, bool isAttacker)
     {
-        await _gate.WaitAsync();
-        try
-        {
-            if (_battle == null || _battle.Proto.BattleId != battleId || _battle.DicePhaseStarted || Room == null || Room.State != Room.Types.State.Running)
-                return;
-
-            bool finished = isAttacker ? _battle.AttackerCardFinished : _battle.DefenderCardFinished;
-            if (finished) return;
-
-            var player = isAttacker ? _battle.AttackerPlayer : _battle.DefenderPlayer;
-            var role = isAttacker ? _battle.Proto.Attacker : _battle.Proto.Defender;
-            if (player.Id != playerId) return;
-
-            var playable = GetPlayableBattleCardsLocked(player, isAttacker, role.Cost);
-            if (playable.Count > 0)
-            {
-                long nextSn = NextSn();
-                if (isAttacker) _battle.AttackerCardActionSn = nextSn;
-                else _battle.DefenderCardActionSn = nextSn;
-                _pending = new PendingAction { Sn = nextSn, CmdId = CmdIds.BattleUseCardC2S, PlayerId = playerId };
-                await PushPredictActionLockedAsync(CmdIds.BattleUseCardC2S, playerId, nextSn, new BattleUseCardC2S());
-            }
-            else
-            {
-                if (isAttacker) _battle.AttackerCardFinished = true;
-                else _battle.DefenderCardFinished = true;
-                _battle.Proto.CardUseState[playerId] = true;
-                await _sink.SendPushAsync(CmdIds.BattleUseCardS2C, new BattleUseCardS2C { PlayerId = playerId, CardId = 0, NoCard = true });
-                await _sink.SendPushAsync(CmdIds.BattleS2C, new BattleS2C { Battle = _battle.Proto });
-                if (_battle.AttackerCardFinished && _battle.DefenderCardFinished)
-                {
-                    TryScheduleAdvanceToAttackDiceLocked(battleId, 350);
-                }
-            }
-        }
-        finally { _gate.Release(); }
+        long sn = NextSn();
+        if (isAttacker) _battle.AttackerCardActionSn = sn;
+        else _battle.DefenderCardActionSn = sn;
+        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.BattleUseCardC2S, PlayerId = playerId };
+        return PushPredictActionLockedAsync(CmdIds.BattleUseCardC2S, playerId, sn, new BattleUseCardC2S());
     }
 
     public Task HandleBattleThrowDiceAsync(long upSn, BattleThrowDiceC2S req, long playerId)

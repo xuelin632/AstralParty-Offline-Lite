@@ -1,8 +1,12 @@
 # Astral Party Offline Lite
 
-[下载 1.1.1 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.1-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.2 局域网联机测试版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.2-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest/download/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.2 联机测试版 · 战斗出牌确认
+
+修复打出最后一张可用战斗牌后自动进攻的问题。即使剩余费用为 0，攻方仍需点击攻击，守方仍需确认。费用不足时可以重新选牌或手动结束出牌。联机时请房主和其他玩家一起更新。
 
 ## 1.1.1 联机测试版 · 效果牌特效修复
 

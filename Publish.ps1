@@ -97,7 +97,7 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.1';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.2';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

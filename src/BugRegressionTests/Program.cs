@@ -20,6 +20,12 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("Attack waits after last card with spare cost", () => CombatConfirmation(true, 3, 1)),
+            ("Attack waits after spending all cost", () => CombatConfirmation(true, 1, 1)),
+            ("Defense waits after spending all cost", () => CombatConfirmation(false, 1, 1)),
+            ("Multiple battle cards then confirm", () => CombatConfirmation(true, 2, 2)),
+            ("Unaffordable battle card keeps prompt", () => CombatConfirmation(true, 0, 1, invalid: true)),
+            ("Both humans must confirm battle cards", () => CombatConfirmation(true, 3, 1, duel: true)),
             ("Effect card presentation 21001", () => CardPresentation(21001)),
             ("Effect card presentation 21012", () => CardPresentation(21012)),
             ("Effect card presentation 21013", () => CardPresentation(21013)),
