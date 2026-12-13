@@ -39,7 +39,7 @@ public sealed partial class GameRoom
 
     private async Task<bool> TryContinueMovementEncountersLockedAsync(Player player)
     {
-        if (!IsPveRoom || player?.Hero == null || player.Hero.Hp <= 0
+        if (player?.Hero == null || player.Hero.Hp <= 0
             || player.Id != _movementEncounterPlayerId || player.Hero.NodeId != _movementEncounterNodeId)
         {
             ClearMovementEncountersLocked();
@@ -50,7 +50,7 @@ public sealed partial class GameRoom
         {
             var monster = GetActor(_movementEncounterQueue.Dequeue());
             if (monster?.Hero == null || monster.Hero.Hp <= 0 || monster.Hero.NodeId != _movementEncounterNodeId
-                || SkipBranchEncounter(monster) || IsAlanaIronMaidenActiveLocked(monster))
+                || (IsPveRoom && SkipBranchEncounter(monster)) || IsAlanaIronMaidenActiveLocked(monster))
                 continue;
 
             await TriggerEncounterLockedAsync(player, monster);

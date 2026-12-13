@@ -20,6 +20,46 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("PVE restock threshold", RestockThreshold),
+            ("PVE pull threshold", PullBoundary),
+            ("PVP abyss stop", AbyssEntry),
+            ("PVE skill rules 101", () => SkillRule(101, false)),
+            ("PVE skill rules 107", () => SkillRule(107, false)),
+            ("PVE skill rules 108", () => SkillRule(108, false)),
+            ("PVE skill rules 109", () => SkillRule(109, false)),
+            ("PVE skill rules 111", () => SkillRule(111, false)),
+            ("PVE skill rules 112", () => SkillRule(112, false)),
+            ("PVE skill rules 113", () => SkillRule(113, false)),
+            ("PVE skill rules 114", () => SkillRule(114, false)),
+            ("PVE skill rules 115", () => SkillRule(115, false)),
+            ("PVE skill rules 118", () => SkillRule(118, false)),
+            ("PVE skill rules 119", () => SkillRule(119, false)),
+            ("PVE skill rules 120", () => SkillRule(120, false)),
+            ("PVE skill rules 121", () => SkillRule(121, false)),
+            ("PVE skill rules 122", () => SkillRule(122, false)),
+            ("PVE skill rules 123", () => SkillRule(123, false)),
+            ("PVE skill rules 124", () => SkillRule(124, false)),
+            ("PVE skill rules 125", () => SkillRule(125, false)),
+            ("PVE skill rules 127", () => SkillRule(127, false)),
+            ("PVE skill rules 130", () => SkillRule(130, false)),
+            ("PVE skill rules 303", () => SkillRule(303, false)),
+            ("PVE skill rules 306", () => SkillRule(306, false)),
+            ("PVE skill rules 307", () => SkillRule(307, false)),
+            ("PVE skill rules 308", () => SkillRule(308, false)),
+            ("PVP skill rules 109", () => SkillRule(109, true)),
+            ("PVP skill rules 111", () => SkillRule(111, true)),
+            ("PVP skill rules 114", () => SkillRule(114, true)),
+            ("PVP skill rules 120", () => SkillRule(120, true)),
+            ("PVP skill rules 123", () => SkillRule(123, true)),
+            ("PVP skill rules 124", () => SkillRule(124, true)),
+            ("PVP skill rules 125", () => SkillRule(125, true)),
+            ("PVP skill rules 126", () => SkillRule(126, true)),
+            ("PVP skill rules 128", () => SkillRule(128, true)),
+            ("PVP skill rules 129", () => SkillRule(129, true)),
+            ("PVP skill rules 301", () => SkillRule(301, true)),
+            ("PVP skill rules 304", () => SkillRule(304, true)),
+            ("PVP skill rules 305", () => SkillRule(305, true)),
+            ("PVP skill rules 306", () => SkillRule(306, true)),
             ("LAN interaction pirate", () => CheckInteraction("pirate")),
             ("LAN interaction pass", () => CheckInteraction("pass")),
             ("LAN interaction stop", () => CheckInteraction("stop")),
@@ -1437,6 +1477,8 @@ internal static partial class Program
             Set(f.Game, "_pending", Activator.CreateInstance(typeof(GameRoom).GetNestedType("PendingAction", PrivateInstance)!)!);
             var pend = Get<object>(f.Game, "_pending");
             Set(pend, "Context", f.First);
+            Set(pend, "CmdId", CmdIds.AskBattleC2S);
+            Set(pend, "PlayerId", f.Player.Id);
             await f.Game.HandleAskBattleAsync(500L, new AskBattleC2S { AskPlayerId = f.First.Id, IsBattle = false }, f.Player.Id);
             Require(Get<object>(f.Game, "_battle") != null, "HandleAskBattleAsync must force battle for 307 vs 3071402.");
             var bProto = Get<Battle>(Get<object>(f.Game, "_battle"), "Proto");
@@ -1455,6 +1497,8 @@ internal static partial class Program
             Require(f.First.Hero.Hp == hpBefore - 3, $"30702 should deal 3x1=3 damage (before={hpBefore}, after={f.First.Hero.Hp}).");
             Require(f.Player.Hero.Buffs.Values.Any(b => b.BuffId == 3071301 && b.Progress == 2),
                 "30702 should increase 3071301 stacks from 1 to 2.");
+            Require(PendingCommand(f.Game) == CmdIds.AskBattleC2S, "Hiro should receive the challenge step.");
+            await f.Decline();
             Require(Get<object>(f.Game, "_battle") != null, "30702 against surviving 3071402 monster should start remote battle.");
 
             // 远程挑战结束存活后返回掷骰前出牌阶段（不切回合）

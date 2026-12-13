@@ -103,6 +103,12 @@ public sealed partial class GameRoom
         int ori = _actorSalaryStacks.GetValueOrDefault(p.Id);
         int next = Math.Max(0, ori + delta);
         _actorSalaryStacks[p.Id] = next;
+        p.Hero.SalaryNum = next;
+        if (IsPveRoom && p.Hero.HeroId == 118 && next / 6 != ori / 6)
+        {
+            int gain = next / 6 - ori / 6;
+            AdjustHeroStats(p, gain, gain, effects);
+        }
         effects.Add(new HeroAttrEffect
         {
             PlayerId = p.Id,

@@ -298,6 +298,7 @@ public sealed partial class GameRoom
             if (Room != null && Room.State == Room.Types.State.Running && player?.Hero != null)
             {
                 int limit = _configs.GetHandCardLimit(Room.MapType);
+                var discardedBattle = player.Hero.Cards.Where(IsCombatCard).Select(c => c.UniqueId).ToHashSet();
                 var uids = new HashSet<int>(req.CardUniqueIds);
                 var removed = new List<int>();
                 for (int i = player.Hero.Cards.Count - 1; i >= 0; i--)
@@ -317,10 +318,10 @@ public sealed partial class GameRoom
                 }
                 resp.CardUniqueIds.AddRange(removed);
                 await _sink.SendAckAsync(CmdIds.AbandonCardS2C, upSn, resp);
-                await PushHeroAttrsLockedAsync(playerId, CauseOrigin.Types.source.Unknown, 0, new[]
-                {
-                    BuildCardChangeEffect(playerId, player.Hero)
-                });
+                var effects = new List<HeroAttrEffect> { BuildCardChangeEffect(playerId, player.Hero) };
+                int coins = removed.Count(discardedBattle.Contains);
+                if (player.Hero.HeroId == 108 && coins > 0) AddEdgeGold(player, coins, effects);
+                await PushHeroAttrsLockedAsync(playerId, CauseOrigin.Types.source.Unknown, 0, effects);
                 Console.WriteLine($"[AbandonCard] {player.Nick} 弃牌完成 ({removed.Count} 张)，当前手牌 {player.Hero.Cards.Count}/{limit}");
                 nextAction = _afterAbandonCallback;
                 _afterAbandonCallback = null;
@@ -436,7 +437,10 @@ public sealed partial class GameRoom
                 return true;
 
             case 20027: // 符卡-福：回复 2 血 + 本回合自身出牌数 +1
-                applyHeal(th != null && th.TeamId == hero.TeamId ? targetPlayer : caster, 2);
+                var blessed = th != null && th.TeamId == hero.TeamId ? targetPlayer : caster;
+                applyHeal(blessed, 2);
+                if (IsPveRoom && hero.HeroId == 123 && blessed.Hero.HeroId == 113)
+                    ChangeFocus(blessed, 1, effects);
                 GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
                 return true;
 
@@ -452,7 +456,10 @@ public sealed partial class GameRoom
             case 20031: // 活体书页 (PVE)：2 伤害 + 1 层标记，标记 >= 3 时本回合出牌数 +1
                 if (targetPlayer != null && targetPlayer.Id != caster.Id)
                 {
-                    applyDamage(targetPlayer, 2);
+                    bool grows = hero.HeroId == 121 && req.CardId == 20031 && IsPveRoom;
+                    int bonus = grows ? Layers(caster, 1211201) : 0;
+                    applyDamage(targetPlayer, 2 + bonus);
+                    if (grows) PutHeroStatus(caster, 1211201, 12112, bonus + 1, 0, effects);
                     int marks = AddMarkStacksLocked(targetPlayer, 1, effects);
                     if (req.CardId == 20031 && marks >= 3)
                     {

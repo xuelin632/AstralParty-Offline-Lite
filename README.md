@@ -1,8 +1,16 @@
 # Astral Party Offline Lite
 
-[下载 1.1.7 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.7-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.8 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.8-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.8 · 角色技能与联机选择修复
+
+- Z3000 拉回存活的目标后，满足突破条件时可以选择是否挑战。墨影可以传送到选中的影子。希罗标记后的询战会保留，标记目标仍须开战。
+- 修复星光累计、书页成长、姐妹联动、骰点发牌、溢出治疗、实体商店优惠及远程战斗返回流程。米米弃战斗牌可获得星币，合作模式累计摸够 25 张牌会结算筹码。
+- 修复冲锋、魔渊、粉丝计数、易伤到期回血、降神夺币及移动奖励等效果。对战中摩西的弱化限制进攻和防御骰，真梦梓按施法前手牌数判定额外伤害。
+- 选牌不完整、目标阵营或距离不符、落点无效时，相关技能拒绝错误请求并保留操作机会。艾玛的发现选牌可在无效输入后重选。
+- 联机请全员更新至同一版本，在新目录中完整解压后运行 Lan.cmd。单机运行 Play.cmd。
 
 ## 1.1.7 · 路过停留、芬妮技能与联机修复
 

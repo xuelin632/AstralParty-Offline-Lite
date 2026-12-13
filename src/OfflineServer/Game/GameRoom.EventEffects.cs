@@ -92,7 +92,17 @@ public sealed partial class GameRoom
         bool isCounter, bool willCounter, List<HeroAttrEffect> effects)
     {
         ConsumeRedHeatLocked(attacker, effects);
-        if (!IsPveRoom) return;
+        if (!IsPveRoom)
+        {
+            if (dodged && defender.Hero.HeroId == 125)
+                PutHeroStatus(defender, 1251102, 12511, 1, 0, effects);
+            if (!willCounter)
+            {
+                RemoveBuffByIdLocked(attacker, 1250101, effects);
+                RemoveBuffByIdLocked(defender, 1250101, effects);
+            }
+            return;
+        }
         if (dodged && defender.Hero.HeroId == 125 && defender.Hero.Hp > 0)
             ChangePrecisionLocked(defender, 1, effects);
         if (isCounter && attacker.Hero.HeroId == 125 && attacker.Hero.Hp > 0)
@@ -276,15 +286,20 @@ public sealed partial class GameRoom
     private void ClearDescentLocked(Player caster, List<HeroAttrEffect> effects)
     {
         if (!_descentTargets.Remove(caster.Id, out long targetId)) return;
-        if (!_descentTargets.ContainsValue(targetId)) RemoveBuffByIdLocked(GetActor(targetId), 1240202, effects);
+        if (!_descentTargets.ContainsValue(targetId)) RemoveBuffByIdLocked(GetActor(targetId), IsPveRoom ? 1240202 : 1240102, effects);
     }
 
     private void GainFoxlightLocked(Player attacker, int cost, List<HeroAttrEffect> effects)
     {
-        if (!IsPveRoom || cost < 2 || IsMonsterActor(attacker)) return;
+        if (cost < 2 || IsMonsterActor(attacker)) return;
         foreach (var p in Room.Players.Where(p => p.Hero?.HeroId == 124 && p.Hero.Hp > 0))
         {
             if (attacker.Id != p.Id && _descentTargets.GetValueOrDefault(p.Id) != attacker.Id) continue;
+            if (!IsPveRoom)
+            {
+                PutHeroStatus(p, 1241101, 12411, Layers(p, 1241101) + 1, 0, effects);
+                continue;
+            }
             var b = p.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == 1241201)
                 ?? CreateBuff(1241201, 0, 0, buff_source.Types.source.Skill, 12412);
             b.Progress++;

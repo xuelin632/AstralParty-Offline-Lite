@@ -39,7 +39,17 @@ public sealed partial class GameRoom
 
     private void StartFirewall(Player p, List<HeroAttrEffect> effects)
     {
-        if (!IsPveRoom || p.Hero.HeroId != 120 || p.Hero.Hp <= 0 ||
+        if (!IsPveRoom)
+        {
+            if (p.Hero.HeroId == 120 && p.Hero.Hp > 0 && !SkillEnemies(p).Any(x =>
+                _board.GetDistance(p.Hero.NodeId, x.Hero.NodeId) <= 3))
+            {
+                GiveRoundStats(p, 1, 1, effects);
+                DealCombatCard(p, effects);
+            }
+            return;
+        }
+        if (p.Hero.HeroId != 120 || p.Hero.Hp <= 0 ||
             Room.Monsters.Any(m => m.Hero?.Hp > 0 && _board.GetDistance(p.Hero.NodeId, m.Hero.NodeId) <= 2)) return;
         int id = HasHeroBreak(p, 12001) ? 1201302 : 1201202;
         if (Layers(p, id) > 0) return;
@@ -185,6 +195,11 @@ public sealed partial class GameRoom
 
     private void EnterAbyss(Player monster, List<HeroAttrEffect> effects)
     {
+        if (!IsPveRoom)
+        {
+            ApplyAbyssEntry(monster, false, effects);
+            return;
+        }
         if (monster.Hero.Hp <= 0 || !HasAbyssAt(monster.Hero.NodeId, 12922) || Layers(monster, 1290201) > 0) return;
         int mod = _turnMoveBonus.GetValueOrDefault(monster.Id) - 2;
         _turnMoveBonus[monster.Id] = mod;
@@ -223,7 +238,7 @@ public sealed partial class GameRoom
     {
         foreach (var (node, list) in _landTraps.ToArray())
         {
-            var remove = list.Where(t => t.SummonId == 12922 && t.OwnerId == owner).ToList();
+            var remove = list.Where(t => (t.SummonId is 12921 or 12922) && t.OwnerId == owner).ToList();
             if (remove.Count == 0) continue;
             foreach (var t in remove)
             {
@@ -236,15 +251,15 @@ public sealed partial class GameRoom
 
     private void ActivateTentacles(Player p, int center, int radius, List<HeroAttrEffect> effects, List<Player> killed)
     {
-        foreach (int node in _landTraps.Keys.Where(id => HasAbyssAt(id, 12912) && _board.GetDistance(id, center) <= radius).ToArray())
+        foreach (int node in _landTraps.Keys.Where(id => HasAbyssAt(id, IsPveRoom ? 12912 : 12911) && _board.GetDistance(id, center) <= radius).ToArray())
         {
-            foreach (var m in Room.Monsters.Where(m => m.Hero?.Hp > 0 && _board.GetDistance(node, m.Hero.NodeId) <= 2).ToArray())
+            foreach (var m in SkillEnemies(p).Where(m => _board.GetDistance(node, m.Hero.NodeId) <= (IsPveRoom ? 2 : 1)).ToArray())
             {
                 bool slowed = _turnMoveBonus.GetValueOrDefault(m.Id) < 0 || RoarPenalty(m) > 0;
                 int bonus = GetNewRelicAllDamageBonusLocked(p, m, true);
                 // Summon hits mark only slowed monsters. Direct hits are handled separately.
                 ApplyHero307SkillDamageHitLocked(p, m, 1, bonus, effects, killed, isTentacle: true);
-                if (slowed && m.Hero.Hp > 0)
+                if (IsPveRoom && slowed && m.Hero.Hp > 0)
                     PutHeroStatus(m, 1291202, 12912, Layers(m, 1291202) + 1, 1, effects, buff_source.Types.source.Summon);
             }
         }
@@ -252,29 +267,32 @@ public sealed partial class GameRoom
 
     private async Task CastAbyssAsync(Player p, int center, List<HeroAttrEffect> effects, List<Player> killed)
     {
-        var nodes = _board.Nodes.Keys.Where(id => _board.GetDistance(center, id) <= 2).ToArray();
+        int radius = IsPveRoom ? 2 : 1;
+        int zone = IsPveRoom ? 12922 : 12921;
+        int tentacle = IsPveRoom ? 12912 : 12911;
+        var nodes = _board.Nodes.Keys.Where(id => _board.GetDistance(center, id) <= radius).ToArray();
         var select = new SelectLandS2C { PlayerId = p.Id };
         select.NodeIds.AddRange(nodes);
         effects.Add(new HeroAttrEffect { PlayerId = p.Id, SelectLand = select });
         foreach (int node in nodes)
         {
-            if (!_landTraps.TryGetValue(node, out var items) || !items.Any(t => t.SummonId == 12922 && t.OwnerId == p.Id))
-                await PlaceLandTrapLockedAsync(node, 12922, p.Id);
+            if (!_landTraps.TryGetValue(node, out var items) || !items.Any(t => t.SummonId == zone && t.OwnerId == p.Id))
+                await PlaceLandTrapLockedAsync(node, zone, p.Id);
         }
-        foreach (var m in Room.Monsters.Where(m => m.Hero?.Hp > 0 && nodes.Contains(m.Hero.NodeId)))
+        foreach (var m in SkillEnemies(p).Where(m => nodes.Contains(m.Hero.NodeId)))
             EnterAbyss(m, effects);
-        if (!HasAbyssAt(center, 12912)) await PlaceLandTrapLockedAsync(center, 12912, p.Id);
-        ActivateTentacles(p, center, 2, effects, killed);
+        if (!HasAbyssAt(center, tentacle)) await PlaceLandTrapLockedAsync(center, tentacle, p.Id);
+        ActivateTentacles(p, center, radius, effects, killed);
     }
 
     private async Task FinishAbyssTurnAsync(Player p)
     {
         int center = p.Hero.NodeId;
-        if (!HasAbyssAt(center, 12912)) await PlaceLandTrapLockedAsync(center, 12912, p.Id);
+        if (IsPveRoom && !HasAbyssAt(center, 12912)) await PlaceLandTrapLockedAsync(center, 12912, p.Id);
         var effects = new List<HeroAttrEffect>();
         var killed = new List<Player>();
-        ActivateTentacles(p, center, 3, effects, killed);
-        if (effects.Count != 0) await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Skill, 12912, effects);
+        ActivateTentacles(p, center, IsPveRoom ? 3 : 2, effects, killed);
+        if (effects.Count != 0) await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Skill, IsPveRoom ? 12912 : 12911, effects);
         foreach (var m in killed) await OnMonsterKilledInPveLockedAsync(p, m);
     }
 }

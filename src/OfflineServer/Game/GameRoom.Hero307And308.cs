@@ -500,11 +500,7 @@ public sealed partial class GameRoom
                     return t;
                 }
             }
-            foreach (long tid in req.TargetIds)
-            {
-                var t = GetActor(tid);
-                if (IsValidEnemy(t)) return t;
-            }
+            return null;
         }
 
         IEnumerable<Player> pool = IsPveRoom
@@ -625,24 +621,6 @@ public sealed partial class GameRoom
     }
 
     /// <summary>
-    /// 307 PVE 主动技 30702 远程挑战启动辅助：标记战后返回出牌/掷骰阶段，并在推送 AskBattleS2C 后开战。
-    /// </summary>
-    private async Task StartHero307RemoteBattleLockedAsync(Player caster, Player targetMonster)
-    {
-        if (Room == null || caster?.Hero == null || targetMonster?.Hero == null) return;
-        if (caster.Hero.Hp <= 0 || targetMonster.Hero.Hp <= 0) return;
-
-        _returnToPreMovePhaseAfterRemoteBattle = true;
-        await _sink.SendPushAsync(CmdIds.AskBattleS2C, new AskBattleS2C
-        {
-            PlayerId = caster.Id,
-            AskPlayerId = targetMonster.Id,
-            IsBattle = true
-        });
-        await StartFightLockedAsync(caster, targetMonster, isFightBack: false, allowCounter: true);
-    }
-
-    /// <summary>
     /// 战斗结束后检查是否属于 307 远程挑战，若是则返回掷骰前的出牌/移动阶段（不跳过本回合移动）。
     /// 返回 true 表示已接管后续流程。
     /// </summary>
@@ -753,21 +731,30 @@ public sealed partial class GameRoom
             var ctx = _pending?.CmdId == CmdHeroDiscoverCardC2S
                 ? _pending.Context as PendingEmaDiscoverContext
                 : null;
-            _pending = null;
-
-            var caster = GetPlayer(ctx?.CasterId ?? playerId) ?? GetPlayer(playerId);
-            if (caster?.Hero == null)
+            var caster = GetPlayer(playerId);
+            var target = ctx == null ? null : GetPlayer(ctx.TargetPlayerId);
+            if (ctx == null || ctx.CasterId != playerId || _pending.PlayerId != playerId ||
+                caster?.Hero == null || target?.Hero == null || ctx.CandidateCardIds.Count == 0)
             {
-                await _sink.SendAckAsync(CmdHeroDiscoverCardS2C, upSn, null);
+                await _sink.RetryActionAsync(CmdIds.SelectCardS2C, upSn, new SelectCardS2C());
                 return;
             }
-
-            var target = GetPlayer(ctx?.TargetPlayerId ?? caster.Id) ?? caster;
-            int skillId = ctx?.SkillId ?? (IsPveRoom ? SkillEmaPveActive : SkillEmaPvpActive);
-            var candidates = ctx?.CandidateCardIds ?? PickEmaDiscoverCandidatesLocked(3);
-
+            int skillId = ctx.SkillId;
+            var candidates = ctx.CandidateCardIds;
             int chosenCardId = upSn == 0 ? PickBotBestDiscoverCardLocked(target, candidates)
                 : DecodeSelectedDiscoverCardId(payload, candidates);
+            if (!candidates.Contains(chosenCardId))
+            {
+                var retry = new PredictActionS2C { RoomRound = Room.Round };
+                retry.Actions.Add(new party.model.Action
+                {
+                    Id = CmdHeroDiscoverCardC2S, PlayerId = playerId, Sn = _pending.Sn,
+                    Data = ByteString.CopyFrom(EncodeDiscoverCardActionBytes(candidates, target.Id, skillId))
+                });
+                await _sink.RetryActionAsync(CmdIds.SelectCardS2C, upSn, new SelectCardS2C(), retry);
+                return;
+            }
+            _pending = null;
 
             // 先回传 SelectCardS2C(5404) 成功确认包（双 DLL 兼容：12.08 新 DLL 走原生 SelectCardS2C，旧 DLL 走 wire 编码）
             await _sink.SendAckAsync(CmdIds.SelectCardS2C, upSn, BuildSelectCardS2CMessage(caster.Id, chosenCardId));
@@ -1167,8 +1154,9 @@ public sealed partial class GameRoom
     private static int DecodeSelectedDiscoverCardId(byte[] payload, List<int> candidates)
     {
         int fallback = candidates != null && candidates.Count > 0 ? candidates[0] : 0;
-        if (payload == null || payload.Length == 0 || candidates == null || candidates.Count == 0)
-            return fallback;
+        if (payload == null || candidates == null || candidates.Count == 0) return 0;
+        // An encoded zero index is an empty protobuf message.
+        if (payload.Length == 0) return fallback;
 
         try
         {
@@ -1204,7 +1192,8 @@ public sealed partial class GameRoom
                     {
                         return candidates[rawVal];
                     }
-                    if (candidates.Contains(rawVal))
+                    if (rawVal < 0) return 0;
+                if (candidates.Contains(rawVal))
                     {
                         return rawVal;
                     }
@@ -1217,10 +1206,10 @@ public sealed partial class GameRoom
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[Skill/5403] 解析客户端选牌包异常，回退第一张候选牌: {ex.Message}");
+            Console.WriteLine($"[Skill/5403] 解析客户端选牌包异常，保留待选项: {ex.Message}");
         }
 
-        return fallback;
+        return 0;
     }
 
     private async Task SendRoomHeroCardsIfHumanLockedAsync(Player player)

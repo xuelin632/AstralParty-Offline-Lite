@@ -52,11 +52,18 @@ public sealed partial class GameRoom
         foreach (var id in effects.Where(e => e?.Card != null).Select(e => e.PlayerId).Distinct().ToArray())
         {
             var p = GetPlayer(id);
-            if (!HasRelic(p, 50027) && !HasRelic(p, 50056)) continue;
+            bool stock = IsPveRoom && p?.Hero?.HeroId == 108 && HasHeroBreak(p, 10801);
+            if (!stock && !HasRelic(p, 50027) && !HasRelic(p, 50056)) continue;
             var hand = p.Hero.Cards.Select(c => c.UniqueId).ToHashSet();
             int gained = _knownHands.TryGetValue(id, out var before) ? hand.Count(uid => !before.Contains(uid)) : hand.Count;
             _knownHands[id] = hand;
             if (gained <= 0 || p.Hero.Hp <= 0) continue;
+            if (stock)
+            {
+                int total = Layers(p, 1081201) + gained;
+                PutHeroStatus(p, 1081201, 10812, total % 25, 0, effects);
+                for (int j = 25; j <= total; j += 25) _stockRewards.Enqueue(p);
+            }
             if (HasRelic(p, 50027)) AddCureStacksLocked(p, gained, effects);
             if (HasRelic(p, 50056)) HealWithOverflowLocked(p, gained, effects);
         }

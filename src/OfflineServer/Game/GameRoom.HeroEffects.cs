@@ -119,25 +119,37 @@ public sealed partial class GameRoom
     // 3041201 persists through a conversion, including at zero stacks. Capped heals still count.
     private void GainWarmth(Player p, List<HeroAttrEffect> effects)
     {
-        if (!IsPveRoom || p?.Hero?.HeroId != 304 || p.Hero.Hp <= 0) return;
-        int count = Layers(p, 3041201);
+        if (p?.Hero?.HeroId != 304 || p.Hero.Hp <= 0) return;
+        int id = IsPveRoom ? 3041201 : 3041101;
+        int count = Layers(p, id);
         if (count >= 5) return;
-        PutHeroStatus(p, 3041201, 30412, count + 1, 0, effects);
+        PutHeroStatus(p, id, id / 100, count + 1, 0, effects);
         AdjustHeroStats(p, 0, 1, effects);
     }
 
     private void OnHealingLocked(List<HeroAttrEffect> changes, long causeId)
     {
         // The extra HP from a biscuit or a star upgrade is a change of capacity.
-        if (!IsPveRoom || causeId is 50007 or 50008 or 50009) return;
+        if (causeId is 50007 or 50008 or 50009) return;
         for (int i = 0, n = changes.Count; i < n; i++)
         {
             var change = changes[i];
             if (change?.Hp is not { OriHp: > 0, RealChangeHp: > 0 }) continue;
             var p = GetPlayer(change.PlayerId);
-            if (p?.Hero?.HeroId != 304) continue;
+            if (p?.Hero == null) continue;
             if (changes.Take(i).Any(e => e.PlayerId == p.Id && e.Lv != null)) continue;
-            GainWarmth(p, changes);
+            int overflow = Math.Max(0, change.Hp.OriHp + change.Hp.RealChangeHp - change.Hp.MaxHp);
+            if (overflow > 0 && change.Hp.MaxHp > 0)
+            {
+                if (!IsPveRoom && p.Hero.Buffs.Values.Any(b => b.BuffId == 1230101))
+                    AddEdgeGold(p, overflow, changes);
+                if (IsPveRoom && p.Hero.Buffs.Values.Any(b => b.BuffId == 1230201))
+                {
+                    AdjustHeroStats(p, overflow, 0, changes);
+                    _turnTempAtk[p.Id] = _turnTempAtk.GetValueOrDefault(p.Id) + overflow;
+                }
+            }
+            if (p.Hero.HeroId == 304) GainWarmth(p, changes);
         }
     }
 
@@ -333,7 +345,13 @@ public sealed partial class GameRoom
     private int MarkFanAtBattle(Player attacker, Player defender, List<HeroAttrEffect> effects)
     {
         if (!IsPveRoom)
-            return 0;
+        {
+            bool vsStar = defender.Hero.HeroId == 301;
+            if (!vsStar && attacker.Hero.HeroId != 301) return 0;
+            var fan = vsStar ? attacker : defender;
+            if (Layers(fan, 3010102) == 0) PutHeroStatus(fan, 3010102, 30111, 1, 0, effects);
+            return vsStar ? -1 : 0;
+        }
         bool attacking = IsMonsterActor(attacker);
         var m = attacking ? attacker : defender;
         var star = attacking ? defender : attacker;
@@ -382,7 +400,7 @@ public sealed partial class GameRoom
     // One trigger per other recipient. A full hand or unchanged hand is not a grant.
     private Dictionary<long, HashSet<int>> RememberHands(Player p)
     {
-        if (!IsPveRoom || p.Hero.HeroId != 126 || Layers(p, 1261204) > 0)
+        if (!IsPveRoom || p.Hero.HeroId is not (118 or 126) || Layers(p, 1261204) > 0)
             return null;
         return Room.Players.Where(x => x != p && x.Hero != null).ToDictionary(
             x => x.Id, x => x.Hero.Cards.Select(c => c.UniqueId).ToHashSet());
@@ -392,6 +410,18 @@ public sealed partial class GameRoom
     {
         if (before == null)
             return;
+        if (p.Hero.HeroId == 118)
+        {
+            foreach (var ally in Room.Players.Where(x => x.Hero?.TeamId == p.Hero.TeamId &&
+                before.TryGetValue(x.Id, out var ids) && x.Hero.Cards.Any(c => !ids.Contains(c.UniqueId))))
+            {
+                int count = ally.Hero.Cards.Count(c => !before[ally.Id].Contains(c.UniqueId));
+                PutHeroStatus(p, 1181201, 11812, Layers(p, 1181201) + count, 0, effects);
+                AddSalaryStacksLocked(ally, 1, effects);
+                AddSalaryStacksLocked(p, 1, effects);
+            }
+            return;
+        }
         int n = Room.Players.Count(x => before.TryGetValue(x.Id, out var ids) && x.Hero.Cards.Any(c => !ids.Contains(c.UniqueId)));
         if (n > 0)
             AwakenDragonLocked(p, n, effects);
@@ -406,7 +436,8 @@ public sealed partial class GameRoom
 
     private void CollectChargeMonsters(Player mover, ChargePlan plan)
     {
-        foreach (var m in Room.Monsters.Where(m => m.Hero?.Hp > 0 && m.Hero.NodeId == mover.Hero.NodeId))
+        foreach (var m in SkillEnemies(mover).Where(m => m.Hero.NodeId == mover.Hero.NodeId &&
+            !IsAlanaIronMaidenActiveLocked(m) && !IsFloating(m)))
             if (!plan.Captured.Contains(m.Id))
                 plan.Captured.Add(m.Id);
     }
@@ -449,8 +480,9 @@ public sealed partial class GameRoom
             def = Math.Max(def, -p.Hero.Defense);
             AdjustHeroStats(p, atk, def, effects);
         }
-        _roundStats[key] = (Room.Round + 2, atk, def);
-        PutHeroStatus(p, id, 12802, 1, 2, effects);
+        int rounds = IsPveRoom ? 2 : 1;
+        _roundStats[key] = (Room.Round + rounds, atk, def);
+        PutHeroStatus(p, id, IsPveRoom ? 12802 : 12801, 1, rounds, effects);
     }
 
     private async Task<bool> CrossRoadblockLockedAsync(Player mover, ChargePlan plan)
@@ -491,7 +523,7 @@ public sealed partial class GameRoom
     {
         _charges.Remove(mover.Id);
         var effects = new List<HeroAttrEffect>();
-        RemoveBuffByIdLocked(mover, 1280203, effects);
+        RemoveBuffByIdLocked(mover, IsPveRoom ? 1280203 : 1280102, effects);
         var h = mover.Hero;
         if (plan.Powered)
             ApplyChargeStat(mover, 1280202, 2, 0, effects);
@@ -499,11 +531,13 @@ public sealed partial class GameRoom
         foreach (var m in captured)
         {
             SyncSkillPlace(m, h.NodeId, h.BackNodeId, h.FrontNodeIds, effects);
-            if (plan.Powered)
+            if (!IsPveRoom)
+                ApplyChargeStat(m, 1280101, 0, -3, effects);
+            else if (plan.Powered)
                 ApplyChargeStat(m, 1280201, 0, -2, effects);
         }
         if (effects.Count > 0)
-            await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.Skill, 12802, effects);
+            await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.Skill, IsPveRoom ? 12802 : 12801, effects);
         if (captured.Count == 0)
             return null;
         _movementEncounterPlayerId = mover.Id;
@@ -579,16 +613,6 @@ public sealed partial class GameRoom
         if (requested != expected && requested != _configs.GetHeroActiveSkillId(p.Hero.HeroId, IsPveRoom))
             return false;
         req.SkillId = expected;
-        if (!IsPveRoom)
-            return true;
-        return p.Hero.HeroId switch
-        {
-            111 => HasShadow(p, req.TargetNodeIds.FirstOrDefault()),
-            129 => _board.GetNode(req.TargetNodeIds.FirstOrDefault()) != null && _board.GetDistance(p.Hero.NodeId, req.TargetNodeIds.FirstOrDefault()) <= 4,
-            128 => req.DicePoint is >= 1 and <= 7,
-            304 => req.TargetIds.Select(GetPlayer).Any(x => x != null && x != p &&
-                x.Hero?.Hp > 0 && x.Hero.TeamId == p.Hero.TeamId),
-            _ => true
-        };
+        return ValidSkillSelection(p, req);
     }
 }
