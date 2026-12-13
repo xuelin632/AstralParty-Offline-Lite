@@ -24,7 +24,7 @@ public sealed partial class GameRoom
     private int _lotteryTotalTickets;
     private Gamble _activeGamble;
     private long _activeGambleTriggerPlayerId;
-    private List<int> _pendingSelectEvents = new();
+    private readonly Dictionary<long, (int Cmd, long Sn)> _gamblePrompts = new();
     private int _pendingVendorPrice = 5;
     private long _pendingReviveTeammateId;
 
@@ -36,7 +36,8 @@ public sealed partial class GameRoom
         _lotteryTotalTickets = 0;
         _activeGamble = null;
         _activeGambleTriggerPlayerId = 0;
-        _pendingSelectEvents.Clear();
+        _gamblePrompts.Clear();
+        _deferredPass = null;
         _pendingVendorPrice = 5;
         _pendingReviveTeammateId = 0;
     }
@@ -69,9 +70,10 @@ public sealed partial class GameRoom
         await _gate.WaitAsync();
         try
         {
-            if (Room == null || Room.State != Room.Types.State.Running)
+            if (Room?.State != Room.Types.State.Running || _pending?.CmdId != CmdIds.RollGoldC2S
+                || _pending.PlayerId != playerId || (upSn != 0 && req.Info?.Sn != _pending.Sn))
             {
-                await _sink.SendAckAsync(CmdIds.RollGoldS2C, upSn, new RollGoldS2C { Point = 0 });
+                await _sink.RetryActionAsync(CmdIds.RollGoldS2C, upSn, new RollGoldS2C());
                 return;
             }
             var table = _configs.GetLandParams(LandType.RollGold);
@@ -82,6 +84,7 @@ public sealed partial class GameRoom
             gain = table[idx];
             nodeId = (_pending?.Context as MapNodeData)?.Id ?? GetPlayer(playerId)?.Hero?.NodeId ?? 0;
 
+            _pending = null;
             await _sink.SendAckAsync(CmdIds.RollGoldS2C, upSn, new RollGoldS2C { Point = idx });
             Console.WriteLine($"[Land/RollGold] {GetPlayer(playerId)?.Nick} 摇星币下标={idx} -> +{gain} 星币");
         }
@@ -911,6 +914,7 @@ public sealed partial class GameRoom
             return;
         }
 
+        _gamblePrompts.Clear();
         _activeGamble = hall;
         _activeGambleTriggerPlayerId = triggerPlayer.Id;
 
@@ -930,7 +934,7 @@ public sealed partial class GameRoom
         foreach (var human in participants)
         {
             long sn = NextSn();
-            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.StartGambleC2S, PlayerId = human.Id };
+            _gamblePrompts[human.Id] = (CmdIds.StartGambleC2S, sn);
             await PushPredictActionLockedAsync(CmdIds.StartGambleC2S, human.Id, sn, new StartGambleC2S
             {
                 Hall = hall,
@@ -947,23 +951,31 @@ public sealed partial class GameRoom
         await AdvanceGambleToResultLockedAsync();
     }
 
+    private bool IsGamblePrompt(long playerId, int command, long? sn)
+    {
+        if (Room?.State != Room.Types.State.Running || _activeGamble == null
+            || !_gamblePrompts.TryGetValue(playerId, out var expected)
+            || expected.Cmd != command || sn != expected.Sn) return false;
+        var role = _activeGamble.Roles.FirstOrDefault(r => r.PlayerId == playerId);
+        if (role == null || role.IsDie || role.GoldLack) return false;
+        return command == CmdIds.StartGambleC2S
+            ? _activeGamble.S == Gamble.Types.state.Guess && role.GuessCode == 0
+            : _activeGamble.S == Gamble.Types.state.Throw && role.Point == 0;
+    }
+
     public async Task HandleStartGambleAsync(long upSn, StartGambleC2S req, long playerId)
     {
         await _gate.WaitAsync();
         try
         {
-            await _sink.SendAckAsync(CmdIds.StartGambleS2C, upSn, new StartGambleS2C());
-            if (_activeGamble == null || Room == null || Room.State != Room.Types.State.Running)
+            if (!IsGamblePrompt(playerId, CmdIds.StartGambleC2S, req.Info?.Sn) || req.GuessCode is not (1 or 2))
             {
-                await EndCurrentTurnLockedAsync();
+                await _sink.RetryActionAsync(CmdIds.StartGambleS2C, upSn, new StartGambleS2C());
                 return;
             }
-
-            var myRole = _activeGamble.Roles.FirstOrDefault(r => r.PlayerId == playerId);
-            if (myRole != null && !myRole.IsDie && !myRole.GoldLack)
-            {
-                myRole.GuessCode = (req.GuessCode == 1 || req.GuessCode == 2) ? req.GuessCode : 1;
-            }
+            _gamblePrompts.Remove(playerId);
+            _activeGamble.Roles.First(r => r.PlayerId == playerId).GuessCode = req.GuessCode;
+            await _sink.SendAckAsync(CmdIds.StartGambleS2C, upSn, new StartGambleS2C());
 
             if (_activeGamble.Roles.Any(r => !r.IsDie && !r.GoldLack && r.GuessCode == 0)) return;
             // 切换到 Throw 阶段，让人类点击投掷赌场骰子！
@@ -980,7 +992,7 @@ public sealed partial class GameRoom
             foreach (var role in _activeGamble.Roles.Where(r => !r.IsDie && !r.GoldLack && GetPlayer(r.PlayerId)?.IsBot == false))
             {
                 long sn = NextSn();
-                _pending = new PendingAction { Sn = sn, CmdId = CmdIds.GambleThrowDicC2S, PlayerId = role.PlayerId };
+                _gamblePrompts[role.PlayerId] = (CmdIds.GambleThrowDicC2S, sn);
                 await PushPredictActionLockedAsync(CmdIds.GambleThrowDicC2S, role.PlayerId, sn, new GambleThrowDicC2S());
             }
         }
@@ -992,6 +1004,12 @@ public sealed partial class GameRoom
         await _gate.WaitAsync();
         try
         {
+            if (!IsGamblePrompt(playerId, CmdIds.GambleThrowDicC2S, req.Info?.Sn))
+            {
+                await _sink.RetryActionAsync(CmdIds.GambleThrowDicS2C, upSn, new GambleThrowDicS2C());
+                return;
+            }
+            _gamblePrompts.Remove(playerId);
             int pt = (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : Random.Shared.Next(1, 7);
             await _sink.SendAckAsync(CmdIds.GambleThrowDicS2C, upSn, new GambleThrowDicS2C
             {
@@ -999,14 +1017,7 @@ public sealed partial class GameRoom
                 Point = pt
             });
 
-            if (_activeGamble == null || Room == null || Room.State != Room.Types.State.Running)
-            {
-                await EndCurrentTurnLockedAsync();
-                return;
-            }
-
-            var myRole = _activeGamble.Roles.FirstOrDefault(r => r.PlayerId == playerId);
-            if (myRole != null) myRole.Point = pt;
+            _activeGamble.Roles.First(r => r.PlayerId == playerId).Point = pt;
             if (_activeGamble.Roles.Any(r => !r.IsDie && !r.GoldLack && r.Point == 0)) return;
 
             await AdvanceGambleToResultLockedAsync();
@@ -1056,6 +1067,7 @@ public sealed partial class GameRoom
         Console.WriteLine($"[Land/Gamble] 赌场开奖总点={totalPoint}({(isOdd ? "单" : "双")}), 奖池={prizePool}, 赢家={winners.Count}人(各得 {share})");
         await _sink.SendPushAsync(CmdIds.GambleChangeS2C, new GambleChangeS2C { Hall = _activeGamble });
         _activeGamble = null;
+        _gamblePrompts.Clear();
 
         if (effects.Count > 0)
         {
@@ -1380,40 +1392,51 @@ public sealed partial class GameRoom
 
     // ==================== 14. 多选事件协议 (5317/5318 SelectEvent) ====================
 
+    private async Task BeginFannyEventLockedAsync(Player caster)
+    {
+        int first = PickRandomEventId(), second = PickRandomEventId(first);
+        if (caster.IsBot || second == 0)
+        {
+            int chosen = second != 0 && Random.Shared.Next(2) == 1 ? second : first;
+            await StartSelectedEventLockedAsync(caster.Id, chosen, 0);
+            return;
+        }
+
+        long sn = NextSn();
+        _pending = new PendingAction
+        {
+            Sn = sn, CmdId = CmdIds.SelectEventC2S, PlayerId = caster.Id, Context = new[] { first, second }
+        };
+        await PushPredictActionLockedAsync(CmdIds.SelectEventC2S, caster.Id, sn,
+            new SelectEventC2S { Events = { first, second } });
+    }
+
     public async Task HandleSelectEventAsync(long upSn, SelectEventC2S req, long playerId)
     {
-        int chosenEventId = 0;
         await _gate.WaitAsync();
         try
         {
-            if (Room == null || Room.State != Room.Types.State.Running)
+            if (Room?.State != Room.Types.State.Running || _pending?.CmdId != CmdIds.SelectEventC2S
+                || _pending.PlayerId != playerId || req.Info?.Sn != _pending.Sn
+                || _pending.Context is not int[] offered || req.Idx < 0 || req.Idx >= offered.Length
+                || (req.Events.Count != 0 && !req.Events.SequenceEqual(offered)))
             {
-                await _sink.SendAckAsync(CmdIds.SelectEventS2C, upSn, new SelectEventS2C { PlayerId = playerId });
+                await _sink.RetryActionAsync(CmdIds.SelectEventS2C, upSn, new SelectEventS2C { PlayerId = playerId });
                 return;
             }
-            var evts = req.Events.Count > 0 ? req.Events.ToList() : _pendingSelectEvents;
-            if (evts.Count > 0)
-            {
-                int idx = Math.Clamp(req.Idx, 0, evts.Count - 1);
-                chosenEventId = evts[idx];
-            }
-            else
-            {
-                chosenEventId = PickRandomEventId();
-            }
-            await _sink.SendAckAsync(CmdIds.SelectEventS2C, upSn, new SelectEventS2C
-            {
-                PlayerId = playerId,
-                EventId = chosenEventId
-            });
-            await _sink.SendPushAsync(CmdIds.TriggerEventS2C, BuildEventNoticeLocked(playerId, chosenEventId));
+            _pending = null;
+            await StartSelectedEventLockedAsync(playerId, offered[req.Idx], upSn);
         }
         finally { _gate.Release(); }
+    }
 
-        if (chosenEventId > 0)
-        {
-            _ = RunDelayedAsync(2200, () => ResolveRandomEventAndEndTurnAsync(playerId, chosenEventId));
-        }
+    private async Task StartSelectedEventLockedAsync(long playerId, int eventId, long upSn)
+    {
+        var result = new SelectEventS2C { PlayerId = playerId, EventId = eventId };
+        if (upSn == 0) await _sink.SendPushAsync(CmdIds.SelectEventS2C, result);
+        else await _sink.SendAckAsync(CmdIds.SelectEventS2C, upSn, result);
+        await _sink.SendPushAsync(CmdIds.TriggerEventS2C, BuildEventNoticeLocked(playerId, eventId));
+        _ = RunDelayedAsync(2200, () => ResolveEventAsync(playerId, eventId, resumeSkill: true));
     }
 
     // ==================== 辅助：统一伤害免疫 / 命运增减 / 鼠鼠护盾过滤 ====================

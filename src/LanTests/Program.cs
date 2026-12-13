@@ -161,6 +161,13 @@ internal sealed class Peer : IDisposable
             var second = (await host.Call(CmdIds.CreateRoomC2S, create)).Parse(CreateRoomS2C.Parser).Room;
             await guest.Call(CmdIds.SearchRoomC2S, new SearchRoomC2S { RoomId = second.Id });
             await guest.Call(CmdIds.JoinRoomC2S, new JoinRoomC2S { RoomId = second.Id });
+            foreach (var pair in new[] { (host, guest), (guest, host) })
+            {
+                var info = (await pair.Item1.Call(CmdIds.GetShowPlayerC2S,
+                    new GetShowPlayerC2S { PlayerId = pair.Item2.Id })).Parse(GetShowPlayerS2C.Parser).ShowData;
+                Check(info.PlayerId == pair.Item2.Id && info.IsShowData && info.Statistics.RoleCardCount > 0,
+                    "room career visible " + pair.Item2.Id);
+            }
             await guest.Call(CmdIds.RoomReadyC2S, new RoomReadyC2S { IsReady = true });
             var mix = (await host.Call(CmdIds.StartGameC2S, new StartGameC2S())).Parse(StartGameS2C.Parser).Room;
             Check(mix.Players.Count(x => x.IsBot) == 2, "two humans + two bots");
@@ -180,6 +187,10 @@ internal sealed class Peer : IDisposable
             await host.Call(CmdIds.RefreshRoomStateC2S, new RefreshRoomStateC2S { Progress = 100 });
             phase = (await host.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
             Check(phase.State == Room.Types.State.Ready1 && phase.Players[0].Id == guest.Id, "loading barrier + seat exchange");
+            var rollback = (await host.Call(CmdIds.RefreshRoomStateC2S,
+                new RefreshRoomStateC2S { Progress = 65 })).Parse(RefreshRoomStateS2C.Parser);
+            Check(rollback.Progress == 100 && (await guest.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S()))
+                .Parse(SyncRoomS2C.Parser).Room.Players.Single(p => p.Id == host.Id).Progress == 100, "load progress stays at 100");
             // Seed a deterministic test hand before the final loading acknowledgement.
             const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             var hosted = typeof(LanNode).GetField("Current", flags).GetValue(host.node);
@@ -203,6 +214,10 @@ internal sealed class Peer : IDisposable
             var prompt = (await guest.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions[0];
             Check(prompt.PlayerId == guest.Id, "guest first action");
             await host.Read(CmdIds.PredictActionS2C);
+            await host.Call(CmdIds.CreateRoomC2S, create, true);
+            var preview = (await guest.Call(CmdIds.GetHeroRoundEffectC2S, new GetHeroRoundEffectC2S())).Parse(GetHeroRoundEffectS2C.Parser);
+            Check(game.Room.Id == second.Id && game.Room.State == Room.Types.State.Running, "repeat create preserves live match");
+            Check(preview.Gold == 0 && preview.CardNum == 0, "first round reward reflects mode");
             if (identityScenario)
             {
                 var emma = game.Room.Players.Single(p => p.Id == guest.Id);
@@ -237,6 +252,8 @@ internal sealed class Peer : IDisposable
                 // Spending the card must return to confirmation, not start the roll.
                 var confirm = await FindAction(guest, 5035);
                 await FindAction(host, 5035);
+                await guest.Call(CmdIds.BattleUseCardC2S, new BattleUseCardC2S { Info = new ActionInfo { Sn = card.Sn } }, true);
+                Check(card.Sn != confirm.Sn && (await FindAction(guest, 5035)).Equals(confirm), "stale confirm preserves fresh decision");
                 await guest.Call(CmdIds.BattleUseCardC2S, new BattleUseCardC2S { CardUid = 0, Info = new ActionInfo { Sn = confirm.Sn } });
                 await FindAction(guest, 5037);
                 await FindAction(host, 5037);

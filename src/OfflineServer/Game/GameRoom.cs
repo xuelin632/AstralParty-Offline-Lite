@@ -322,7 +322,9 @@ public sealed partial class GameRoom
                 return;
             }
             bar.HeroId = req.HeroId;
-            bar.UseAdorn = _accounts.VisibleSkin(req.HeroId, req.UseAdorn);
+            bar.UseAdorn = playerId != Room.MasterId && req.UseAdorn == 0
+                ? GetPlayerPreferredAdorn(GetPlayer(playerId), req.HeroId)
+                : _accounts.VisibleSkin(req.HeroId, req.UseAdorn);
             bar.PveLevel = Math.Max(req.PveLevel, _configs.GetMaxPveHeroLevel());
             // 客户端 ChoiceHeroC2S2 通常不携带 PveTalentId（为 0），PVE 模式下自动装配该角色已解锁的潜能突破（如史莱姆 11201 -> 11203 无距离限制）
             bar.PveTalentId = req.PveTalentId > 0
@@ -603,6 +605,14 @@ public sealed partial class GameRoom
         await _sink.SendPushAsync(CmdIds.RoomNotifyS2C, new RoomNotifyS2C { Room = Room });
     }
 
+    internal GetHeroRoundEffectS2C BuildRoundAwardPreview()
+    {
+        if (Room == null) return new GetHeroRoundEffectS2C();
+        var (gold, cards) = _configs.GetRoundDistributeReward(Room.MapType, Room.Round);
+        if (gold > 0) gold += GetRelicRoundBonusGoldAllLocked();
+        return new GetHeroRoundEffectS2C { Gold = gold, CardNum = cards };
+    }
+
     public async Task HandleRefreshRoomStateAsync(long upSn, RefreshRoomStateC2S req, long playerId)
     {
         bool shouldStartBattle = false;
@@ -616,19 +626,19 @@ public sealed partial class GameRoom
             }
 
             var p = GetPlayer(playerId);
-            if (p != null) p.Progress = Math.Clamp(req.Progress, 0, 100);
+            if (p != null) p.Progress = Math.Max(p.Progress, Math.Clamp(req.Progress, 0, 100));
 
             var resp = new RefreshRoomStateS2C
             {
                 RoomId = Room.Id,
                 PlayerId = playerId,
-                Progress = req.Progress,
+                Progress = p?.Progress ?? 0,
                 State = Room.State
             };
             resp.PlayerIds.AddRange(Room.Players.Select(x => x.Id));
             await _sink.SendAckAsync(CmdIds.RefreshRoomStateS2C, upSn, resp);
 
-            if (Room.State == Room.Types.State.Ready1 && req.Progress >= 100 && Room.Players.All(x => x.Progress >= 100))
+            if (Room.State == Room.Types.State.Ready1 && p?.Progress >= 100 && Room.Players.All(x => x.Progress >= 100))
             {
                 Room.State = Room.Types.State.Running;
                 Room.Round = 1;
@@ -662,9 +672,8 @@ public sealed partial class GameRoom
             if (Room == null || Room.State != Room.Types.State.Running) return;
 
             var human = Room.Players.FirstOrDefault(p => !p.IsBot);
-            var (baseRoundGold, rewardCards) = _configs.GetRoundDistributeReward(Room.MapType, Room.Round);
-            int teamRelicRoundGold = baseRoundGold > 0 ? GetRelicRoundBonusGoldAllLocked() : 0;
-            int rewardGold = baseRoundGold + teamRelicRoundGold;
+            var reward = BuildRoundAwardPreview();
+            int rewardGold = reward.Gold, rewardCards = reward.CardNum;
             int humanCardMax = GetPlayerUseCardMaxNum(human ?? Room.Players[0]);
 
             var roundStart = new RoundStartS2C
@@ -1838,8 +1847,12 @@ public sealed partial class GameRoom
         finally { _gate.Release(); }
     }
 
+    // A fight or rescue interrupts the step before its passing interaction.
+    private (long PlayerId, int NodeId)? _deferredPass;
+
     private async Task ExecuteMoveStepsLockedAsync(Player player, int firstNextNodeId)
     {
+        _deferredPass = null;
         ClearMovementEncountersLocked();
         var hero = player.Hero;
         var path = new List<int>();
@@ -1981,6 +1994,10 @@ public sealed partial class GameRoom
             }
         }
 
+        if ((encounteredEnemy != null || encounteredDownedAlly != null) && _currentMoveRemaining > 0
+            && !stoppedByRoadblock && _board.IsNeedStopLand(hero.NodeId, hero.BeBornNodeId))
+            _deferredPass = (player.Id, hero.NodeId);
+
         bool isMoveFinished = _currentMoveRemaining <= 0 || stoppedByRoadblock;
         if (charge != null && isMoveFinished)
         {
@@ -2076,51 +2093,53 @@ public sealed partial class GameRoom
     private async Task ResolvePassingLandAsync(Player player)
     {
         await _gate.WaitAsync();
-        try
-        {
-            if (Room == null || Room.State != Room.Types.State.Running) return;
-            var hero = player.Hero;
-            var node = _board.GetNode(hero.NodeId);
-            if (node == null)
-            {
-                await ResumeMovementOrLandLockedAsync(player);
-                return;
-            }
-
-            var lt = (LandType)node.LandType;
-            Console.WriteLine($"[Land/Pass] {player.Nick} 路过特殊格 {node.Id} ({lt})，保留剩余步数={_currentMoveRemaining}");
-
-            switch (lt)
-            {
-                case LandType.Born:
-                case LandType.FillingStation:
-                case LandType.Gift:
-                    await TriggerStopOrContinuePassLockedAsync(player, node);
-                    break;
-
-                case LandType.Shop:
-                case LandType.Pveshop:
-                    if (!player.IsBot)
-                    {
-                        // 路过商店不送停留免费牌，关店后继续走完剩余步数
-                        await OpenShopForPlayerLockedAsync(player);
-                    }
-                    else
-                    {
-                        await AdvanceMovementAfterDiceLockedAsync(player);
-                    }
-                    break;
-
-                case LandType.Relic:
-                    await TriggerRelicLandLockedAsync(player);
-                    break;
-
-                default:
-                    await AdvanceMovementAfterDiceLockedAsync(player);
-                    break;
-            }
-        }
+        try { await ResolvePassingLandLockedAsync(player); }
         finally { _gate.Release(); }
+    }
+
+    private async Task ResolvePassingLandLockedAsync(Player player)
+    {
+        if (Room == null || Room.State != Room.Types.State.Running) return;
+        var hero = player.Hero;
+        var node = _board.GetNode(hero.NodeId);
+        if (node == null)
+        {
+            await ResumeMovementOrLandLockedAsync(player);
+            return;
+        }
+
+        var lt = (LandType)node.LandType;
+        Console.WriteLine($"[Land/Pass] {player.Nick} 路过特殊格 {node.Id} ({lt})，保留剩余步数={_currentMoveRemaining}");
+
+        switch (lt)
+        {
+            case LandType.Born:
+            case LandType.FillingStation:
+            case LandType.Gift:
+                await TriggerStopOrContinuePassLockedAsync(player, node);
+                break;
+
+            case LandType.Shop:
+            case LandType.Pveshop:
+                if (!player.IsBot)
+                {
+                    // 路过商店不送停留免费牌，关店后继续走完剩余步数
+                    await OpenShopForPlayerLockedAsync(player);
+                }
+                else
+                {
+                    await AdvanceMovementAfterDiceLockedAsync(player);
+                }
+                break;
+
+            case LandType.Relic:
+                await TriggerRelicLandLockedAsync(player);
+                break;
+
+            default:
+                await AdvanceMovementAfterDiceLockedAsync(player);
+                break;
+        }
     }
 
     // ==================== 遭遇战斗系统 (PVP/PVE 拼点 + 反击) ====================
@@ -2801,6 +2820,13 @@ public sealed partial class GameRoom
             var role = isAttacker ? _battle.Proto.Attacker : _battle.Proto.Defender;
             var oppRole = isAttacker ? _battle.Proto.Defender : _battle.Proto.Attacker;
 
+            long expectedSn = isAttacker ? _battle.AttackerCardActionSn : _battle.DefenderCardActionSn;
+            if (!_battle.InCardPhase || expectedSn == 0 || req.Info?.Sn != expectedSn)
+            {
+                await _sink.RetryActionAsync(CmdIds.BattleUseCardS2C, upSn, new BattleUseCardS2C { PlayerId = playerId });
+                return;
+            }
+
             // 1. CardUid == 0 表示玩家点击「确定/结束出牌」
             if (req.CardUid == 0)
             {
@@ -3363,6 +3389,19 @@ public sealed partial class GameRoom
             return;
         }
         if (await TryContinueMovementEncountersLockedAsync(player)) return;
+        var pass = _deferredPass;
+        _deferredPass = null;
+        if (player?.Hero == null || player.Hero.Hp <= 0)
+        {
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+        if (_currentMoveRemaining > 0 && pass == (player.Id, player.Hero.NodeId)
+            && _board.IsNeedStopLand(player.Hero.NodeId, player.Hero.BeBornNodeId))
+        {
+            await ResolvePassingLandLockedAsync(player);
+            return;
+        }
         if (_currentMoveRemaining > 0)
         {
             await AdvanceMovementAfterDiceLockedAsync(player);
@@ -3979,6 +4018,7 @@ public sealed partial class GameRoom
             var boughtIndices = new List<int>();
             var effects = new List<HeroAttrEffect>();
 
+            long transferredTo = 0;
             // 1. PVE 商店 ATM 转账给队友
             if (req.AssistPlayer > 0 && req.AssistPlayer != player.Id && _currentShopAssistPlayer == 0)
             {
@@ -3986,7 +4026,7 @@ public sealed partial class GameRoom
                 int transfer = 5;
                 if (ally?.Hero != null && hero.Gold >= transfer)
                 {
-                    _currentShopAssistPlayer = ally.Id;
+                    transferredTo = _currentShopAssistPlayer = ally.Id;
                     int myOri = hero.Gold;
                     int allyOri = ally.Hero.Gold;
                     hero.Gold -= transfer;
@@ -4028,7 +4068,7 @@ public sealed partial class GameRoom
             var s2c = new PVEShopBuyS2C
             {
                 PlayerId = playerId,
-                AssistPlayer = req.AssistPlayer,
+                AssistPlayer = transferredTo,
                 IsClose = closeShop
             };
             s2c.BuyCards.AddRange(boughtIndices);
@@ -4130,6 +4170,7 @@ public sealed partial class GameRoom
 
     private async Task EndCurrentTurnLockedAsync()
     {
+        _deferredPass = null;
         ClearMovementEncountersLocked();
         if (Room != null && Room.State == Room.Types.State.Running && _currentTurnIndex >= 0 && _currentTurnIndex < Room.Players.Count)
         {
@@ -4137,6 +4178,11 @@ public sealed partial class GameRoom
             if (_pendingXianNiangMoveAgain.Remove(curPlayer.Id) && curPlayer.Hero != null && curPlayer.Hero.Hp > 0)
             {
                 await TriggerMoveAgainLandLockedAsync(curPlayer);
+                return;
+            }
+            if (_turnExtraEvent.Remove(curPlayer.Id) && curPlayer.Hero?.Hp > 0)
+            {
+                if (!await CheckVictoryLockedAsync()) await TriggerEventLandLockedAsync(curPlayer);
                 return;
             }
             if (curPlayer.Hero?.Hp > 0 && HasRelic(curPlayer, 50094) &&

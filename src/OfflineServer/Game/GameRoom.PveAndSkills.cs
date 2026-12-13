@@ -1694,9 +1694,8 @@ public sealed partial class GameRoom
                 openedRemoteShop = true;
                 break;
 
-            case 102: // 芬妮：麻烦制造者（本回合落脚后额外触发 1 次事件 + 被动 3 星币）
-                _turnExtraEvent.Add(caster.Id);
-                GiveGold(caster, 3);
+            case 102: // 10201 停留后触发，10202 在技能及筹码结算后立即选择。星币由事件被动发放。
+                if (skillId == 10201) _turnExtraEvent.Add(caster.Id);
                 break;
 
             case 103: // 阿兰娜：铁处女（持续 1 轮免疫陷阱/不可被挑战；PVE 突破 10302 全伤害免疫且不被反击；未触发被动时立即触发鼓起勇气 ATK+3）
@@ -2478,6 +2477,12 @@ public sealed partial class GameRoom
             await OnMonsterKilledInPveLockedAsync(caster, km);
         }
         if (await CheckVictoryLockedAsync()) return true;
+
+        if (hero.HeroId == 102 && skillId == 10202 && hero.Hp > 0)
+        {
+            await BeginFannyEventLockedAsync(caster);
+            return true;
+        }
 
         if (pendingHero308Discover && await ExecuteHero308ActiveSkillLockedAsync(caster, req, skillId))
         {
@@ -3333,7 +3338,7 @@ public sealed partial class GameRoom
 
     // ==================== 事件格（LandType.Event）弹窗与官方随机事件结算 ====================
 
-    private int PickRandomEventId()
+    private int PickRandomEventId(int exclude = 0)
     {
         // 官方 Event.bin 公共安全事件池（均能在客户端 UI.LandEventWindow 完整展示翻牌动画并准确结算）
         int[] pvePool =
@@ -3359,8 +3364,8 @@ public sealed partial class GameRoom
         int[] pvpPool = { 30001, 30002, 30003, 30005, 30008, 30009, 30010, 30014, 30019 };
         int[] pool = IsPveRoom ? pvePool : pvpPool;
         if (IsPveRoom && FindBonnie() != null) pool = pool.Append(_investigationEvent).ToArray();
-        var valid = pool.Where(id => _configs.Event == null || _configs.Event.InfoDict.ContainsKey(id)).ToArray();
-        return valid.Length > 0 ? valid[Random.Shared.Next(valid.Length)] : 30014;
+        var valid = pool.Where(id => id != exclude && (_configs.Event == null || _configs.Event.InfoDict.ContainsKey(id))).ToArray();
+        return valid.Length > 0 ? valid[Random.Shared.Next(valid.Length)] : (exclude == 0 ? 30014 : 0);
     }
 
     /// <summary>
@@ -3391,11 +3396,13 @@ public sealed partial class GameRoom
         await _gate.WaitAsync();
         try
         {
-            if (Room == null || Room.State != Room.Types.State.Running)
+            if (Room?.State != Room.Types.State.Running || _pending?.CmdId != CmdIds.TriggerEventC2S
+                || _pending.PlayerId != playerId || (upSn != 0 && req.Info?.Sn != _pending.Sn))
             {
-                await _sink.SendAckAsync(CmdIds.TriggerEventS2C, upSn, new TriggerEventS2C { PlayerId = playerId });
+                await _sink.RetryActionAsync(CmdIds.TriggerEventS2C, upSn, new TriggerEventS2C { PlayerId = playerId });
                 return;
             }
+            _pending = null;
             evtId = PickRandomEventId();
             var s2c = BuildEventNoticeLocked(playerId, evtId);
             Console.WriteLine($"[Event] {GetPlayer(playerId)?.Nick} 踩事件格，弹出全员事件卡 {evtId}({_configs.GetEventName(evtId)})");
@@ -3407,7 +3414,10 @@ public sealed partial class GameRoom
         _ = RunDelayedAsync(2400, () => ResolveRandomEventAndEndTurnAsync(playerId, evtId));
     }
 
-    private async Task ResolveRandomEventAndEndTurnAsync(long triggerPlayerId, int eventId)
+    private Task ResolveRandomEventAndEndTurnAsync(long triggerPlayerId, int eventId)
+        => ResolveEventAsync(triggerPlayerId, eventId, resumeSkill: false);
+
+    private async Task ResolveEventAsync(long triggerPlayerId, int eventId, bool resumeSkill)
     {
         await _gate.WaitAsync();
         try
@@ -3615,6 +3625,12 @@ public sealed partial class GameRoom
                 await PushHeroAttrsLockedAsync(triggerPlayerId, CauseOrigin.Types.source.Event, eventId, effects);
             }
 
+            if (resumeSkill)
+            {
+                if (Room.State == Room.Types.State.Running && !await CheckVictoryLockedAsync())
+                    await PromptPostEffectCardNextActionLockedAsync(triggerPlayer);
+                return;
+            }
             await EndCurrentTurnLockedAsync();
         }
         finally { _gate.Release(); }
@@ -3725,7 +3741,8 @@ public sealed partial class GameRoom
         return _configs.GetBaseUseCardMaxNum(Room?.MapType ?? 1)
             + GetRelicExtraUseCardMaxLocked(player)
             + GetLibrary82016ExtraUseCardMaxLocked(player)
-            + GetHero308ExtraUseCardMaxLocked(player);
+            + GetHero308ExtraUseCardMaxLocked(player)
+            + (Room?.MapType == 12 && Room.RoomTerms.Count > 0 ? 1 : 0);
     }
 
     private int GetRelicMoveBonus(Player player)

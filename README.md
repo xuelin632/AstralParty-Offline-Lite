@@ -1,8 +1,16 @@
 # Astral Party Offline Lite
 
-[下载 1.1.6 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.6-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.7 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.7-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.7 · 路过停留、芬妮技能与联机修复
+
+- 经过自己的保障点遇到多只怪物时，打完或放弃最后一场战斗，若仍在原格且有剩余步数，会先询问是否停留。路过商店等地格也会补上交互。
+- 芬妮的突破技能立即从两个不同事件中选一个，事件结束后继续当前行动。普通技能停留后额外触发一次事件。被动在事件触发后发放 3 星币。
+- 赌场格按玩家分别处理猜单双和投骰超时。过期的战斗确认会被拒绝。房主重复建房不会再解散当前房间。摇星币仅由当事人操作，全房接收结果。
+- 修正联机资料、加载进度、商店转账反馈和回合奖励预告。异变运动会保留开局词条带来的出牌上限加成。
+- 联机请全员更新至同一版本，在新目录中完整解压后运行 Lan.cmd。单机运行 Play.cmd。
 
 ## 1.1.6 · 联机战斗与角色修复
 

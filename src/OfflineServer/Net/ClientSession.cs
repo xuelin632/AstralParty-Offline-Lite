@@ -570,7 +570,7 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                 }
 
                 case CmdIds.GetHeroRoundEffectC2S:
-                    await SendAckAsync(CmdIds.GetHeroRoundEffectS2C, upSn, new GetHeroRoundEffectS2C { Gold = 6, CardNum = 1 });
+                    await SendAckAsync(CmdIds.GetHeroRoundEffectS2C, upSn, _room?.BuildRoundAwardPreview() ?? new GetHeroRoundEffectS2C());
                     break;
 
                 case CmdIds.SendChatC2S:

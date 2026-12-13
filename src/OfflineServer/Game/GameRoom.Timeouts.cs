@@ -43,10 +43,21 @@ public sealed partial class GameRoom
                     long battleId = _battle.Proto.BattleId;
                     run = () => ExecuteBotBattleUseCardsAsync(battleId, id, attack);
                     break;
+                case CmdIds.StartGambleC2S:
                 case CmdIds.GambleThrowDicC2S:
-                    if (_activeGamble == null || !_activeGamble.Roles.Any(r => r.PlayerId == id && !r.IsDie && !r.GoldLack && r.Point == 0))
-                        return false;
-                    run = () => HandleGambleThrowDiceAsync(0, new(), id);
+                    if (!IsGamblePrompt(id, action.Id, action.Sn)) return false;
+                    var info = new ActionInfo { Sn = action.Sn };
+                    run = action.Id == CmdIds.StartGambleC2S
+                        ? () => HandleStartGambleAsync(0, new() { Info = info, GuessCode = Random.Shared.Next(1, 3) }, id)
+                        : () => HandleGambleThrowDiceAsync(0, new() { Info = info }, id);
+                    break;
+                case CmdIds.SelectEventC2S:
+                    if (_pending?.CmdId != action.Id || _pending.PlayerId != id || _pending.Sn != action.Sn
+                        || _pending.Context is not int[] choices) return false;
+                    run = () => HandleSelectEventAsync(0, new()
+                    {
+                        Info = new ActionInfo { Sn = action.Sn }, Idx = Random.Shared.Next(choices.Length)
+                    }, id);
                     break;
                 default:
                     if (_pending?.PlayerId != id || _pending.CmdId != action.Id || _pending.Sn != action.Sn)
@@ -98,7 +109,6 @@ public sealed partial class GameRoom
             case CmdIds.PursuitC2S: return () => HandlePursuitAsync(0, new(), id);
             case CmdIds.LotteryChoiceC2S: return () => HandleLotteryChoiceAsync(0, new(), id);
             case CmdIds.TriggerEventC2S: return () => HandleTriggerEventAsync(0, new(), id);
-            case CmdIds.SelectEventC2S: return () => HandleSelectEventAsync(0, new(), id);
             case CmdIds.BombThrowDiceC2S: return () => HandleBombThrowDiceAsync(0, new(), id);
             case CmdIds.RollGoldC2S: return () => HandleRollGoldAsync(0, new(), id);
             case CmdIds.StopOrContinueC2S: return () => HandleStopOrContinueAsync(0, new(), id);
@@ -106,7 +116,6 @@ public sealed partial class GameRoom
             case CmdIds.LandChoiceTargetC2S: return () => HandleLandChoiceTargetAsync(0, new() { Exit = true }, id);
             case CmdIds.TriggerDestinyC2S: return () => HandleTriggerDestinyAsync(0, new(), id);
             case CmdIds.TriggerDivinationC2S: return () => HandleTriggerDivinationAsync(0, new(), id);
-            case CmdIds.StartGambleC2S: return () => HandleStartGambleAsync(0, new() { GuessCode = Random.Shared.Next(1, 3) }, id);
             case CmdIds.AskReviveTeammateC2S: return () => HandleAskReviveTeammateAsync(0, new() { IsRevive = true }, id);
             case CmdIds.SelectMechanismC2S: return () => HandleSelectMechanismAsync(0, new(), id);
             case CmdIds.VendorBuyCardC2S: return () => HandleVendorBuyCardAsync(0, new(), id);

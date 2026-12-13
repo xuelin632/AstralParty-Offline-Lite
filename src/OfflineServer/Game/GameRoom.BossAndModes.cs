@@ -571,7 +571,7 @@ public sealed partial class GameRoom
             foreach (var p in Room.Players.Where(x => x.Hero != null))
             {
                 p.Hero.Attack += 1;
-                p.Hero.UseCardMaxNum += 1;
+                p.Hero.UseCardMaxNum = GetPlayerUseCardMaxNum(p);
             }
             Console.WriteLine($"[Mode/Mutator] 异变词条已生效: [{string.Join(",", Room.RoomTerms)}]");
         }

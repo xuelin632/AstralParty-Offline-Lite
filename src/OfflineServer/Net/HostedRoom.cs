@@ -96,7 +96,23 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
                     await guest.SendAckAsync(first.CmdId + 1, first.UpSn, null, 1);
                     return;
                 }
-                var player = State.Players[0].Clone();
+                // The guest owns their appearance. Never inherit a seat's character choices or account data.
+                var player = new Player
+                {
+                    Level = 30, OnlineStatus = 1, GameServerId = 1, RoomServerId = 1,
+                    ShowPlayer = new ShowPlayerInfo { StandingPainting = 101, IsShowData = true, IsShowFight = true },
+                    BattlePass = new BattlePass { DefId = 1, Lv = 50, Gear = 1 }
+                };
+                foreach (var ch in configs.Character.Infos.Where(configs.IsValidPlayableHero))
+                {
+                    var strength = new PveHeroStrengthen { Level = configs.GetMaxPveHeroLevel() };
+                    strength.Talent.AddRange(configs.GetHeroBreakIds(ch.Id));
+                    player.RoleCard[ch.Id] = new RoleCard
+                    {
+                        DefId = ch.Id, Lv = 10, IsBreakThrough = true,
+                        UseAdorn = configs.GetDefaultStandingPaintingItemId(ch.Id), PveStrengthen = strength
+                    };
+                }
                 player.Id = hello.Id;
                 player.Nick = hello.Nick.Replace("<", "〈").Replace(">", "〉");
                 player.RoomReady = false;
@@ -253,6 +269,7 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
                 case CmdIds.RefreshRoomStateC2S:
                     if (r.State is not (Room.Types.State.Ready1 or Room.Types.State.Running)) { await Reject(); return; }
                     break;
+                case CmdIds.GetShowPlayerC2S:
                 case CmdIds.GetHeroInfoC2S:
                 case CmdIds.GetHeroRoundEffectC2S:
                     break;
@@ -359,7 +376,19 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
         if (Closed) return Task.CompletedTask;
         if (msg is ActionStartNotifyS2C) prompts.Clear();
         if (msg is PredictActionS2C action)
+        {
             foreach (var item in action.Actions) prompts[item.PlayerId] = new Prompt(item.Clone(), action.RoomRound);
+            // RollGold automatically submits on receipt. Only its result belongs on every client.
+            if (action.Actions.Any(a => a.Id == CmdIds.RollGoldC2S))
+                return Task.WhenAll(seats.Values.Select(session =>
+                {
+                    var visible = action.Clone();
+                    for (int i = visible.Actions.Count - 1; i >= 0; i--)
+                        if (visible.Actions[i].Id == CmdIds.RollGoldC2S && visible.Actions[i].PlayerId != session.Id)
+                            visible.Actions.RemoveAt(i);
+                    return visible.Actions.Count == 0 ? Task.CompletedTask : Deliver(session, cmdId, visible);
+                }));
+        }
         return Broadcast(cmdId, msg);
     }
 

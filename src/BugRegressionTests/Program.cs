@@ -20,6 +20,20 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("LAN interaction pirate", () => CheckInteraction("pirate")),
+            ("LAN interaction pass", () => CheckInteraction("pass")),
+            ("LAN interaction stop", () => CheckInteraction("stop")),
+            ("LAN interaction other", () => CheckInteraction("other")),
+            ("LAN interaction zero", () => CheckInteraction("zero")),
+            ("LAN interaction death", () => CheckInteraction("death")),
+            ("LAN interaction displaced", () => CheckInteraction("displaced")),
+            ("LAN interaction shop", () => CheckInteraction("shop")),
+            ("LAN interaction basic", () => CheckInteraction("basic")),
+            ("LAN interaction select", () => CheckInteraction("select")),
+            ("LAN interaction auto", () => CheckInteraction("auto")),
+            ("LAN interaction gamble", () => CheckInteraction("gamble")),
+            ("LAN interaction award", () => CheckInteraction("award")),
+            ("LAN interaction mutator", () => CheckInteraction("mutator")),
             ("LAN identity roster", () => CheckLanIdentity("roster")),
             ("LAN identity pvp", () => CheckLanIdentity("pvp")),
             ("LAN identity bond", () => CheckLanIdentity("bond")),

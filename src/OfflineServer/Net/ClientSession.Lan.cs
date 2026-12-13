@@ -26,7 +26,7 @@ public sealed partial class ClientSession
         new ClientSession(tcp, _configs, _accounts) { _playerId = id, _room = game };
 
     internal static bool RoomCommand(int cmd) => cmd is
-        CmdIds.ChangeRoomC2S or CmdIds.RoomReadyC2S or CmdIds.StartGameC2S or
+        CmdIds.GetShowPlayerC2S or CmdIds.ChangeRoomC2S or CmdIds.RoomReadyC2S or CmdIds.StartGameC2S or
         CmdIds.ChoiceHeroC2S2 or CmdIds.ApplyChangeSlotC2S or CmdIds.OpsChangeSlotC2S or
         CmdIds.AffirmHeroC2S or CmdIds.ChooseSkinC2S or CmdIds.RefreshRoomStateC2S or
         CmdIds.SyncRoomC2S or CmdIds.ExitRoomC2S or CmdIds.UseEffectCardC2S or
@@ -105,7 +105,8 @@ public sealed partial class ClientSession
             }
             if (cmd == CmdIds.CreateRoomC2S)
             {
-                if (_uplink != null || _lan.Current != null && _lan.Current != _host)
+                if (_uplink != null || (_host != null && _host.Game.Room.State != Room.Types.State.Finish)
+                    || (_lan.Current != null && _lan.Current != _host))
                     throw new InvalidOperationException("Already in a room");
                 var create = req.Parse(CreateRoomC2S.Parser);
                 await CloseLan();
@@ -119,6 +120,11 @@ public sealed partial class ClientSession
                 return true;
             }
             if (!RoomCommand(cmd)) return false;
+            if (cmd == CmdIds.GetShowPlayerC2S)
+            {
+                long targetId = req.Parse(GetShowPlayerC2S.Parser).PlayerId;
+                if (_uplink == null || targetId == 0 || targetId == _playerId) return false;
+            }
             var link = _uplink;
             if (link != null)
             {
