@@ -67,6 +67,7 @@ public sealed partial class GameRoom
         var hero = player.Hero;
         var ramEffects = new List<HeroAttrEffect>();
         int rawRamDmg = IsPveRoom ? (2 + Math.Max(0, hero.Attack)) : Math.Max(1, hero.MovePoint / 2);
+        rawRamDmg += GetNewRelicAllDamageBonusLocked(player, enemy, true) + GetHero308CourageDamageBonusLocked(player);
         int ramDmg = ApplyDirectDamageModsLocked(enemy, rawRamDmg, ramEffects);
         if (ramDmg > 0)
         {

@@ -62,7 +62,7 @@ internal static partial class Program
             host.Hero.Hp = 0;
             host.Hero.Gold = 7;
             int lost = (int)Invoke(g, "HandleHeroKilledLocked", f.First, host, new List<HeroAttrEffect>());
-            Require(lost == 3 && host.Hero.Gold == 4 && host.Hero.ReviveRoundNum == 2, "Wrong drop or revive timer for host");
+            Require(lost == 0 && host.Hero.Gold == 7 && f.First.Hero.Gold == 0 && host.Hero.ReviveRoundNum == 2, "Wrong drop or revive timer for host");
             return;
         }
         if (test == "death" || test == "death-bond")
@@ -71,7 +71,7 @@ internal static partial class Program
             guest.Hero.Gold = 11;
             var effects = new List<HeroAttrEffect>();
             int lost = (int)Invoke(g, "HandleHeroKilledLocked", f.First, guest, effects);
-            if (test == "death") Require(lost == 5 && guest.Hero.Gold == 6 && guest.Hero.ReviveRoundNum == 2, "Wrong gold drop or revive timer");
+            if (test == "death") Require(lost == 0 && guest.Hero.Gold == 11 && f.First.Hero.Gold == 0 && guest.Hero.ReviveRoundNum == 2, "Wrong gold drop or revive timer");
             else Require(guest.Hero.Cards.Count == 1 && host.Hero.Cards.Count == 1 && guest.Hero.Cards[0].CardId == host.Hero.Cards[0].CardId, "Missing 30715 or Growth");
             return;
         }

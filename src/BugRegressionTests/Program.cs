@@ -20,6 +20,34 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("PvE Luka six-sided dice", () => RoleLukaDice(false)),
+            ("PvE Luka six-sided dice bot", () => RoleLukaDice(true)),
+            ("PvE investigation ordinary Rin", () => RoleInvestigationRewards(false)),
+            ("PvE investigation kill Rin", () => RoleInvestigationRewards(true)),
+            ("Garden plume attack", () => GardenPlumeAudit(false)),
+            ("Garden plume defense", () => GardenPlumeAudit(true)),
+            ("Garden warmth healing", GardenWarmthAudit),
+            ("Palace Fang partial", () => PalaceScaleAudit(3)),
+            ("Palace Fang full", () => PalaceScaleAudit(2)),
+            ("Mandarin marked direction", () => MandarinTurnAudit(true)),
+            ("Mandarin unmarked control", () => MandarinTurnAudit(false)),
+            ("CardAudit PurpleHuman", () => CardAuditSpare(50078, false)),
+            ("CardAudit GoldHuman", () => CardAuditSpare(50079, false)),
+            ("CardAudit PurpleBot", () => CardAuditSpare(50078, true)),
+            ("CardAudit GoldBot", () => CardAuditSpare(50079, true)),
+            ("CardAudit PeacockGain", () => CardAuditPeacock(false)),
+            ("CardAudit PeacockSpend", () => CardAuditPeacock(true)),
+            ("CardAudit Ash", CardAuditAsh),
+            ("CardAudit Fusion", CardAuditFusion),
+            ("Drink normal expiry", () => DrinkExpiresOnce(13012)),
+            ("Drink awakened expiry", () => DrinkExpiresOnce(13013)),
+            ("Drink zero landing", DrinkAtZero),
+            ("Fan, ash, healing and temporary stats", IssueThreeAsh),
+            ("Fixed roll overrides turn-bound Luka dice", IssueThreeDiceOverride),
+            ("Flying star lethal spare keeps encounter queue", IssueThreeSpareQueue),
+            ("No peacock, no plume bonus", IssueThreeNoPlume),
+            ("Fang one layer", () => PalaceScaleAudit(1)),
+            ("Fang no layers", () => PalaceScaleAudit(0)),
             ("Configured map phases", MapPhaseCoverage),
             ("Monster skills by difficulty", MonsterSkillCoverage),
             ("Extreme transformation", ExtremeWater),
@@ -296,7 +324,7 @@ internal static partial class Program
             ("queued monster killed before its encounter is skipped", SkipDeadSecondMonster),
             ("player defeated during counterattack receives no next encounter", PlayerDefeated),
             ("unstoppable movement damages every monster sharing a tile", UnstoppableTwoMonsters),
-            ("Sherry proactive PVE challenge stacks attack before battle and caps at four", SherryChallenge),
+            ("Sherry proactive PVE challenge stacks attack after battle and caps at four", SherryChallenge),
             ("Sherry reasoning loses one stack per turn and expires cleanly", SherryTurnEnd),
             ("Sherry counterattacks do not grant proactive challenge stacks", SherryCounterattack),
             ("Sherry sparing a monster does not grant reasoning", SherryDecline),
@@ -333,6 +361,10 @@ internal static partial class Program
             ("Map 82016 bandit 1070 steals gold without proactive attacks and still counterattacks when challenged", Library82016BanditNeverAttacksAndCanCounter),
             ("Map 82016 player death advancing progress into spawn event 32123 and limit loss does not stall", Library82016PlayerDeathTriggersSpawnEventNoStall),
         };
+        if (args.Contains("--audit-only")) tests = tests.Take(22).ToArray();
+        else if (args.Contains("--coop-only")) tests = CoopCases;
+        else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
+        else tests = tests.Concat(CoopCases).Concat(HeroAuditCases).ToArray();
         int failures = 0;
         foreach (var test in tests)
         {
@@ -564,7 +596,9 @@ internal static partial class Program
     private static async Task MerchantShop()
     {
         using var f = new Fixture();
-        f.Game.Room.Players.Add(Actor(2, 101, 1, false));
+        var merchant = Actor(2, 101, 1, false);
+        merchant.Hero.PveHeroStrengthen = new PveHeroStrengthen { Talent = { 10101 } };
+        f.Game.Room.Players.Add(merchant);
         f.Player.Hero.SelectRelics[50026] = true;
         await Call(f.Game, "OpenShopForPlayerLockedAsync", f.Player);
         var action = f.Sink.Pushes.OfType<PredictActionS2C>().Last().Actions.Single(a => a.Id == CmdIds.PVEShopBuyC2S);
@@ -573,7 +607,7 @@ internal static partial class Program
         await GroupEvent(f, 30012);
         await Call(f.Game, "OpenShopForPlayerLockedAsync", f.Player);
         var cards = Get<List<int>>(f.Game, "_currentShopOffers");
-        Require(cards.Count == 5 && cards.Take(3).All(c => c >= 20000) && cards.Skip(3).All(c => c < 20000), "Wrong shop composition");
+        Require(cards.Count == 6 && cards.Take(3).All(c => c >= 20000) && cards.Skip(3).All(c => c < 20000), "Sale and merchant offers must stack");
     }
 
     private static async Task RecordedPursuits()
@@ -805,11 +839,13 @@ internal static partial class Program
         for (int i = 1; i <= 5; i++)
         {
             await Call(f.Game, "StartFightLockedAsync", f.Player, f.First, false, true, 0);
+            Battle proto = Get<Battle>(Get<object>(f.Game, "_battle"), "Proto");
+            int before = Math.Min(i - 1, 4);
+            Require(proto.Attacker.InitAtk == 2 + before && SherryStacks(f.Player) == before, "Premature reasoning bonus");
+            await SettleTestStrike(f);
             int stacks = Math.Min(i, 4);
             Require(SherryStacks(f.Player) == stacks, $"Expected reasoning stack {stacks} after challenge {i}.");
             Require(f.Player.Hero.Attack == 2 + stacks, "Reasoning attack did not match its stack count.");
-            Battle proto = Get<Battle>(Get<object>(f.Game, "_battle"), "Proto");
-            Require(proto.Attacker.InitAtk == 2 + stacks, "The newly gained reasoning stack did not affect the current battle.");
         }
         Require(f.Sink.Pushes.OfType<UpdateHeroAttrS2C>().Any(x => x.EffectDatas.Any(e => e.PlayerId == f.Player.Id && e.Buff?.Buff?.BuffId == 3061201)),
             "Reasoning buff was not sent to the client.");
@@ -821,7 +857,10 @@ internal static partial class Program
         f.Player.Hero.HeroId = 306;
         f.Player.Hero.NodeId = 2;
         for (int i = 0; i < 2; i++)
+        {
             await Call(f.Game, "StartFightLockedAsync", f.Player, f.First, false, true, 0);
+            await SettleTestStrike(f);
+        }
         Require(SherryStacks(f.Player) == 2 && f.Player.Hero.Attack == 4, "Challenge did not establish two reasoning stacks.");
         await Call(f.Game, "ClearTurnTempBonusesLockedAsync", f.Player.Id);
         Require(SherryStacks(f.Player) == 1 && f.Player.Hero.Attack == 3, "Turn end did not remove exactly one reasoning stack and its attack.");
@@ -837,6 +876,7 @@ internal static partial class Program
         f.Player.Hero.HeroId = 306;
         f.Player.Hero.NodeId = 2;
         await Call(f.Game, "StartFightLockedAsync", f.Player, f.First, true, false, 0);
+        await SettleTestStrike(f);
         Require(SherryStacks(f.Player) == 0 && f.Player.Hero.Attack == 2, "Counterattack incorrectly granted a reasoning stack.");
     }
 
@@ -856,11 +896,14 @@ internal static partial class Program
         f.Player.Hero.NodeId = 2;
         f.Game.Room.MapType = 1;
         await Call(f.Game, "StartFightLockedAsync", f.Player, f.First, false, true, 0);
+        await SettleTestStrike(f);
         Require(f.Player.Hero.Attack == 2, "PVP reasoning triggered against a monster.");
         Player opponent = Actor(3, 102, 2, false);
         opponent.Hero.TeamId = 11;
         f.Game.Room.Players.Add(opponent);
         await Call(f.Game, "StartFightLockedAsync", f.Player, opponent, false, true, 0);
+        Require(f.Player.Hero.Attack == 2, "PVP reasoning triggered before battle end.");
+        await SettleTestStrike(f);
         Require(f.Player.Hero.Buffs.Values.Any(b => b.BuffId == 3061101 && b.Progress == 1) && f.Player.Hero.Attack == 3,
             "PVP enemy-player challenge did not grant one reasoning stack.");
     }
@@ -955,11 +998,13 @@ internal static partial class Program
         await f.Game.HandleUseEffectCardAsync(20, request, f.Player.Id);
         var modifiers = Get<Dictionary<long, int>>(f.Game, "_turnMoveBonus");
         Require(modifiers.GetValueOrDefault(f.First.Id) == -3, "Lulu's actual breakthrough skill did not apply -3 monster movement.");
-        Require(f.First.Hero.Buffs.Values.Any(b => b.BuffId == 1120101), "Lulu's slowing buff was not attached to the monster.");
+        Require(Status(f.First, 1120301)?.KeepRound == 0 && Status(f.First, 1120101) == null,
+            "Lulu's slowing buff must use the PVE icon.");
         Set(f.Game, "_inMonsterPhase", true);
         f.Player.Hero.NodeId = 128; // Let the monster spend its full slowed movement without an early collision.
         VerifyMonsterMovement(f, await RunMonsterTurn(f), -3);
         Require(!modifiers.ContainsKey(f.First.Id), "Lulu's slowing modifier was not consumed by the next monster action.");
+        Require(Status(f.First, 1120301) == null, "Lulu slow icon persisted after movement.");
         VerifyMonsterMovement(f, await RunMonsterTurn(f), 0);
     }
 

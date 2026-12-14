@@ -16,15 +16,42 @@ public sealed partial class GameRoom
         return progress == 0;
     }
 
-    private void ExpireEdgeStatuses(List<HeroAttrEffect> effects)
+    // 角色技能的“一轮”在持有者下次行动前结算，和全局轮次奖励分开计时。
+    private readonly Dictionary<long, (int Atk, int Def)> _actionStats = new();
+    private readonly Dictionary<(long Owner, long Target), int> _erosion = new();
+
+    private void SetActionStats(Player p, int attack, int defense, List<HeroAttrEffect> effects)
     {
-        foreach (var p in Room.Players)
+        var old = _actionStats.GetValueOrDefault(p.Id);
+        _actionStats[p.Id] = (attack, defense);
+        AdjustHeroStats(p, attack - old.Atk, defense - old.Def, effects);
+    }
+
+    private void ClearActionStats(Player p, List<HeroAttrEffect> effects)
+    {
+        if (_actionStats.Remove(p.Id, out var stat))
+            AdjustHeroStats(p, -stat.Atk, -stat.Def, effects);
+        RemoveBuffByIdLocked(p, 1201202, effects);
+        RemoveBuffByIdLocked(p, 1201302, effects);
+        RemoveBuffByIdLocked(p, 1240201, effects);
+        RemoveBuffByIdLocked(p, 1240101, effects);
+        if (_paparaLifestealThisRound.Remove(p.Id))
         {
-            RemoveBuffByIdLocked(p, 1201202, effects);
-            RemoveBuffByIdLocked(p, 1201302, effects);
+            RemoveBuffByIdLocked(p, 1060101, effects);
+            RemoveBuffByIdLocked(p, 1060102, effects);
         }
-        foreach (var m in Room.Monsters)
-            RemoveBuffByIdLocked(m, 1291202, effects);
+    }
+
+    private void ExpireErosion(Player owner, List<HeroAttrEffect> effects)
+    {
+        foreach (var key in _erosion.Keys.Where(k => k.Owner == owner.Id).ToArray())
+        {
+            _erosion.Remove(key, out int count);
+            if (GetActor(key.Target) is not { Hero: not null } target) continue;
+            int left = Layers(target, 1291202) - count;
+            if (left > 0) PutHeroStatus(target, 1291202, 12912, left, 1, effects);
+            else RemoveBuffByIdLocked(target, 1291202, effects);
+        }
     }
 
     private CardInfo DealCombatCard(Player p, List<HeroAttrEffect> effects)
@@ -44,17 +71,17 @@ public sealed partial class GameRoom
             if (p.Hero.HeroId == 120 && p.Hero.Hp > 0 && !SkillEnemies(p).Any(x =>
                 _board.GetDistance(p.Hero.NodeId, x.Hero.NodeId) <= 3))
             {
-                GiveRoundStats(p, 1, 1, effects);
+                SetActionStats(p, 1, 1, effects);
                 DealCombatCard(p, effects);
             }
             return;
         }
         if (p.Hero.HeroId != 120 || p.Hero.Hp <= 0 ||
-            Room.Monsters.Any(m => m.Hero?.Hp > 0 && _board.GetDistance(p.Hero.NodeId, m.Hero.NodeId) <= 2)) return;
+            SkillEnemies(p).Any(m => _board.GetDistance(p.Hero.NodeId, m.Hero.NodeId) <= 2)) return;
         int id = HasHeroBreak(p, 12001) ? 1201302 : 1201202;
         if (Layers(p, id) > 0) return;
         PutHeroStatus(p, id, id / 100, 1, 1, effects);
-        GiveRoundStats(p, 2, 2, effects);
+        SetActionStats(p, 2, 2, effects);
         DealCombatCard(p, effects);
     }
 
@@ -71,7 +98,7 @@ public sealed partial class GameRoom
     {
         var card = DealCombatCard(caster, effects);
         if (card == null) return;
-        foreach (var monster in Room.Monsters.Where(m => m.Hero?.Hp > 0 &&
+        foreach (var monster in SkillEnemies(caster).Where(m =>
             _board.GetDistance(m.Hero.NodeId, target.Hero.NodeId) <= 2).ToArray())
         {
             if (card.BattleCost > 0) DealChipHit(caster, monster, card.BattleCost, effects, killed);
@@ -92,9 +119,8 @@ public sealed partial class GameRoom
         });
     }
 
-    private async Task PassFriendsAsync(Player p)
+    private void CollectFriendVisits(Player p, List<HeroAttrEffect> effects, List<HeroAttrEffect> blessing)
     {
-        var effects = new List<HeroAttrEffect>();
         foreach (var ally in Room.Players.Where(a => a.Id != p.Id && a.Hero?.Hp > 0 &&
             a.Hero.TeamId == p.Hero.TeamId && a.Hero.NodeId == p.Hero.NodeId))
         {
@@ -117,17 +143,18 @@ public sealed partial class GameRoom
                 AddEdgeGold(ally, 3, effects);
                 OnRelicAtmTransferLocked(p, ally, effects);
             }
-            int boosts = (complete ? 1 : 0) + (ally.Hero.HeroId == 306 ? 1 : 0);
-            if (boosts > 0)
+            if (complete)
             {
-                PutHeroStatus(ally, 3051302, ally.Hero.HeroId == 306 ? 30513 : 30512,
-                    Layers(ally, 3051302) + boosts, 0, effects);
+                PutHeroStatus(ally, 3051203, 30512, 1, 0, effects);
                 AppendAddMoveSyncEffectLocked(ally, effects);
             }
             if (ally.Hero.HeroId == 306)
-                SetSherryReasoningStacksLocked(ally, Layers(ally, 3061201) + 1, effects);
+            {
+                PutHeroStatus(ally, 3051302, 30513, 1, 0, blessing);
+                SetSherryReasoningStacksLocked(ally, Layers(ally, 3061201) + 1, blessing);
+                AppendAddMoveSyncEffectLocked(ally, blessing);
+            }
         }
-        if (effects.Count != 0) await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Skill, 30512, effects);
     }
 
     // Map 82017 uses independent building slots. The final two slots are in reverse node order.
@@ -147,6 +174,11 @@ public sealed partial class GameRoom
                     _configs.Card.InfoDict[21019].Params.Last() + p.Hero.CardDistance,
                 _ => false
             };
+        }
+        if (req.CardId == 21010)
+        {
+            var ally = req.TargetIds.Count == 1 ? GetPlayer(req.TargetIds[0]) : null;
+            return ally?.Hero?.Hp > 0 && ally.Id != p.Id && ally.Hero.TeamId == p.Hero.TeamId;
         }
         if (req.CardId == 21015)
         {
@@ -186,7 +218,9 @@ public sealed partial class GameRoom
 
     private void ApplyErosion(Player owner, Player target, List<HeroAttrEffect> effects)
     {
-        if (!IsPveRoom || owner?.Hero?.HeroId != 129 || target?.Hero?.Hp is not > 0 || !IsMonsterActor(target)) return;
+        if (!IsPveRoom || owner?.Hero?.HeroId != 129 || !IsSkillEnemy(owner, target)) return;
+        var key = (owner.Id, target.Id);
+        _erosion[key] = _erosion.GetValueOrDefault(key) + 1;
         PutHeroStatus(target, 1291202, 12912, Layers(target, 1291202) + 1, 1, effects);
     }
 
@@ -200,7 +234,7 @@ public sealed partial class GameRoom
             ApplyAbyssEntry(monster, false, effects);
             return;
         }
-        if (monster.Hero.Hp <= 0 || !HasAbyssAt(monster.Hero.NodeId, 12922) || Layers(monster, 1290201) > 0) return;
+        if (!IsHiroEnemyMonster(monster) || monster.Hero.NotSelect || !HasAbyssAt(monster.Hero.NodeId, 12922) || Layers(monster, 1290201) > 0) return;
         int mod = _turnMoveBonus.GetValueOrDefault(monster.Id) - 2;
         _turnMoveBonus[monster.Id] = mod;
         PutHeroStatus(monster, 1290201, 12922, 1, 0, effects, buff_source.Types.source.Summon);
@@ -227,11 +261,20 @@ public sealed partial class GameRoom
 
     private async Task ConsumeAbyssSlowAsync(Player monster)
     {
-        if (Layers(monster, 1290201) == 0) return;
         var effects = new List<HeroAttrEffect>();
-        RemoveBuffByIdLocked(monster, 1290201, effects);
-        SyncMonsterMove(monster, 0, effects);
+        if (!RemoveBuffByIdLocked(monster, 1290201, effects)) return;
+        if (Layers(monster, 1120301) == 0) SyncMonsterMove(monster, 0, effects);
         await PushHeroAttrsLockedAsync(monster.Id, CauseOrigin.Types.source.Skill, 12902, effects);
+    }
+
+    private async Task FinishSlimeSlowAsync(Player monster)
+    {
+        if (Layers(monster, 1120301) == 0) return;
+        var effects = new List<HeroAttrEffect>();
+        RemoveBuffByIdLocked(monster, 1120301, effects);
+        // 移动中刚踩到的深渊减速留给下一次行动。
+        SyncMonsterMove(monster, _turnMoveBonus.GetValueOrDefault(monster.Id), effects);
+        await PushHeroAttrsLockedAsync(monster.Id, CauseOrigin.Types.source.Skill, 11203, effects);
     }
 
     private async Task ClearAbyssZonesAsync(long owner)
@@ -255,12 +298,12 @@ public sealed partial class GameRoom
         {
             foreach (var m in SkillEnemies(p).Where(m => _board.GetDistance(node, m.Hero.NodeId) <= (IsPveRoom ? 2 : 1)).ToArray())
             {
-                bool slowed = _turnMoveBonus.GetValueOrDefault(m.Id) < 0 || RoarPenalty(m) > 0;
+                bool slowed = Layers(m, 1290201) > 0 || _turnMoveBonus.GetValueOrDefault(m.Id) < 0 || RoarPenalty(m) > 0;
                 int bonus = GetNewRelicAllDamageBonusLocked(p, m, true);
                 // Summon hits mark only slowed monsters. Direct hits are handled separately.
                 ApplyHero307SkillDamageHitLocked(p, m, 1, bonus, effects, killed, isTentacle: true);
                 if (IsPveRoom && slowed && m.Hero.Hp > 0)
-                    PutHeroStatus(m, 1291202, 12912, Layers(m, 1291202) + 1, 1, effects, buff_source.Types.source.Summon);
+                    ApplyErosion(p, m, effects);
             }
         }
     }
@@ -272,7 +315,7 @@ public sealed partial class GameRoom
         int tentacle = IsPveRoom ? 12912 : 12911;
         var nodes = _board.Nodes.Keys.Where(id => _board.GetDistance(center, id) <= radius).ToArray();
         var select = new SelectLandS2C { PlayerId = p.Id };
-        select.NodeIds.AddRange(nodes);
+        select.NodeIds.Add(center);
         effects.Add(new HeroAttrEffect { PlayerId = p.Id, SelectLand = select });
         foreach (int node in nodes)
         {

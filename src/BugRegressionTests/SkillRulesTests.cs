@@ -183,6 +183,8 @@ internal static partial class Program
                 Require(Buff(p, 1131201) == 5, "Focus cap");
                 other.Hero.NodeId = 2;
                 await Call(g, "ResolveFocusStrike", p, enemy, 10, effects, new List<Player>());
+                Require(other.Hero.Hp == 12 && Buff(p, 1131201) == 3, "Only two extra stacks are spent on impact");
+                await Call(g, "FinishChallengeAsync", p, enemy);
                 Require(other.Hero.Hp == 12 && Buff(p, 1131201) == 2, "Focus splash");
                 break;
             case 114:
@@ -210,8 +212,14 @@ internal static partial class Program
                 while (ally.Hero.Cards.Count < 8) Card(f, ally, 10001);
                 Card(f, p, 10001);
                 h.SkillCds[skill] = 0;
-                await Request(ally.Id, 0, 0, h.Cards.Single().UniqueId);
-                Require(h.Cards.Count == 1 && h.UseSkillNum == 6 && h.Gold == 26, "Full hand ate a gift");
+                int gift = h.Cards.Single().UniqueId;
+                await Request(ally.Id, 0, 0, gift);
+                Require(h.Cards.Count == 0 && h.UseSkillNum == 7 && h.Gold == 27 && ally.Hero.Cards.Any(c => c.UniqueId == gift)
+                    && PendingCommand(g) == CmdIds.AbandonCardC2S && Get<long>(Value(g, "_pending"), "PlayerId") == ally.Id,
+                    "Full hand must accept the gift and prompt its recipient");
+                await g.HandleAbandonCardAsync(51, new AbandonCardC2S { CardUniqueIds = { gift } }, ally.Id);
+                Require(ally.Hero.Cards.Count == _configs.GetHandCardLimit(g.Room.MapType) && !ally.Hero.Cards.Any(c => c.UniqueId == gift),
+                    "Gift discard did not resolve");
                 break;
             case 119:
                 Card(f, p, 20001);
@@ -255,7 +263,8 @@ internal static partial class Program
             case 124:
                 await Call(g, "GainFoxlightLocked", p, 2, new List<HeroAttrEffect>());
                 Require(Buff(p, 1241101) == 1, "Foxfire missing");
-                enemy.Hero.Buffs[1] = new Buff { UniqueId = 1, BuffId = 1241101, Progress = 2 };
+                await Call(g, "GainFoxlightLocked", p, 2, new List<HeroAttrEffect>());
+                enemy.Hero.Buffs[1] = new Buff { UniqueId = 1, BuffId = 1241101, Progress = 1 };
                 await Cast(f, target: enemy.Id);
                 Require(enemy.Hero.Gold == 8 && h.Gold == 22, "Foxfire theft");
                 break;

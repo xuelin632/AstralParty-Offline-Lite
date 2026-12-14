@@ -135,27 +135,8 @@ public sealed partial class GameRoom
         {
             bool isXianNiang = drink.SummonId == CangliPveXianNiangSummonId;
             int healAmt = isXianNiang ? 3 : 2;
-            if (!IsPveRoom && mover.Hero.HeroId == 110) healAmt += 2; // 潘大猛被动：所有回血 +2
-
-            int oriHp = mover.Hero.Hp;
-            int newHp = Math.Min(mover.Hero.MaxHp, oriHp + healAmt);
-            int realHeal = newHp - oriHp;
-            mover.Hero.Hp = newHp;
-            effects.Add(new HeroAttrEffect
-            {
-                PlayerId = mover.Id,
-                Hp = new HeroHpChangeS2C
-                {
-                    PlayerId = mover.Id,
-                    ChangeHp = healAmt,
-                    OriHp = oriHp,
-                    CurrHp = newHp,
-                    RealChangeHp = realHeal,
-                    RealHp = newHp,
-                    MaxHp = mover.Hero.MaxHp,
-                    DamageType = 9
-                }
-            });
+            HealWithOverflowLocked(mover, healAmt, effects);
+            effects[^1].Hp.DamageType = 9;
             SyncPaparaLowHpPassiveLocked(mover, effects);
 
             var owner = GetActor(drink.OwnerId);

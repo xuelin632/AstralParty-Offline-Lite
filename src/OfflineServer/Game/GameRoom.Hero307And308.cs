@@ -479,11 +479,7 @@ public sealed partial class GameRoom
 
     private bool IsHiroSkillTarget(Player caster, Player unit)
     {
-        if (unit?.Hero?.Hp is not > 0 || unit.Hero.NotSelect ||
-            _board.GetDistance(caster.Hero.NodeId, unit.Hero.NodeId) > 6) return false;
-        if (IsPveRoom) return IsHiroEnemyMonster(unit);
-        return !IsMonsterActor(unit) && unit.Id != caster.Id && unit.Hero.TeamId != caster.Hero.TeamId
-            && _board.GetNode(unit.Hero.NodeId)?.LandType != (int)LandType.Hospital;
+        return IsSkillEnemy(caster, unit) && _board.GetDistance(caster.Hero.NodeId, unit.Hero.NodeId) <= 6;
     }
 
     private Player ResolveHero307SkillTargetLocked(Player caster, UseEffectCardC2S req)
@@ -495,7 +491,7 @@ public sealed partial class GameRoom
             return IsHiroSkillTarget(caster, selected) ? selected : null;
         }
 
-        var inRange = (IsPveRoom ? Room.Monsters : Room.Players)
+        var inRange = SkillEnemies(caster)
             .Where(unit => IsHiroSkillTarget(caster, unit)).ToList();
         if (inRange.Count == 0) return null;
 
@@ -526,7 +522,6 @@ public sealed partial class GameRoom
         if (victim?.Hero == null || victim.Hero.Hp <= 0 || baseDamage <= 0) return false;
 
         int dmg = baseDamage + GetHero308CourageDamageBonusLocked(caster) + extraAllDamageBonus;
-        if (_vulnerableTargets.GetValueOrDefault(victim.Id, 0) > 0) dmg += 1;
         dmg = ApplyDirectDamageModsLocked(victim, dmg, effects);
         if (dmg <= 0) return false;
 
@@ -786,6 +781,7 @@ public sealed partial class GameRoom
             else
             {
                 ApplyHero308WisdomAndHealLocked(target, skillId, skillEffects);
+                ApplySupportHealing(caster, skillEffects);
             }
 
             if (skillEffects.Count > 0)
@@ -930,17 +926,7 @@ public sealed partial class GameRoom
         }
 
         _emaWisdomMoveBonus[target.Id] = 2;
-        int dispMove = GetDisplayAddMoveForHero308Locked(target.Id);
-        effects.Add(new HeroAttrEffect
-        {
-            PlayerId = target.Id,
-            AddMove = new HeroAddMoveChangeS2C
-            {
-                PlayerId = target.Id,
-                CurrAddMove = Math.Max(0, dispMove),
-                CurrDecMove = Math.Max(0, -dispMove)
-            }
-        });
+        AppendAddMoveSyncEffectLocked(target, effects);
     }
 
     private Player ResolveHero308SkillTargetLocked(Player caster, UseEffectCardC2S req)
@@ -1401,13 +1387,6 @@ public sealed partial class GameRoom
     private int GetHero308WisdomMoveBonusLocked(Player player)
         => player == null ? 0 : _emaWisdomMoveBonus.GetValueOrDefault(player.Id, 0);
 
-    private int GetDisplayAddMoveForHero308Locked(long playerId)
-    {
-        int turnBonus = _turnMoveBonus.GetValueOrDefault(playerId, 0);
-        int overload = _mollyOverloadActive.Contains(playerId) ? 3 : 0;
-        int wisdom = _emaWisdomMoveBonus.GetValueOrDefault(playerId, 0);
-        return turnBonus + overload + wisdom;
-    }
 
     /// <summary>
     /// 玩家掷出移动骰子后消耗 3080102【运用智慧】（KeepRound=0, IsTriggerClear=True）：
@@ -1450,17 +1429,7 @@ public sealed partial class GameRoom
         }
         await _sink.SendPushAsync(CmdIds.MovePointBuffS2C, mpMsg);
 
-        int remainDisp = GetDisplayAddMoveForHero308Locked(player.Id);
-        effects.Add(new HeroAttrEffect
-        {
-            PlayerId = player.Id,
-            AddMove = new HeroAddMoveChangeS2C
-            {
-                PlayerId = player.Id,
-                CurrAddMove = Math.Max(0, remainDisp),
-                CurrDecMove = Math.Max(0, -remainDisp)
-            }
-        });
+        AppendAddMoveSyncEffectLocked(player, effects);
 
         await PushHeroAttrsLockedAsync(
             player.Id,

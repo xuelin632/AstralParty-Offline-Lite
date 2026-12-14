@@ -10,10 +10,9 @@ public sealed partial class GameRoom
 {
     // 侦探出击(30611/30612)：主动挑战后获得一层推理时间，最高四层；
     // 每层攻击力 +1，自身回合结束时减少一层，倒地不会清除。
-    private void OnSherryChallengeStartedLocked(Player attacker, Player defender, bool isFightBack, List<HeroAttrEffect> effects)
+    private void OnSherryChallengeEndedLocked(Player attacker, Player defender, List<HeroAttrEffect> effects)
     {
-        if (isFightBack || attacker?.Hero == null || attacker.Hero.HeroId != 306 ||
-            attacker.Hero.Hp <= 0 || IsMonsterActor(attacker) || defender?.Hero == null || defender.Hero.Hp <= 0)
+        if (attacker?.Hero?.HeroId != 306 || IsMonsterActor(attacker) || defender?.Hero == null)
             return;
 
         bool enemy = IsPveRoom

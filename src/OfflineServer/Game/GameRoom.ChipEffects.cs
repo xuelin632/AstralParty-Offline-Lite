@@ -72,7 +72,7 @@ public sealed partial class GameRoom
     private void ApplySupportHealing(Player caster, List<HeroAttrEffect> effects)
     {
         if (!HasRelic(caster, 50041)) return;
-        foreach (long id in effects.Where(e => e.Hp?.OriHp > 0 && e.Hp.RealChangeHp > 0)
+        foreach (long id in effects.Where(e => e.Hp?.OriHp > 0 && (e.Hp.ChangeHp > 0 || e.Hp.RealChangeHp > 0))
             .Select(e => e.PlayerId).Distinct().ToArray())
         {
             var ally = GetPlayer(id);

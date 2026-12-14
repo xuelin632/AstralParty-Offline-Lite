@@ -94,6 +94,29 @@ public sealed partial class GameRoom
         PutHeroStatus(p,10490101,104901,Layers(p,10490101)+count,0,fx);
     }
 
+    // Map skills, ash cards, healing and the fan all use one visible status.
+    private bool SpendWarmth(Player p, int count, List<HeroAttrEffect> effects)
+    {
+        int current = Layers(p, 10490101);
+        if (count <= 0 || current < count) return false;
+        if (current == count) RemoveBuffByIdLocked(p, 10490101, effects);
+        else PutHeroStatus(p, 10490101, 104901, current - count, 0, effects);
+        // Each ash card tracks its own purification. Expiration is not an explicit spend.
+        bool changed = false;
+        foreach (var card in p.Hero.Cards)
+        {
+            if (card.CardId != 21022) continue;
+            changed = true;
+            card.PurifyNum += count;
+            if (card.PurifyNum < 4) continue;
+            card.CardId = 21020;
+            card.BattleCost = _configs.Card.InfoDict[21020].Cost;
+            card.PurifyNum = 0;
+        }
+        if (changed) effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
+        return true;
+    }
+
     private int Mind(Player p) => _actorMindStacks.GetValueOrDefault(p.Id,3);
 
     private void TrackLostMind(int count,List<HeroAttrEffect> fx)
@@ -133,6 +156,11 @@ public sealed partial class GameRoom
     private void BattleMonsterStats(Player a,Player b,ref int atk,ref int def)
     {
         if(!IsPveRoom) return;
+        // 孔雀开屏只在与铜盏孔雀交战时提供临时攻防。
+        if (b.Hero.HeroId == 1046 && IsMonsterActor(b) && !IsMonsterActor(a))
+            atk += 2 * Math.Max(0, Layers(a, 10460101) - Layers(b, 10460101));
+        if (a.Hero.HeroId == 1046 && IsMonsterActor(a) && !IsMonsterActor(b))
+            def += 2 * Math.Max(0, Layers(b, 10460101) - Layers(a, 10460101));
         if(HasMonsterPassive(a,101811) && Layers(b,2101001)>0) atk+=2;
         if(HasMonsterPassive(a,102911) && b.Hero.Cards.Count<4) atk+=3;
         if(HasModification(b))

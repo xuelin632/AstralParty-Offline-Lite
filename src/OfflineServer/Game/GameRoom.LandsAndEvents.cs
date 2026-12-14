@@ -266,17 +266,7 @@ public sealed partial class GameRoom
                 if (inHospital)
                 {
                     _hospitalSkipTurns[p.Id] = 1;
-                    int heal = Math.Min(healVal, p.Hero.MaxHp - p.Hero.Hp);
-                    if (heal > 0)
-                    {
-                        int ori = p.Hero.Hp;
-                        p.Hero.Hp += heal;
-                        effects.Add(new HeroAttrEffect
-                        {
-                            PlayerId = p.Id,
-                            Hp = new HeroHpChangeS2C { PlayerId = p.Id, ChangeHp = heal, OriHp = ori, CurrHp = p.Hero.Hp, RealChangeHp = heal, RealHp = p.Hero.Hp, MaxHp = p.Hero.MaxHp }
-                        });
-                    }
+                    HealWithOverflowLocked(p, healVal, effects);
                 }
                 else
                 {
@@ -402,6 +392,12 @@ public sealed partial class GameRoom
                 await _sink.SendAckAsync(CmdIds.MonsterPursuitS2C, upSn, new MonsterPursuitS2C { PlayerId = playerId, Exit = true });
                 return;
             }
+            if (!CurrentWalker(player) || _pending?.CmdId != CmdIds.MonsterPursuitC2S || _pending.PlayerId != playerId)
+            {
+                if (upSn != 0) await _sink.SendAckAsync(CmdIds.MonsterPursuitS2C, upSn, new MonsterPursuitS2C { PlayerId = playerId, Exit = true }, 1);
+                return;
+            }
+            _pending = null;
             var monster = req.SelectId > 0 ? GetActor(req.SelectId) : null;
             if (monster?.Hero == null || monster.Hero.Hp <= 0 || !IsMonsterActor(monster))
             {
@@ -461,7 +457,7 @@ public sealed partial class GameRoom
 
         Console.WriteLine($"[Land/Pursuit] {player.Nick} 传送追击 {target.Nick} @ 格子 {destNodeId}");
 
-        // 等待飞门传送动画播完后直接进入战斗！
+        // PvE gates use the same encounter prompt as walking. The destination land does not trigger.
         _skipLandingAfterBattle = true;
         _ = RunDelayedAsync(1300, async () =>
         {
@@ -469,12 +465,14 @@ public sealed partial class GameRoom
             try
             {
                 if (Room == null || Room.State != Room.Types.State.Running) return;
-                if (player.Hero.Hp > 0 && target.Hero.Hp > 0)
+                if (player.Hero.Hp > 0 && target.Hero.Hp > 0 && player.Hero.NodeId == target.Hero.NodeId)
                 {
-                    await StartFightLockedAsync(player, target);
+                    if (isMonsterPursuit) await TriggerEncounterLockedAsync(player, target);
+                    else await StartFightLockedAsync(player, target);
                 }
                 else
                 {
+                    _skipLandingAfterBattle = false;
                     await EndCurrentTurnLockedAsync();
                 }
             }
@@ -661,13 +659,7 @@ public sealed partial class GameRoom
             {
                 case 40001: // 回复 2 点生命
                 {
-                    int heal = Math.Min(2, h.MaxHp - h.Hp);
-                    if (heal > 0)
-                    {
-                        int ori = h.Hp;
-                        h.Hp += heal;
-                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C { PlayerId = p.Id, ChangeHp = heal, OriHp = ori, CurrHp = h.Hp, RealChangeHp = heal, RealHp = h.Hp, MaxHp = h.MaxHp } });
-                    }
+                    HealWithOverflowLocked(p, 2, effects);
                     break;
                 }
                 case 40002: // 受到 2 点伤害
@@ -721,7 +713,7 @@ public sealed partial class GameRoom
                 case 40010: // 丢 3 张牌
                 {
                     int drop = Math.Min(destId == 40010 ? 3 : 1, h.Cards.Count);
-                    for (int i = 0; i < drop; i++) h.Cards.RemoveAt(Random.Shared.Next(h.Cards.Count));
+                    for (int i = 0; i < drop; i++) DiscardRandomCard(p, effects);
                     if (drop > 0) effects.Add(BuildCardChangeEffect(p.Id, h));
                     break;
                 }
@@ -1457,6 +1449,10 @@ public sealed partial class GameRoom
 
         // 标记层数参与筹码与技能计算，通用易伤固定为 1。
         int dmg = rawDamage + (IsPveRoom && target.Hero.MarkNum > 0 ? 1 : 0);
+        if (!IsPveRoom && target.Hero.HeroId == 110) dmg++;
+        if (!IsPveRoom && target.Hero.HeroId == 126) dmg = Math.Max(0, dmg - Layers(target, 1261101));
+        if (_vulnerableTargets.GetValueOrDefault(target.Id) > 0) dmg++;
+        if (_vulnerableCaster.ContainsKey(target.Id)) dmg++;
         // 2. 命运格下次受伤增减
         if (_destinyNextDmgMod.Remove(target.Id, out int mod))
         {
@@ -1466,7 +1462,7 @@ public sealed partial class GameRoom
         dmg = ApplySherryFriendGuardLocked(target, dmg);
         dmg = ApplyLibrary82016TrueCulpritDamageModLocked(target, dmg);
 
-        // 3. 恋(107) 鼠鼠护盾：抵挡任意来源的下一次伤害并同步移除护盾 Buff 图标 1071102
+        // 鼠鼠护盾只抵挡下一次伤害。
         if (dmg > 0 && _turnDamageShield.TryGetValue(target.Id, out int shield) && shield > 0)
         {
             int blocked = Math.Min(dmg, shield);
@@ -1474,11 +1470,11 @@ public sealed partial class GameRoom
             _turnDamageShield.Remove(target.Id);
             if (effects != null)
             {
-                RemoveBuffByIdLocked(target, 1071102, effects);
+                RemoveBuffByIdLocked(target, IsPveRoom ? 1071101 : 1071102, effects);
             }
             else
             {
-                var shieldBuff = target.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 1071102);
+                var shieldBuff = target.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId is 1071101 or 1071102);
                 if (shieldBuff != null) target.Hero.Buffs.Remove(shieldBuff.UniqueId);
             }
             Console.WriteLine($"[Skill/107] {target.Nick} 鼠鼠护盾抵挡 {blocked} 点伤害 (剩余={dmg})");

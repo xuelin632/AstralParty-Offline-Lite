@@ -11,10 +11,12 @@ public sealed partial class GameRoom
     private int RelicPriceLocked(Player player) =>
         Math.Max(0, _configs.RelicShopPrice - (_saleDiscount.Contains(player.Id) ? 5 : 0));
 
-    private static void HealWithOverflowLocked(Player player, int amount, List<HeroAttrEffect> effects)
+    private void HealWithOverflowLocked(Player player, int amount, List<HeroAttrEffect> effects)
     {
         // 官服的治愈包保留原治疗量，只有结算后的血量受上限约束。
         var h = player.Hero;
+        if (amount <= 0 || h.Hp <= 0) return;
+        if (!IsPveRoom && h.HeroId == 110) amount += 2;
         int before = h.Hp;
         h.Hp = Math.Min(h.MaxHp, before + amount);
         effects.Add(new HeroAttrEffect { PlayerId = player.Id, Hp = new HeroHpChangeS2C
@@ -323,6 +325,28 @@ public sealed partial class GameRoom
         PublishStatus(ally, b, false, effects);
     }
 
+    private bool _pageOverflowPending;
+
+    private void GrantEventPages(List<HeroAttrEffect> effects)
+    {
+        foreach (var rin in Room.Players.Where(x => x.Hero?.HeroId == 121 && x.Hero.Hp > 0))
+        {
+            GrantSkillCard(rin, IsPveRoom ? 20031 : 20030, effects);
+            if (rin.Hero.Cards.Count > _configs.GetHandCardLimit(Room.MapType)) _pageOverflowPending = true;
+        }
+    }
+
+    private readonly Dictionary<long, long> _investigationOwners = new();
+
+    // 多名凛同时超限时逐一发弃牌请求，避免覆盖前一位玩家的待处理操作。
+    private async Task ResolvePageOverflowAsync(Func<Task> next)
+    {
+        foreach (var rin in Room.Players.Where(p => p.Hero?.HeroId == 121 && p.Hero.Hp > 0))
+            if (await TryPromptAbandonCardIfOverflowLockedAsync(rin, () => ResolvePageOverflowAsync(next))) return;
+        _pageOverflowPending = false;
+        await next();
+    }
+
     private int _investigationEvent = 12702;
 
     private Player FindBonnie() => Room.Players.FirstOrDefault(p => p.Hero?.HeroId == 127);
@@ -338,7 +362,7 @@ public sealed partial class GameRoom
     {
         var bonnie = FindBonnie();
         if (bonnie == null) return;
-        foreach (var m in Room.Monsters.Where(m => m.Hero?.Hp > 0))
+        foreach (var m in SkillEnemies(bonnie))
         {
             bool boss = m.Hero.MonsterType is Hero.Types.MonsterType.PveBoss or Hero.Types.MonsterType.Boss;
             if (boss != (id == 12705)) continue;
@@ -373,14 +397,15 @@ public sealed partial class GameRoom
         var trigger = killer == null || IsMonsterActor(killer) ? bonnie : killer;
         int id = _investigationEvent;
         ApplyInvestigationLocked(id, trigger, effects);
+        GrantEventPages(effects);
         _investigationEvent = Math.Min(12705, id + 1);
-        await PushHeroAttrsLockedAsync(trigger.Id, CauseOrigin.Types.source.Event, id, effects);
         await _sink.SendPushAsync(CmdIds.TriggerEventS2C, BuildEventNoticeLocked(trigger.Id, id));
+        await PushHeroAttrsLockedAsync(trigger.Id, CauseOrigin.Types.source.Event, id, effects);
     }
 
     private int InvestigationAttackLocked(Player attacker, Player defender, bool isCounter, List<HeroAttrEffect> effects)
     {
-        if (!IsPveRoom || IsMonsterActor(attacker) || !IsMonsterActor(defender)) return 0;
+        if (IsMonsterActor(attacker) || (IsPveRoom && !IsMonsterActor(defender))) return 0;
         int bonus = attacker.Hero.HeroId == 127 && defender.Hero.MarkNum > 0 ? 3 : 0;
         if (!isCounter && RemoveBuffByIdLocked(attacker, 1270202, effects))
             bonus += defender.Hero.MarkNum;

@@ -17,7 +17,7 @@ public sealed partial class GameRoom
         bool alive = t?.Hero?.Hp > 0;
         bool person = alive && !IsMonsterActor(t);
         bool ally = person && t.Hero.TeamId == h.TeamId;
-        bool enemy = alive && (IsPveRoom ? IsMonsterActor(t) : person && t != p && !ally);
+        bool enemy = IsSkillEnemy(p, t);
         int range = alive ? _board.GetDistance(h.NodeId, t.Hero.NodeId) : int.MaxValue;
         bool Node(int max) => req.TargetNodeIds.Count == 1 && _board.GetNode(req.TargetNodeIds[0]) != null
             && _board.GetDistance(h.NodeId, req.TargetNodeIds[0]) <= max;
@@ -27,8 +27,7 @@ public sealed partial class GameRoom
             if (cards.Distinct().Count() != cards.Count || cards.Any(uid => !h.Cards.Any(c => c.UniqueId == uid)))
                 return false;
             if (id == 303 && cards.Count != 3) return false;
-            if (id == 118 && (cards.Count is < 1 or > 3 || !person || t == p ||
-                t.Hero.Cards.Count + cards.Count > _configs.GetHandCardLimit(Room.MapType))) return false;
+            if (id == 118 && (cards.Count is < 1 or > 3 || !person || t == p)) return false;
             if (id == 119 && cards.Count > 0 && (req.SkillId != 11903 || cards.Count != 1 ||
                 !IsCombatCard(h.Cards.First(c => c.UniqueId == cards[0])))) return false;
         }
@@ -48,14 +47,16 @@ public sealed partial class GameRoom
         }
         return id switch
         {
-            107 => IsPveRoom ? ally : enemy && range <= 8,
+            107 => IsPveRoom ? ally : enemy && range <= 8 && t.Hero.Cards.Count > 0,
             109 => enemy && range <= 7,
             112 => (IsPveRoom ? ally : enemy) && (req.SkillId == 11203 || range <= 10),
             114 => IsPveRoom ? enemy : person,
             115 => enemy && range <= (req.SkillId == 11503 ? 6 : 4),
             118 => IsPveRoom ? ally : enemy,
             120 => enemy && (IsPveRoom || range > 6 && !IsAlanaIronMaidenActiveLocked(t)),
-            122 => req.SkillId != 12203 || req.TargetNodeIds.Count == 0 || Node(3),
+            122 => req.SkillId == 12203 ? req.TargetNodeIds.Count == 0 || Node(3)
+                : h.Cards.Count >= 2 && SkillEnemies(p).Any(x => _board.GetDistance(h.NodeId, x.Hero.NodeId) <= 6),
+            126 => IsPveRoom || SkillEnemies(p).Any(x => _board.GetDistance(h.NodeId, x.Hero.NodeId) <= 4),
             123 or 303 or 308 => !IsPveRoom || ally,
             124 => person && t != p,
             125 or 127 => enemy,
@@ -73,11 +74,18 @@ public sealed partial class GameRoom
     private bool IsCombatCard(CardInfo c) => _configs.Card.InfoDict.TryGetValue(c.CardId, out var cfg)
         && cfg.CardType is CardType.Attack or CardType.Defend;
 
-    private IEnumerable<Player> SkillEnemies(Player p) => IsPveRoom
-        ? Room.Monsters.Where(m => m.Hero?.Hp > 0 && !m.Hero.NotSelect)
-        : Room.Players.Where(x => x != p && x.Hero?.Hp > 0 && !x.Hero.NotSelect
-            && x.Hero.TeamId != p.Hero.TeamId
-            && (_board.GetNode(x.Hero.NodeId)?.LandType ?? 0) != (int)LandType.Hospital);
+    private bool IsSkillEnemy(Player caster, Player target)
+    {
+        if (target?.Hero is not { Hp: > 0, NotSelect: false } || target.Id == caster.Id ||
+            IsBranchAlly(target) || IsProtectedScientist(target)) return false;
+        if (IsPveRoom) return IsMonsterActor(target);
+        return (IsMonsterActor(target) || target.Hero.TeamId != caster.Hero.TeamId) &&
+            _board.GetNode(target.Hero.NodeId)?.LandType != (int)LandType.Hospital;
+    }
+
+    private IEnumerable<Player> SkillEnemies(Player p) =>
+        (IsPveRoom ? Room.Monsters.AsEnumerable() : Room.Players.Concat(Room.Monsters))
+            .Where(x => IsSkillEnemy(p, x));
 
     private async Task OfferSkillBattleAsync(Player p, Player target)
     {
@@ -109,6 +117,12 @@ public sealed partial class GameRoom
 
     private async Task GrantDiceCardsAsync(Player p, IEnumerable<int> rolls)
     {
+        if (p.Hero.HeroId == 105 && HasHeroBreak(p, 10501) && rolls.Any(n => n < 2) && _padmanNextAtkDiceSix.Add(p.Id))
+        {
+            var charge = new List<HeroAttrEffect>();
+            PutHeroStatus(p, 1051201, 10512, 1, 0, charge);
+            await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Skill, 10512, charge);
+        }
         if (p.Hero.HeroId != 123) return;
         var effects = new List<HeroAttrEffect>();
         foreach (int n in rolls)
@@ -138,14 +152,13 @@ public sealed partial class GameRoom
 
     private void ResolveFocusStrike(Player p, Player primary, int damage, List<HeroAttrEffect> effects, List<Player> killed)
     {
-        if (IsPveRoom && HasHeroBreak(p, 11301) && Layers(p, 1131201) == 5)
+        if (damage > 0 && IsPveRoom && HasHeroBreak(p, 11301) && Layers(p, 1131201) == 5)
         {
             ChangeFocus(p, -2, effects);
-            foreach (var m in Room.Monsters.Where(m => m.Id != primary.Id && m.Hero?.Hp > 0 &&
+            foreach (var m in SkillEnemies(p).Where(m => m.Id != primary.Id &&
                 _board.GetDistance(p.Hero.NodeId, m.Hero.NodeId) <= 2).ToArray())
                 ApplyHero307SkillDamageHitLocked(p, m, damage * 88 / 100, 0, effects, killed);
         }
-        ChangeFocus(p, -1, effects);
     }
 
     private int LimitWeaknessDie(Player p, int value) =>
@@ -181,6 +194,4 @@ public sealed partial class GameRoom
             AddEdgeGold(p, 1, effects);
         }
     }
-    private static bool UsesOverflow(Hero h) =>
-        h.HeroId == 304 || h.Buffs.Values.Any(b => b.BuffId is 1230101 or 1230201);
 }

@@ -247,6 +247,13 @@ public sealed partial class GameRoom
         }
     }
 
+    private void DiscardRandomCard(Player p, List<HeroAttrEffect> effects)
+    {
+        var card = p.Hero.Cards[Random.Shared.Next(p.Hero.Cards.Count)];
+        p.Hero.Cards.Remove(card);
+        if (p.Hero.HeroId == 108 && IsCombatCard(card)) AddEdgeGold(p, 1, effects);
+    }
+
     /// <summary>
     /// 检查玩家手牌是否超出模式上限；超出时人类弹 5075 AbandonCard 选牌弃置，Bot 自动弃牌。
     /// 返回 true 表示已挂起等待人类弃牌（调用方应立即 return）。
@@ -256,7 +263,7 @@ public sealed partial class GameRoom
         if (player?.Hero == null || Room == null || Room.State != Room.Types.State.Running)
             return false;
         int limit = _configs.GetHandCardLimit(Room.MapType);
-        int overflow = player.Hero.Cards.Count - limit;
+        int overflow = player.Hero.Cards.Count(c => !c.IsTemp) - limit;
         if (overflow <= 0) return false;
 
         if (!player.IsBot)
@@ -271,19 +278,19 @@ public sealed partial class GameRoom
 
         // Bot 自动弃掉多余手牌
         var droppedUids = new List<int>();
-        for (int i = 0; i < overflow && player.Hero.Cards.Count > limit; i++)
+        int coins = 0;
+        foreach (var drop in player.Hero.Cards.Where(c => !c.IsTemp).TakeLast(overflow).Reverse().ToArray())
         {
-            var drop = player.Hero.Cards[player.Hero.Cards.Count - 1];
-            player.Hero.Cards.RemoveAt(player.Hero.Cards.Count - 1);
+            player.Hero.Cards.Remove(drop);
+            if (player.Hero.HeroId == 108 && IsCombatCard(drop)) coins++;
             droppedUids.Add(drop.UniqueId);
         }
         var push = new AbandonCardS2C { PlayerId = player.Id };
         push.CardUniqueIds.AddRange(droppedUids);
         await _sink.SendPushAsync(CmdIds.AbandonCardS2C, push);
-        await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 0, new[]
-        {
-            BuildCardChangeEffect(player.Id, player.Hero)
-        });
+        var effects = new List<HeroAttrEffect> { BuildCardChangeEffect(player.Id, player.Hero) };
+        if (coins > 0) AddEdgeGold(player, coins, effects);
+        await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 0, effects);
         return false;
     }
 
@@ -295,7 +302,8 @@ public sealed partial class GameRoom
         {
             var player = GetPlayer(playerId);
             var resp = new AbandonCardS2C { PlayerId = playerId };
-            if (Room != null && Room.State == Room.Types.State.Running && player?.Hero != null)
+            if (Room?.State == Room.Types.State.Running && player?.Hero != null &&
+                (_pending?.CmdId != CmdIds.AbandonCardC2S || _pending.PlayerId == playerId))
             {
                 int limit = _configs.GetHandCardLimit(Room.MapType);
                 var discardedBattle = player.Hero.Cards.Where(IsCombatCard).Select(c => c.UniqueId).ToHashSet();
@@ -303,18 +311,18 @@ public sealed partial class GameRoom
                 var removed = new List<int>();
                 for (int i = player.Hero.Cards.Count - 1; i >= 0; i--)
                 {
-                    if (uids.Contains(player.Hero.Cards[i].UniqueId))
+                    if (!player.Hero.Cards[i].IsTemp && uids.Contains(player.Hero.Cards[i].UniqueId))
                     {
                         removed.Add(player.Hero.Cards[i].UniqueId);
                         player.Hero.Cards.RemoveAt(i);
                     }
                 }
                 // 若仍超上限（如超时传空），自动从末尾补弃到上限
-                while (player.Hero.Cards.Count > limit)
+                while (player.Hero.Cards.Count(c => !c.IsTemp) > limit)
                 {
-                    var last = player.Hero.Cards[player.Hero.Cards.Count - 1];
+                    var last = player.Hero.Cards.Last(c => !c.IsTemp);
                     removed.Add(last.UniqueId);
-                    player.Hero.Cards.RemoveAt(player.Hero.Cards.Count - 1);
+                    player.Hero.Cards.Remove(last);
                 }
                 resp.CardUniqueIds.AddRange(removed);
                 await _sink.SendAckAsync(CmdIds.AbandonCardS2C, upSn, resp);
@@ -480,6 +488,7 @@ public sealed partial class GameRoom
                 if (_board.GetNode(targetNode) != null)
                 {
                     PlaceLandTrapLocked(caster, targetNode, summonId: 2101);
+                    GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
                 }
                 return true;
             }
@@ -607,8 +616,8 @@ public sealed partial class GameRoom
                 return true;
             }
 
-            case 21024: // 人机交融：目标回复 1 血/心智 + 自身出牌数 +1
-                applyHeal(targetPlayer ?? caster, 1);
+            case 21024: // 人机交融：目标心智 +1，自身本回合出牌数 +1
+                ChangeMindStacksLocked(targetPlayer ?? caster, 1, effects);
                 GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
                 return true;
 
@@ -740,7 +749,7 @@ public sealed partial class GameRoom
             UseCardNum = new HeroUseCardNumChangeS2C
             {
                 PlayerId = player.Id,
-                UseCardNum = _turnCardUsedCount.GetValueOrDefault(player.Id),
+                UseCardNum = Math.Max(0, player.Hero.UseCardMaxNum - _turnCardUsedCount.GetValueOrDefault(player.Id)),
                 UseCardMaxNum = player.Hero.UseCardMaxNum
             }
         });
@@ -772,8 +781,15 @@ public sealed partial class GameRoom
         var b = target.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == buffId);
         if (b == null) return false;
         if (buffId == 10091202 && HasRelic(target, 50037)) return false;
+        if (buffId is 1071101 or 1071102) _turnDamageShield.Remove(target.Id);
         OnChipStatusRemoved(target, buffId, effects);
         target.Hero.Buffs.Remove(b.UniqueId);
+        if (buffId == 10331101 && target.Hero.HeroId == 1033 && target.Hero.NotSelect)
+        {
+            target.Hero.NotSelect = false;
+            effects.Add(new HeroAttrEffect { PlayerId = target.Id,
+                NotSelect = new HeroNotSelectS2C { PlayerId = target.Id, NotSelect = false } });
+        }
         effects.Add(new HeroAttrEffect
         {
             PlayerId = target.Id,

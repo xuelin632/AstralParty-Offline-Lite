@@ -85,7 +85,7 @@ public sealed partial class GameRoom
         void DamageHeroByBoss(Player victim, int rawDmg)
         {
             if (victim?.Hero == null || victim.Hero.Hp <= 0) return;
-            int d = ApplyDirectDamageModsLocked(victim, rawDmg, effects);
+            int d = ApplyDirectDamageModsLocked(victim, FirewallDamage(monster, victim, rawDmg), effects);
             if (d <= 0) return;
             int ori = victim.Hero.Hp;
             victim.Hero.Hp = Math.Max(0, ori - d);

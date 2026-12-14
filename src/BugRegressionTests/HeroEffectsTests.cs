@@ -381,6 +381,10 @@ internal static partial class Program
         await PlayChipCard(f, 21006, a);
         Require(Buff(p, 3041201) == 5 && h.Defense == 6 && h.CureNum == 8, "Full HP group card");
         await End(f);
+        Require(h.Attack == 2 && a.Hero.Attack == 3 && b.Hero.Attack == 3, "Ally attack expired on Dorothy's turn");
+        await Call(f.Game, "ClearTurnTempBonusesLockedAsync", a.Id);
+        Require(a.Hero.Attack == 2 && b.Hero.Attack == 3, "Ally expiry must be independent");
+        await Call(f.Game, "ClearTurnTempBonusesLockedAsync", b.Id);
         Require(h.Attack == 2 && a.Hero.Attack == 2 && b.Hero.Attack == 2 && !B(a).Contains(3040202), "Team cleanup");
     }
 
@@ -443,6 +447,8 @@ internal static partial class Program
             Invoke(f.Game, "CollectDorothyVisits", p, new HeroSkillMoveEffectS2C(), new List<HeroAttrEffect>());
         Require(p.Hero.Attack == 3 && b.Hero.Attack == 3 && p.Hero.Defense == 6, "Visit stacking");
         await End(f);
+        Require(p.Hero.Attack == 2 && b.Hero.Attack == 3, "Visit ended before ally turn");
+        await Call(f.Game, "ClearTurnTempBonusesLockedAsync", b.Id);
         Require(p.Hero.Attack == 2 && b.Hero.Attack == 2, "Visit bonus leaked");
         p.Hero.SkillCds.Clear();
         p.Hero.Hp = 10;

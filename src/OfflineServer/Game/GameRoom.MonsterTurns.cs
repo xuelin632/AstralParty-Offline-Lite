@@ -68,6 +68,16 @@ public sealed partial class GameRoom
         if(fx.Count>0) await PushHeroAttrsLockedAsync(fx[0].PlayerId,CauseOrigin.Types.source.Unknown,0,fx);
     }
 
+    private int FirewallDamage(Player monster, Player target, int damage) =>
+        Layers(target, 1201302) > 0 && Distance(monster, target) > 2 ? Math.Max(0, damage - 1) : damage;
+
+    private void DealMonsterHit(Player monster, Player target, int damage, List<HeroAttrEffect> effects)
+    {
+        int before = target.Hero.Hp;
+        DealEventDamageLocked(target, FirewallDamage(monster, target, damage), effects);
+        OnMonsterDamagedPlayerForHero307Locked(monster, target, before - target.Hero.Hp, effects);
+    }
+
     private async Task MonsterPassingAsync(Player m,IEnumerable<Player> players)
     {
         var fx=new List<HeroAttrEffect>();
@@ -79,7 +89,7 @@ public sealed partial class GameRoom
                 AddEdgeGold(p,-n,fx);
                 AddEdgeGold(m,n,fx);
             }
-            if(HasMonsterPassive(m,104011)) DealEventDamageLocked(p,2,fx);
+            if(HasMonsterPassive(m,104011)) DealMonsterHit(m,p,2,fx);
         }
         if(fx.Count>0) await PushHeroAttrsLockedAsync(m.Id,CauseOrigin.Types.source.Skill,0,fx);
     }
@@ -98,7 +108,7 @@ public sealed partial class GameRoom
             foreach(var p in players.Where(x=>Distance(m,x)<=5))
             {
                 bool marked=Layers(p,10711103)>0;
-                if(marked || low && Has(107113)) DealEventDamageLocked(p,3,fx);
+                if(marked || low && Has(107113)) DealMonsterHit(m,p,3,fx);
                 if(marked) ConsumeTag(p,fx);
             }
         }
@@ -133,7 +143,7 @@ public sealed partial class GameRoom
             if(h.Hp==0) { _bossDefeated=true; return; }
         }
         if(Has(101912) && h.Hp*2<h.MaxHp)
-            Lightning(m,Room.Players.Where(p=>p.Hero?.Hp>0).ToList(),(p,d)=>DealEventDamageLocked(p,d,fx));
+            Lightning(m,Room.Players.Where(p=>p.Hero?.Hp>0).ToList(),(p,d)=>DealMonsterHit(m,p,d,fx));
         if(Has(101812)||Has(107711))
         {
             var targets=Room.Players.Where(p=>p.Hero?.Hp>0 && Layers(p,2101001)>0).ToList();

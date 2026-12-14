@@ -1570,7 +1570,7 @@ public sealed partial class GameRoom
     {
         if (victim?.Hero == null || victim.Hero.Hp <= 0 || rawDmg <= 0) return;
         var effects = new List<HeroAttrEffect>();
-        int d = ApplyDirectDamageModsLocked(victim, rawDmg, effects);
+        int d = ApplyDirectDamageModsLocked(victim, FirewallDamage(monster, victim, rawDmg), effects);
         if (d <= 0)
         {
             if (effects.Count > 0)
@@ -1774,32 +1774,15 @@ public sealed partial class GameRoom
             var moveBroadcast = new MoveS2C { PlayerId = monster.Id, End = true };
             moveBroadcast.NodeIds.AddRange(path);
             await _sink.SendPushAsync(CmdIds.MoveS2C, moveBroadcast);
+            await FinishSlimeSlowAsync(monster);
         }
 
         Console.WriteLine($"[Lib82016/怪物移动] {monster.Nick}(Cfg={cfgId}) 骰={baseSteps}+加成({turnMod + passiveMod})={steps} 步, 仅罪证={crimeOnly}, 遭遇={collidedPlayer?.Nick ?? "无"}");
 
         if (await ResolveShadowStopLockedAsync(monster)) return true;
         int waitMs = Math.Max(600, path.Count * 360 + 350);
-        if (collidedPlayer != null)
-        {
-            var monRef = monster;
-            var plyRef = collidedPlayer;
-            _ = RunDelayedAsync(waitMs, async () =>
-            {
-                await _gate.WaitAsync();
-                try
-                {
-                    if (Room == null || Room.State != Room.Types.State.Running) return;
-                    // 怪物主动攻击时默认玩家不可反击（若玩家打出 10014 闪避反击并闪避成功，将在战后靠反击层数触发反击）
-                    await StartFightLockedAsync(monRef, plyRef, allowCounter: HasMosesWeakness(monRef, plyRef));
-                }
-                finally { _gate.Release(); }
-            });
-        }
-        else
-        {
-            _ = RunDelayedAsync(waitMs, ExecuteNextMonsterTurnAsync);
-        }
+        if (collidedPlayer != null) QueueContactFights(monster, challengeTargets);
+        _ = RunDelayedAsync(waitMs, ExecuteNextMonsterTurnAsync);
         return true;
     }
 

@@ -19,7 +19,6 @@ public sealed partial class GameRoom
     private readonly Dictionary<long, int> _actorEnergyStacks = new();
     private readonly Dictionary<long, int> _actorCrimeStacks = new();
     private readonly Dictionary<long, int> _actorMindStacks = new();
-    private readonly Dictionary<long, int> _actorWarmFlameStacks = new();
     private readonly Dictionary<long, int> _actorSuperEnergyStacks = new();
 
     private readonly Dictionary<(long Player, int Chip), int> _relicTotalMoveAccum = new();
@@ -38,11 +37,11 @@ public sealed partial class GameRoom
 
     private void ResetRelicsAndBuffsStateLocked()
     {
+        _sharpened.Clear();
         _actorSalaryStacks.Clear();
         _actorEnergyStacks.Clear();
         _actorCrimeStacks.Clear();
         _actorMindStacks.Clear();
-        _actorWarmFlameStacks.Clear();
         _actorSuperEnergyStacks.Clear();
         _relicTotalMoveAccum.Clear();
         _knownHands.Clear();
@@ -195,7 +194,7 @@ public sealed partial class GameRoom
     private int GetRelicTotalMoveBonusLocked(Player player)
     {
         if (player?.Hero == null || IsMonsterActor(player)) return 0;
-        int bonus = 2 * (Layers(player, 5008802) + Layers(player, 3051302));
+        int bonus = 2 * Layers(player, 5008802);
         if (_candySpeed.TryGetValue(player.Id, out var sugars)) bonus += 2 * sugars.Count;
         if (Layers(player, 5007102) > 0) bonus += 2;
         if (HasRelic(player, 50004)) bonus += 1;
@@ -349,6 +348,7 @@ public sealed partial class GameRoom
         if (relicId is 50029 or 50035 or 50036 or 50054 or 50084)
             PutHeroStatus(player, relicId * 100 + 1, relicId, 0, 0, effects, buff_source.Types.source.Relic);
         ApplyNewRelicAcquireLocked(player, relicId, effects);
+        SyncWhetstone(player, effects);
     }
 
     // ==================== 3. 回合开始 / 回合结束筹码钩子 ====================
@@ -387,12 +387,7 @@ public sealed partial class GameRoom
                     AddCureStacksLocked(ally, 2, effects);
                     AddCureStacksLocked(player, 2, effects);
                 }
-                if (ally.Hero.Hp < ally.Hero.MaxHp)
-                {
-                    int ori = ally.Hero.Hp;
-                    ally.Hero.Hp += 1;
-                    effects.Add(new HeroAttrEffect { PlayerId = ally.Id, Hp = new HeroHpChangeS2C { PlayerId = ally.Id, ChangeHp = 1, OriHp = ori, CurrHp = ally.Hero.Hp, RealChangeHp = 1, RealHp = ally.Hero.Hp, MaxHp = ally.Hero.MaxHp } });
-                }
+                HealWithOverflowLocked(ally, 1, effects);
             }
         }
 
@@ -835,8 +830,8 @@ public sealed partial class GameRoom
             if (HasRelic(attacker, 50075) && mind >= 3) atkAdd += 2;
             // 50073 运动手环：防御方减速时 +4 攻
             if (HasRelic(attacker, 50073) && (_turnMoveBonus.GetValueOrDefault(defender.Id) < 0 || RoarPenalty(defender) > 0)) atkAdd += 4;
-            // 50082 磨刀石：半血 +4 攻
-            if (halfHp && HasRelic(attacker, 50082)) atkAdd += 4;
+            // 50082 is a panel modifier. Never add another four points to InitAtk.
+            SyncWhetstone(attacker, preEffects);
             // 50085 电流剑：充能 > 7 时 +2 攻
             if (HasRelic(attacker, 50085) && _actorEnergyStacks.GetValueOrDefault(attacker.Id) > 7) atkAdd += 2;
             // 50092 放大镜：每层罪证 +1 攻(最高 4)
@@ -862,17 +857,10 @@ public sealed partial class GameRoom
             // 50051 精品剑盾：有罪证/问题学生 +4 防
             if (HasRelic(defender, 50051) && dh.Buffs.Values.Any(b => b.BuffId == 2101001)) defAdd += 4;
             // 50069 孔雀扇：被挑战时消耗 3 温焰，+1 反击并回 3 血
-            if (HasRelic(defender, 50069) && _actorWarmFlameStacks.GetValueOrDefault(defender.Id) >= 3)
+            if (HasRelic(defender, 50069) && SpendWarmth(defender, 3, preEffects))
             {
-                _actorWarmFlameStacks[defender.Id] -= 3;
                 AddCounterStacksLocked(defender, 1, preEffects);
-                int heal = Math.Min(3, dh.MaxHp - dh.Hp);
-                if (heal > 0)
-                {
-                    int o = dh.Hp;
-                    dh.Hp += heal;
-                    preEffects.Add(new HeroAttrEffect { PlayerId = defender.Id, Hp = new HeroHpChangeS2C { PlayerId = defender.Id, ChangeHp = heal, OriHp = o, CurrHp = dh.Hp, RealChangeHp = heal, RealHp = dh.Hp, MaxHp = dh.MaxHp } });
-                }
+                HealWithOverflowLocked(defender, 3, preEffects);
             }
             // 50072 电击枪：心智 >= 3 时 +2 防
             if (HasRelic(defender, 50072) && _actorMindStacks.GetValueOrDefault(defender.Id, 3) >= 3) defAdd += 2;
@@ -896,7 +884,7 @@ public sealed partial class GameRoom
         if (_relicGongReduction.TryGetValue(defender.Id, out int gr) && gr > 0) d = Math.Max(1, d - gr);
         // 50075 自适应核心：心智 <= 3 减伤 -1
         if (HasRelic(defender, 50075) && _actorMindStacks.GetValueOrDefault(defender.Id, 3) <= 3) d = Math.Max(1, d - 1);
-        if (HasRelic(defender, 50082) && defender.Hero.Hp * 2 <= defender.Hero.MaxHp) d = Math.Max(1, d - 1);
+        if (HasRelic(defender, 50082) && defender.Hero.Hp > 0 && defender.Hero.Hp * 2 <= defender.Hero.MaxHp) d = Math.Max(1, d - 1);
         // 50086 安全气囊：若受到致命伤害且有 >= 6 充能，消耗 6 充能免除全部伤害！
         if (d >= defender.Hero.Hp && HasRelic(defender, 50086) && _actorEnergyStacks.GetValueOrDefault(defender.Id) >= 6)
         {
@@ -920,7 +908,7 @@ public sealed partial class GameRoom
         if (realDmg > 0 && !IsMonsterActor(attacker))
         {
             if (HasRelic(attacker, 50013) && IsMonsterActor(defender)) AddSalaryStacksLocked(attacker, 1, effects); // 手电筒-强光
-            if (HasRelic(attacker, 50069)) _actorWarmFlameStacks[attacker.Id] = _actorWarmFlameStacks.GetValueOrDefault(attacker.Id) + 2; // 孔雀扇 +2 温焰
+            if (HasRelic(attacker, 50069)) BurnFeathers(attacker, 2, effects); // 孔雀扇 +2 温焰
             if (HasRelic(attacker, 50085)) AddEnergyStacksLocked(attacker, 2, effects); // 电流剑 +2 充能
 
         }

@@ -165,9 +165,14 @@ public sealed partial class GameRoom
             }
             var mon = CreateMonsterActor(entry.Id, tile.Value);
             if (mon == null) continue;
-            if (IsBranchAlly(mon)) mon.Hero.TeamId = 10;
+            if (IsBranchAlly(mon))
+            {
+                mon.Hero.TeamId = 10;
+                mon.Hero.NotSelect = true;
+            }
             if (eventId == 32060 && entry.Id == 1033)
             {
+                mon.Hero.NotSelect = true;
                 var shield = CreateBuff(10331101, 0, 3, buff_source.Types.source.Skill, 103311);
                 mon.Hero.Buffs[shield.UniqueId] = shield;
             }
@@ -279,7 +284,7 @@ public sealed partial class GameRoom
             if (layers <= 0 || id != 1040 - layers) return;
             _nextCreation = id == 1039 ? 0 : id + 1;
             if (layers > 1) PutHeroStatus(scientist,10331101,103311,layers - 1,0,effects);
-            else RemoveBuffByIdLocked(scientist,10331101,effects);
+            else RemoveBuffByIdLocked(scientist, 10331101, effects);
             await PushHeroAttrsLockedAsync(scientist.Id, CauseOrigin.Types.source.Skill,103711,effects);
         }
         if (Room.MapId == 82015 && HasMonsterPassive(unit,104411) && killer?.Hero != null && !IsMonsterActor(killer))

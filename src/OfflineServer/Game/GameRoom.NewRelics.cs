@@ -160,9 +160,7 @@ public sealed partial class GameRoom
     private void AppendAddMoveSyncEffectLocked(Player player, List<HeroAttrEffect> effects)
     {
         if (player?.Hero == null || IsMonsterActor(player)) return;
-        int totalMoveBonus = _turnMoveBonus.GetValueOrDefault(player.Id)
-                             + (_mollyOverloadActive.Contains(player.Id) ? 3 : 0)
-                             + GetRelicMoveBonus(player);
+        int totalMoveBonus = GetEffectiveMoveBonusLocked(player);
         effects.Add(new HeroAttrEffect
         {
             PlayerId = player.Id,

@@ -94,17 +94,7 @@ public sealed partial class GameRoom
         int speed = Roll();
         AdjustHeroStats(p, atk - prior.Atk, def - prior.Def, effects);
         _padmanRolls[p.Id] = (atk, def, speed);
-        int total = _turnMoveBonus.GetValueOrDefault(p.Id) + speed;
-        effects.Add(new HeroAttrEffect
-        {
-            PlayerId = p.Id,
-            AddMove = new HeroAddMoveChangeS2C
-            {
-                PlayerId = p.Id,
-                CurrAddMove = Math.Max(0, total),
-                CurrDecMove = Math.Max(0, -total)
-            }
-        });
+        AppendAddMoveSyncEffectLocked(p, effects);
     }
 
     // Love changes attack and defence even when the active skill isn't used.
@@ -134,11 +124,11 @@ public sealed partial class GameRoom
         for (int i = 0, n = changes.Count; i < n; i++)
         {
             var change = changes[i];
-            if (change?.Hp is not { OriHp: > 0, RealChangeHp: > 0 }) continue;
+            if (change?.Hp is not { OriHp: > 0 } hp || (hp.ChangeHp <= 0 && hp.RealChangeHp <= 0)) continue;
             var p = GetPlayer(change.PlayerId);
             if (p?.Hero == null) continue;
             if (changes.Take(i).Any(e => e.PlayerId == p.Id && e.Lv != null)) continue;
-            int overflow = Math.Max(0, change.Hp.OriHp + change.Hp.RealChangeHp - change.Hp.MaxHp);
+            int overflow = Math.Max(0, hp.OriHp + Math.Max(hp.ChangeHp, hp.RealChangeHp) - hp.MaxHp);
             if (overflow > 0 && change.Hp.MaxHp > 0)
             {
                 if (!IsPveRoom && p.Hero.Buffs.Values.Any(b => b.BuffId == 1230101))
@@ -148,6 +138,12 @@ public sealed partial class GameRoom
                     AdjustHeroStats(p, overflow, 0, changes);
                     _turnTempAtk[p.Id] = _turnTempAtk.GetValueOrDefault(p.Id) + overflow;
                 }
+            }
+            if (IsPveRoom)
+            {
+                if (Room.MapId == 82015 && Layers(p, 10460101) > 0 && LivingMonsters(1046).Any())
+                    PutHeroStatus(p, 10460101, 104601, Layers(p, 10460101) + 1, 0, changes);
+                if (SpendWarmth(p, 1, changes)) GiveRoundStats(p, 1, 0, changes);
             }
             if (p.Hero.HeroId == 304) GainWarmth(p, changes);
         }
@@ -169,7 +165,7 @@ public sealed partial class GameRoom
         if (!_dorothyVisits.TryGetValue(mover.Id, out var visited)) return;
         foreach (var p in new[] { ally, mover })
         {
-            if (!visited.Add(p.Id)) continue;
+            if (!visited.Add(p.Id) || p.Hero.Buffs.Values.Any(b => b.BuffId == 3040202)) continue;
             PutHeroStatus(p, 3040202, 30402, 0, 1, effects);
             AdjustHeroStats(p, 1, 0, effects);
         }
@@ -229,13 +225,10 @@ public sealed partial class GameRoom
             var heal = new List<HeroAttrEffect>();
             HealDorothyPair(mover, ally, heal);
             Append(30412, mover.Id, heal);
-            GainWarmth(mover, followUp);
-            GainWarmth(ally, followUp);
-            if (HasRelic(mover, 50041))
-            {
-                AddCureStacksLocked(mover, 2, followUp);
-                AddCureStacksLocked(ally, 2, followUp);
-            }
+            int beforeHealing = heal.Count;
+            OnHealingLocked(heal, 30412);
+            ApplySupportHealing(mover, heal);
+            followUp.AddRange(heal.Skip(beforeHealing));
             var attack = new List<HeroAttrEffect>();
             GrantVisitAttack(mover, ally, attack);
             Append(30402, ally.Id, attack);
@@ -244,14 +237,9 @@ public sealed partial class GameRoom
 
     private void FinishVisitLocked(Player p, List<HeroAttrEffect> effects)
     {
-        if (!_dorothyVisits.Remove(p.Id, out var visited)) return;
-        foreach (long id in visited)
-        {
-            var ally = GetPlayer(id);
-            if (ally?.Hero == null) continue;
-            AdjustHeroStats(ally, -1, 0, effects);
-            RemoveBuffByIdLocked(ally, 3040202, effects);
-        }
+        _dorothyVisits.Remove(p.Id);
+        if (RemoveBuffByIdLocked(p, 3040202, effects))
+            AdjustHeroStats(p, -1, 0, effects);
         RemoveBuffByIdLocked(p, 3040201, effects);
         RemoveBuffByIdLocked(p, 3040203, effects);
     }
@@ -306,7 +294,8 @@ public sealed partial class GameRoom
     {
         if (!_tauntedBy.TryGetValue(m.Id, out var owner) || Layers(m, 10011) == 0)
             return;
-        candidates.RemoveAll(p => p.Id != owner);
+        if (candidates.Any(p => p.Id == owner && p.Hero.Hp > 0))
+            candidates.RemoveAll(p => p.Id != owner);
     }
 
     private void ExpireMonsterStatusesLocked(List<HeroAttrEffect> effects)
@@ -349,7 +338,12 @@ public sealed partial class GameRoom
             bool vsStar = defender.Hero.HeroId == 301;
             if (!vsStar && attacker.Hero.HeroId != 301) return 0;
             var fan = vsStar ? attacker : defender;
-            if (Layers(fan, 3010102) == 0) PutHeroStatus(fan, 3010102, 30111, 1, 0, effects);
+            if (Layers(fan, 3010102) == 0)
+            {
+                PutHeroStatus(fan, 3010102, 30111, 1, 0, effects);
+                var owner = vsStar ? defender : attacker;
+                PutHeroStatus(owner, 3010101, 30111, Layers(owner, 3010101) + 1, 0, effects);
+            }
             return vsStar ? -1 : 0;
         }
         bool attacking = IsMonsterActor(attacker);
@@ -358,7 +352,11 @@ public sealed partial class GameRoom
         if (!IsMonsterActor(m) || (star.Hero.HeroId != 301 && !(star.Hero.HeroId == 302 && HasAngelPartner(star, 301))))
             return 0;
         if (Layers(m, 3011202) == 0)
+        {
             PutHeroStatus(m, 3011202, star.Hero.HeroId == 302 ? 30213 : HasHeroBreak(star, 30101) ? 30114 : 30112, 1, 0, effects);
+            foreach (var owner in Room.Players.Where(x => x.Hero?.HeroId == 301 && x.Hero.TeamId == star.Hero.TeamId))
+                PutHeroStatus(owner, 3011201, 30112, Layers(owner, 3011201) + 1, 0, effects);
+        }
         return attacking ? -1 : 0;
     }
 
@@ -493,6 +491,14 @@ public sealed partial class GameRoom
         var item = list.FirstOrDefault(x => x.SummonId is 2100 or 2101);
         if (item.SummonId == 0)
             return false;
+        if (item.SummonId == 2100 && !IsPveRoom && mover.Hero.HeroId == 128)
+        {
+            var effects = new List<HeroAttrEffect>();
+            ReduceHeroSkillCdLocked(mover, 2, effects);
+            PutHeroStatus(mover, 1281102, 12811, 1, 0, effects);
+            AppendAddMoveSyncEffectLocked(mover, effects);
+            await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.Skill, 12811, effects);
+        }
         if (item.SummonId == 2100 && (!IsPveRoom || mover.Hero.HeroId != 128))
             return await TryConsumeRoadblockOnNodeLockedAsync(node);
         list.Remove(item);
