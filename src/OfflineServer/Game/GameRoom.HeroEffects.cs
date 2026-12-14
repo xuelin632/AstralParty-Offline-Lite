@@ -124,7 +124,9 @@ public sealed partial class GameRoom
         for (int i = 0, n = changes.Count; i < n; i++)
         {
             var change = changes[i];
-            if (change?.Hp is not { OriHp: > 0 } hp || (hp.ChangeHp <= 0 && hp.RealChangeHp <= 0)) continue;
+            if (change?.Hp is not { OriHp: > 0 } hp) continue;
+            bool atCap = hp.ChangeHp > 0 && hp.RealChangeHp == 0 && hp.OriHp == hp.MaxHp && hp.CurrHp == hp.MaxHp;
+            if (hp.RealChangeHp <= 0 && !atCap) continue;
             var p = GetPlayer(change.PlayerId);
             if (p?.Hero == null) continue;
             if (changes.Take(i).Any(e => e.PlayerId == p.Id && e.Lv != null)) continue;
@@ -139,7 +141,7 @@ public sealed partial class GameRoom
                     _turnTempAtk[p.Id] = _turnTempAtk.GetValueOrDefault(p.Id) + overflow;
                 }
             }
-            if (IsPveRoom)
+            if (IsPveRoom && p.Hero.Hp > 0)
             {
                 if (Room.MapId == 82015 && Layers(p, 10460101) > 0 && LivingMonsters(1046).Any())
                     PutHeroStatus(p, 10460101, 104601, Layers(p, 10460101) + 1, 0, changes);

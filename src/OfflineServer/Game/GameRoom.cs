@@ -962,7 +962,7 @@ public sealed partial class GameRoom
             var hero = player?.Hero;
             if (hero == null) return;
 
-            if (req.CardId == 21022)
+            if (IsHeldOnlyCard(req.CardId))
             {
                 await _sink.RetryActionAsync(CmdIds.UseEffectCardS2C, upSn, new UseEffectCardS2C { PlayerId = player.Id });
                 return;
@@ -1066,6 +1066,8 @@ public sealed partial class GameRoom
     {
         var hero = caster.Hero;
         var effects = new List<HeroAttrEffect>();
+        // 同时拦截跳过普通出牌提示的内部调用，禁止打出持有生效牌
+        if (IsHeldOnlyCard(req.CardId)) return false;
         var priorHands = RememberHands(caster);
         if (!skipQuickCardCheck)
         {
@@ -1662,6 +1664,11 @@ public sealed partial class GameRoom
         }
 
         // 20005 遥控骰子 / 20032 命运的指引：推送 5067 ThrowDiceResultC2S，让客户端打开 1~6 步数选择轮盘！
+        if (waitingFollowup && caster.IsBot && req.CardId == 20032)
+        {
+            _turnFixedDice[caster.Id] = Random.Shared.Next(1, 7);
+            waitingFollowup = false;
+        }
         if (waitingFollowup && Room != null && Room.State == Room.Types.State.Running)
         {
             long sn = NextSn();
@@ -1742,7 +1749,8 @@ public sealed partial class GameRoom
                 _turnFixedDice.Remove(playerId);
                 if (IsPveRoom) CollectChargeMonsters(player, charge);
             }
-            else if (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6)
+            else if (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6
+                     && (!IsPveRoom || !_turnFixedDice.ContainsKey(playerId)))
             {
                 rolls.Add(req.DevPoint);
             }
@@ -1772,7 +1780,7 @@ public sealed partial class GameRoom
             }
 
             int extra = _nextBlockMove.Remove(player.Id) ? 2 : 0;
-            int moveBonus = charging ? 0 : GetEffectiveMoveBonusLocked(player) + extra;
+            int moveBonus = charging || (isControlled && IsPveRoom) ? 0 : GetEffectiveMoveBonusLocked(player) + extra;
             int totalMove = Math.Max(1, rolls.Sum() + moveBonus);
             player.Hero.MovePoint = totalMove;
             _currentMoveRemaining = totalMove;
@@ -4203,7 +4211,8 @@ public sealed partial class GameRoom
             {
                 rolls.Add(RollMovementDie());
             }
-            int moveBonus = charging ? 0 : GetEffectiveMoveBonusLocked(bot) + (_nextBlockMove.Remove(bot.Id) ? 2 : 0);
+            int extra = _nextBlockMove.Remove(bot.Id) ? 2 : 0;
+            int moveBonus = charging || (controlled && IsPveRoom) ? 0 : GetEffectiveMoveBonusLocked(bot) + extra;
             int totalMove = Math.Max(1, rolls.Sum() + moveBonus);
             bot.Hero.MovePoint = totalMove;
             _currentMoveRemaining = totalMove;
@@ -4267,8 +4276,8 @@ public sealed partial class GameRoom
             var endEffects = new List<HeroAttrEffect>();
             if (Room.MapId == 82014 && curPlayer.Hero?.Hp > 0)
                 CountDownModification(curPlayer, endEffects);
-            if (Layers(curPlayer, 10490101) > 0)
-                DealEventDamageLocked(curPlayer,2,endEffects);
+            if (curPlayer.Hero?.Hp > 0 && Layers(curPlayer, 10490101) > 0)
+                DealEventDamageLocked(curPlayer, 2, endEffects);
             OnRelicTurnEndLocked(curPlayer, endEffects);
             if (endEffects.Count > 0)
             {
@@ -4329,7 +4338,7 @@ public sealed partial class GameRoom
                 _alanaDamagedSinceLastTurn.Add(victim.Id);
                 SetAlanaCourageLocked(victim, false, effects);
             }
-            SyncWhetstone(victim, effects);
+            SyncRelicPanel(victim, effects);
             ClearCangliDrinkBuffsOnDeathLocked(victim, effects);
             OnLibrary82016PlayerKilledLocked(victim, effects);
             OnNewRelicOwnerKilledLocked(victim, effects);
@@ -4541,13 +4550,15 @@ public sealed partial class GameRoom
         if (IsPveRoom) NormalizeHeroCards(hero);
     }
 
+    private static bool IsHeldOnlyCard(int id) => id == 21022;
+
     private List<int> GetUsableEffectCardIds(Hero hero)
     {
         var result = new List<int>();
         if (_configs.Card == null) return result;
         foreach (var c in hero.Cards)
         {
-            if (c.CardId == 21022) continue; // 灰烬之羽为持有生效的诅咒牌
+            if (IsHeldOnlyCard(c.CardId)) continue; // 灰烬之羽为持有生效的诅咒牌
             if (_configs.Card.InfoDict.TryGetValue(c.CardId, out var cfg) &&
                 (cfg.CardType == CardType.Effect || (IsPveRoom && (cfg.CardType == CardType.Build ||
                     (c.CardId == 21010 && Room.MapId is 82012 or 83001 or 83002)))))
@@ -4665,10 +4676,7 @@ public sealed partial class GameRoom
             if (placed?.Hero != null && (!IsPveRoom || IsMonsterActor(placed))) EnterAbyss(placed, effList);
         }
         OnHealingLocked(effList, causeId);
-        if (Room != null)
-            foreach (var owner in Room.Players)
-                if (_sharpened.Contains(owner.Id) || HasRelic(owner, 50082))
-                    SyncWhetstone(owner, effList);
+        SyncRelicChanges(effList);
         // 安全兜底：确保所有推送给客户端的 Buff 都带有非空 Source，防止客户端 DestroyBuffEffect 读取 Buff.Source.S 报 NullReferenceException
         foreach (var eff in effList)
         {

@@ -37,7 +37,7 @@ public sealed partial class GameRoom
 
     private void ResetRelicsAndBuffsStateLocked()
     {
-        _sharpened.Clear();
+        _relicPanel.Clear();
         _actorSalaryStacks.Clear();
         _actorEnergyStacks.Clear();
         _actorCrimeStacks.Clear();
@@ -128,6 +128,7 @@ public sealed partial class GameRoom
             EnergyNum = new HeroEnergyNumChangeS2C { PlayerId = p.Id, ChangeNum = next - ori, OriNum = ori, CurrNum = next }
         });
         if (HasRelic(p, 50084) && (ori > 5) != (next > 5)) AppendAddMoveSyncEffectLocked(p, effects);
+        if (HasRelic(p, 50085)) SyncRelicPanel(p, effects);
         return next;
     }
 
@@ -157,6 +158,7 @@ public sealed partial class GameRoom
             PlayerId = p.Id,
             CrimeNum = new HeroCrimeNumChangeS2C { PlayerId = p.Id, ChangeNum = next - ori, OriNum = ori, CurrNum = next }
         });
+        if (HasRelic(p, 50092)) SyncRelicPanel(p, effects);
         return next;
     }
 
@@ -187,6 +189,7 @@ public sealed partial class GameRoom
                 effects.Add(new HeroAttrEffect { PlayerId = p.Id, Atk = new HeroAtkChangeS2C { PlayerId = p.Id, CurrAtk = p.Hero.Attack } });
             }
         }
+        SyncRelicPanel(p, effects);
     }
 
     // ==================== 1. 动态属性计算 (替代原分散的小段判断) ====================
@@ -291,7 +294,7 @@ public sealed partial class GameRoom
         void SyncUseCardMax()
         {
             hero.UseCardMaxNum = Math.Min(MaxUseCardNumCap, Math.Max(hero.UseCardMaxNum + 1, GetPlayerUseCardMaxNum(player)));
-            effects.Add(new HeroAttrEffect { PlayerId = player.Id, UseCardNum = new HeroUseCardNumChangeS2C { PlayerId = player.Id, UseCardNum = _turnCardUsedCount.GetValueOrDefault(player.Id), UseCardMaxNum = hero.UseCardMaxNum } });
+            effects.Add(new HeroAttrEffect { PlayerId = player.Id, UseCardNum = new HeroUseCardNumChangeS2C { PlayerId = player.Id, UseCardNum = Math.Max(0, hero.UseCardMaxNum - _turnCardUsedCount.GetValueOrDefault(player.Id)), UseCardMaxNum = hero.UseCardMaxNum } });
         }
 
         switch (relicId)
@@ -348,7 +351,9 @@ public sealed partial class GameRoom
         if (relicId is 50029 or 50035 or 50036 or 50054 or 50084)
             PutHeroStatus(player, relicId * 100 + 1, relicId, 0, 0, effects, buff_source.Types.source.Relic);
         ApplyNewRelicAcquireLocked(player, relicId, effects);
-        SyncWhetstone(player, effects);
+        SyncRelicPanel(player, effects);
+        if (relicId is 50004 or 50005 or 50006 or 50054 or 50090 or 50068 or 50084 or 50095)
+            AppendAddMoveSyncEffectLocked(player, effects);
     }
 
     // ==================== 3. 回合开始 / 回合结束筹码钩子 ====================
@@ -419,6 +424,7 @@ public sealed partial class GameRoom
         if (HasRelic(player, 50096))
         {
             _actorSuperEnergyStacks[player.Id] = _actorSuperEnergyStacks.GetValueOrDefault(player.Id) + 1;
+            SyncRelicPanel(player, effects);
         }
 
         // 50083 在行动开始效果结算完毕后开一次免费的三选一。
@@ -768,33 +774,15 @@ public sealed partial class GameRoom
         {
             var ah = attacker.Hero;
             bool halfHp = ah.MaxHp > 0 && ah.Hp * 2 <= ah.MaxHp;
-            bool fullHp = ah.Hp >= ah.MaxHp;
 
-            // 50009 夹心饼干-美味：每 2 点额外最大生命值 +1 攻
-            if (HasRelic(attacker, 50009))
-            {
-                int baseMax = _baseMaxHpSnapshot.GetValueOrDefault(attacker.Id, 10);
-                int extraHp = Math.Max(0, ah.MaxHp - baseMax);
-                atkAdd += extraHp / 2;
-            }
-            // 50010/50011 美工刀：满血 +2/+4 攻，且额外加上治愈层数的攻击
-            if (HasRelic(attacker, 50010))
-            {
-                if (fullHp) atkAdd += 2;
-                atkAdd += ah.CureNum;
-            }
-            if (HasRelic(attacker, 50011))
-            {
-                if (fullHp) atkAdd += 4;
-                atkAdd += ah.CureNum;
-            }
+            // 美工刀满血固定加攻已同步至面板，战斗时仅追加治愈层数加成
+            int knife = ah.CureNum * ((HasRelic(attacker, 50010) ? 1 : 0) + (HasRelic(attacker, 50011) ? 1 : 0));
+            atkAdd += knife;
             // 50013 手电筒-强光：攻击怪物时每 4 层薪资 +1 攻
             if (HasRelic(attacker, 50013) && IsMonsterActor(defender))
                 atkAdd += _actorSalaryStacks.GetValueOrDefault(attacker.Id) / 4;
-            // 50024 肾上腺素-高效
-            if (halfHp && HasRelic(attacker, 50024)) { atkAdd += 8; noCounter = true; }
-            // 50038 复仇之戟：有青之诅咒 +5 攻
-            if (HasRelic(attacker, 50038) && ah.Buffs.Values.Any(b => b.BuffId == 10091202)) atkAdd += 5;
+            // 50024 肾上腺素-高效（半血加攻已进面板，战斗期保留禁反击）
+            if (halfHp && HasRelic(attacker, 50024)) noCounter = true;
             // 50043 星币锤：星币 > 20 加 30% 星币攻击并消耗 6 星币
             if (HasRelic(attacker, 50043) && ah.Gold > 20)
             {
@@ -813,7 +801,6 @@ public sealed partial class GameRoom
             if (HasRelic(attacker, 50052)) AddMarkStacksLocked(defender, 1, preEffects);
             if (HasRelic(attacker, 50049) && defender.Hero.HeroId is 1023 or 1024)
                 GiveRoundStats(attacker, 1, 1, preEffects);
-            if (HasRelic(attacker, 50062)) atkAdd += (Layers(attacker, 10009) + Layers(attacker, 102001)) / 2;
             // 50059 交错双鲤：不可反击
             if (HasRelic(attacker, 50059)) noCounter = true;
             // 50061 小鲤鱼玩偶：反击时永久 +1 攻 +1 防
@@ -824,28 +811,14 @@ public sealed partial class GameRoom
                 preEffects.Add(new HeroAttrEffect { PlayerId = attacker.Id, Atk = new HeroAtkChangeS2C { PlayerId = attacker.Id, CurrAtk = ah.Attack } });
                 preEffects.Add(new HeroAttrEffect { PlayerId = attacker.Id, Def = new HeroDefChangeS2C { PlayerId = attacker.Id, CurrDef = ah.Defense } });
             }
-            // 50072/50075 心智加攻
-            int mind = _actorMindStacks.GetValueOrDefault(attacker.Id, 3);
-            if (HasRelic(attacker, 50072) && mind >= 3) atkAdd += 2;
-            if (HasRelic(attacker, 50075) && mind >= 3) atkAdd += 2;
             // 50073 运动手环：防御方减速时 +4 攻
             if (HasRelic(attacker, 50073) && (_turnMoveBonus.GetValueOrDefault(defender.Id) < 0 || RoarPenalty(defender) > 0)) atkAdd += 4;
-            // 50082 is a panel modifier. Never add another four points to InitAtk.
-            SyncWhetstone(attacker, preEffects);
-            // 50085 电流剑：充能 > 7 时 +2 攻
-            if (HasRelic(attacker, 50085) && _actorEnergyStacks.GetValueOrDefault(attacker.Id) > 7) atkAdd += 2;
-            // 50092 放大镜：每层罪证 +1 攻(最高 4)
-            if (HasRelic(attacker, 50092)) atkAdd += Math.Min(4, _actorCrimeStacks.GetValueOrDefault(attacker.Id));
-            // 50096 完美的树枝：每层超强精力 +2 攻
-            if (HasRelic(attacker, 50096)) atkAdd += _actorSuperEnergyStacks.GetValueOrDefault(attacker.Id) * 2;
         }
 
         if (!IsMonsterActor(defender) && defender.Hero != null)
         {
             var dh = defender.Hero;
             if (dh.Buffs.Values.Any(b => b.BuffId == 10091202)) defAdd -= 2;
-            // 50038 复仇之戟：赤红之毒 +5 防
-            if (HasRelic(defender, 50038) && dh.Buffs.Values.Any(b => b.BuffId == 10081102)) defAdd += 5;
             // 50040 缓冲盾牌：被攻击获得 2 治愈与 3 星币
             if (HasRelic(defender, 50040))
             {
@@ -854,23 +827,19 @@ public sealed partial class GameRoom
                 dh.Gold += 3;
                 preEffects.Add(new HeroAttrEffect { PlayerId = defender.Id, Gold = new HeroGoldChangeS2C { PlayerId = defender.Id, ChangeGold = 3, OriGold = o, CurrGold = dh.Gold } });
             }
-            // 50051 精品剑盾：有罪证/问题学生 +4 防
-            if (HasRelic(defender, 50051) && dh.Buffs.Values.Any(b => b.BuffId == 2101001)) defAdd += 4;
             // 50069 孔雀扇：被挑战时消耗 3 温焰，+1 反击并回 3 血
             if (HasRelic(defender, 50069) && SpendWarmth(defender, 3, preEffects))
             {
                 AddCounterStacksLocked(defender, 1, preEffects);
                 HealWithOverflowLocked(defender, 3, preEffects);
             }
-            // 50072 电击枪：心智 >= 3 时 +2 防
-            if (HasRelic(defender, 50072) && _actorMindStacks.GetValueOrDefault(defender.Id, 3) >= 3) defAdd += 2;
-            // 50092 放大镜：每层罪证 +1 防(最高 4)
-            if (HasRelic(defender, 50092)) defAdd += Math.Min(4, _actorCrimeStacks.GetValueOrDefault(defender.Id));
             // 50096 完美的树枝：被挑战失去 1 层超强精力
             if (HasRelic(defender, 50096) && _actorSuperEnergyStacks.GetValueOrDefault(defender.Id) > 0)
                 _actorSuperEnergyStacks[defender.Id] -= 1;
         }
 
+        SyncRelicPanel(attacker, preEffects);
+        SyncRelicPanel(defender, preEffects);
         return (atkAdd, defAdd, noCounter);
     }
 

@@ -37,25 +37,6 @@ public sealed partial class GameRoom
         return false;
     }
 
-    // A timed stat or drink can change the same attack value. Roll back our four points only.
-    private readonly HashSet<long> _sharpened = new();
-    private void SyncWhetstone(Player p, List<HeroAttrEffect> effects)
-    {
-        if (p?.Hero == null || IsMonsterActor(p)) return;
-        var h = p.Hero;
-        bool live = HasRelic(p, 50082) && h.MaxHp > 0 && h.Hp > 0 && h.Hp * 2 <= h.MaxHp;
-        if (live && _sharpened.Add(p.Id))
-        {
-            AdjustHeroStats(p, 4, 0, effects);
-            PutHeroStatus(p, 5008201, 50082, 1, 0, effects, buff_source.Types.source.Relic);
-        }
-        else if (!live && _sharpened.Remove(p.Id))
-        {
-            AdjustHeroStats(p, -4, 0, effects);
-            RemoveBuffByIdLocked(p, 5008201, effects);
-        }
-    }
-
     private bool CurrentWalker(Player p) =>
         Room?.State == Room.Types.State.Running && !_inMonsterPhase && _battle == null &&
         p?.Hero?.Hp > 0 && _currentTurnIndex >= 0 && _currentTurnIndex < Room.Players.Count &&

@@ -227,8 +227,10 @@ internal static partial class Program
         await Call(f.Game, "StartFightLockedAsync", f.Player, f.First, false, false, 0);
         await f.Game.HandleBattleThrowDiceAsync(11, new BattleThrowDiceC2S { DevPoint = 1 }, f.Player.Id);
         await f.Game.HandleBattleChoiceAsync(12, new BattleChoiceC2S { DevPoint = 2 }, f.First.Id);
-        await Until(() => ChipCount(f, "_playerKills") == 1 && f.Second.Hero.Hp == 8, "Cannon primary kill");
-        Require(f.First.Hero.Hp == 0 && f.Second.Hero.Hp == 8 && f.Player.Hero.Attack == 5 &&
+        await Until(() => ChipCount(f, "_playerKills") == 1 && f.Second.Hero.Hp < 10, "Cannon primary kill");
+        Console.WriteLine($"PANEL cannon second={f.Second.Hero.Hp} attack={f.Player.Hero.Attack}");
+        Require(f.First.Hero.Hp == 0 && f.Second.Hero.Hp == 7 && f.Player.Hero.Attack == 7 &&
+            f.Sink.Pushes.OfType<BattleS2C>().First().Battle.Attacker.InitAtk == 6 &&
             ChipCount(f, "_actorMindStacks") == 4, "Cannon kill rewards");
     }
 
@@ -281,7 +283,10 @@ internal static partial class Program
         await Call(f.Game, "TryCastMonsterActiveSkillLockedAsync", f.Second);
         (int, int, bool) Fight(Player a, Player b) =>
             ((int, int, bool))Invoke(f.Game, "ComputeRelicBattleStartBonusesLocked", a, b, false, fx);
-        Require(Fight(f.Player, f.First).Item1 == 5 && Fight(f.First, f.Player).Item2 == 3, "Curse and poison stacking");
+        int strike = Fight(f.Player, f.First).Item1;
+        int guard = Fight(f.First, f.Player).Item2;
+        Require(f.Player.Hero.Attack + strike == 2 + 5 && f.Player.Hero.Defense + guard == 1 + 3 &&
+            strike == 0 && guard == -2, "Curse and poison stacking on panel and in battle");
         await PlayChipCard(f, 21019, f.First);
         Require(Status(f.Player, 10091202) == null && Status(f.Player, 10081102) == null, "Curse cleansing");
         await GiveChips(f, 50037);

@@ -363,8 +363,10 @@ internal static partial class Program
         };
         if (args.Contains("--audit-only")) tests = tests.Take(22).ToArray();
         else if (args.Contains("--coop-only")) tests = CoopCases;
+        else if (args.Contains("--panel-only")) tests = PanelTests().ToArray();
+        else if (args.Contains("--review-only")) tests = FollowupCases().ToArray();
         else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
-        else tests = tests.Concat(CoopCases).Concat(HeroAuditCases).ToArray();
+        else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).ToArray();
         int failures = 0;
         foreach (var test in tests)
         {

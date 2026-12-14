@@ -3084,6 +3084,16 @@ public sealed partial class GameRoom
                 return;
             }
 
+            if (IsPveRoom && (_pending?.CmdId != CmdIds.ThrowDiceResultC2S ||
+                _pending.PlayerId != playerId || (req.Info?.Sn > 0 && req.Info.Sn != _pending.Sn)))
+            {
+                if (upSn != 0)
+                    await _sink.SendAckAsync(CmdIds.ThrowDiceResultS2C, upSn,
+                        new ThrowDiceResultS2C { PlayerId = playerId, MaxPoint = 6 }, 1);
+                return;
+            }
+            if (IsPveRoom) _pending = null;
+            // 同回合重复使用选点牌时，保留最后一次有效选点
             _turnFixedDice[playerId] = chosen;
             Console.WriteLine($"[Card/20005] {player.Nick} 遥控骰子选定下次移动点数 = {chosen}");
 

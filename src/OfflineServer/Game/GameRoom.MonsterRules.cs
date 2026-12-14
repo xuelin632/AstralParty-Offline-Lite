@@ -91,6 +91,7 @@ public sealed partial class GameRoom
 
     private void BurnFeathers(Player p,int count,List<HeroAttrEffect> fx)
     {
+        if (p?.Hero?.Hp is not > 0 || count <= 0) return;
         PutHeroStatus(p,10490101,104901,Layers(p,10490101)+count,0,fx);
     }
 

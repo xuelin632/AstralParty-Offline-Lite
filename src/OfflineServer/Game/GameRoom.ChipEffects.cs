@@ -135,7 +135,8 @@ public sealed partial class GameRoom
             return;
         }
         OnChipDamaged(victim, effects);
-        foreach (int id in new[] { 10081102, 10091202, 10470101 })
+        // 温焰 10490101 配置为 IsDeathClear=true，倒地清除且不增加灰烬之羽净化进度
+        foreach (int id in new[] { 10081102, 10091202, 10470101, 10490101 })
             RemoveBuffByIdLocked(victim, id, effects);
         if (!HasRelic(victim, 50063)) return;
         AdjustHeroStats(victim, 1, 1, effects);

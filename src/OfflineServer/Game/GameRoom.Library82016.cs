@@ -666,7 +666,7 @@ public sealed partial class GameRoom
                         UseCardNum = new HeroUseCardNumChangeS2C
                         {
                             PlayerId = p.Id,
-                            UseCardNum = _turnCardUsedCount.GetValueOrDefault(p.Id),
+                            UseCardNum = Math.Max(0, h.UseCardMaxNum - _turnCardUsedCount.GetValueOrDefault(p.Id)),
                             UseCardMaxNum = h.UseCardMaxNum
                         }
                     }
