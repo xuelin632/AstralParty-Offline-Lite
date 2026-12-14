@@ -88,7 +88,7 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
             try
             {
                 bool quick = first.CmdId == CmdIds.QuickJoinRoomC2S;
-                if (Closed || node.Current != this || State.State != Room.Types.State.Wait || State.Id != hello.RoomId ||
+                if (hello.Build != SeatRequest.CurrentBuild || Closed || node.Current != this || State.State != Room.Types.State.Wait || State.Id != hello.RoomId ||
                     hello.Password != State.Pwd || (quick && State.Pwd.Length != 0) || State.Players.Count >= (State.MapType == 12 ? 3 : 4) ||
                     hello.Id is < 1000000 or >= 2000000000 || seats.ContainsKey(hello.Id) ||
                     string.IsNullOrWhiteSpace(hello.Nick) || hello.Nick.Length > 48 || hello.Nick.Any(char.IsControl))
@@ -196,7 +196,11 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
                 case CmdIds.ChangeRoomC2S:
                     var change = request.Parse(ChangeRoomC2S.Parser);
                     if (from != owner || !waiting || (change.Mode == 12 && seats.Count > 3)) { await Reject(); return; }
+                    var oldRules = (r.MapId, r.MapType, r.MapDifficultyId, r.Difficulty, r.SpeedType);
                     Game.ChangeRoom(change);
+                    if (oldRules != (r.MapId, r.MapType, r.MapDifficultyId, r.Difficulty, r.SpeedType))
+                        foreach (var guest in r.Players.Where(p => p.Id != owner.Id && !p.IsBot))
+                            guest.RoomReady = false;
                     Publish();
                     await from.SendAckAsync(cmd+1, sn, new ChangeRoomS2C { Room = r });
                     await Broadcast(cmd+1, new ChangeRoomS2C { Room = PublicRoom() }, from);
@@ -313,7 +317,7 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
     {
         bool dissolve = player == owner || State.State is not (Room.Types.State.Wait or Room.Types.State.Finish);
         if (!dissolve && State.State == Room.Types.State.Finish) { seats.TryRemove(player.Id, out _); return; }
-        var exit = new ExitRoomS2C { PlayerId = player.Id, MasterId = owner.Id, RoomId = State.Id, Dissolve = dissolve };
+        var exit = new ExitRoomS2C { PlayerId = player.Id, MasterId = owner.Id, RoomId = State.Id, Dissolve = dissolve, GameFinish = dissolve && State.State == Room.Types.State.Running };
         if (sn != 0)
         {
             try { await player.SendAckAsync(CmdIds.ExitRoomS2C, sn, exit); } catch (Exception) { }
@@ -324,7 +328,6 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
             stopTimers.Cancel();
             Summary = null;
             if (node.Current == this) node.Current = null;
-            exit.GameFinish = State.State == Room.Types.State.Running;
         }
         else
         {

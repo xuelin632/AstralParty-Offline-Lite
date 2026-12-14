@@ -31,7 +31,7 @@ public sealed partial class GameRoom
         int actual = ApplyDirectDamageModsLocked(player, damage, effects);
         if (actual <= 0) return;
         int before = h.Hp;
-        h.Hp = Math.Max(0, before - actual);
+        h.Hp = Math.Max(0, before - CommitMonsterDamage(player, actual, effects));
         effects.Add(new HeroAttrEffect { PlayerId = player.Id, Hp = new HeroHpChangeS2C
         {
             PlayerId = player.Id, ChangeHp = h.Hp - before, RealChangeHp = h.Hp - before,
@@ -264,6 +264,7 @@ public sealed partial class GameRoom
         _actingMonsterId = 0;
         if (monster?.Hero == null || monster.Hero.Hp <= 0) return;
         var effects = new List<HeroAttrEffect>();
+        EndMapMonster(monster,effects);
         if (monster.Hero.MarkNum > 0) AddMarkStacksLocked(monster, -1, effects);
         if (_vulnerableTargets.TryGetValue(monster.Id, out int remaining))
         {

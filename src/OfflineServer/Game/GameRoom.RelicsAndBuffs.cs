@@ -167,6 +167,12 @@ public sealed partial class GameRoom
         int ori = _actorMindStacks.GetValueOrDefault(p.Id, 3);
         int next = Math.Max(0, ori + delta);
         _actorMindStacks[p.Id] = next;
+        if (Room.MapId is 83001 or 83002 or 83003)
+        {
+            TrackLostMind(ori-next,effects);
+            if (next==0) RemoveBuffByIdLocked(p,10012,effects);
+            else PutHeroStatus(p,10012,106511,next,0,effects);
+        }
         // 50077 原初意识：心智增加 -> 生命值上限永久 +1；心智减少 -> 攻击力永久 +1
         if (HasRelic(p, 50077))
         {

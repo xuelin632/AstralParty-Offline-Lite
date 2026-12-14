@@ -542,7 +542,7 @@ public sealed partial class GameRoom
         if (dmg <= 0) return false;
 
         int ori = victim.Hero.Hp;
-        victim.Hero.Hp = Math.Max(0, ori - dmg);
+        victim.Hero.Hp = Math.Max(0, ori - CommitMonsterDamage(victim, dmg, effects));
         int realDmg = ori - victim.Hero.Hp;
         _playerDamage[caster.Id] = _playerDamage.GetValueOrDefault(caster.Id) + realDmg;
 

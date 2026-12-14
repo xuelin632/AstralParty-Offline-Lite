@@ -175,6 +175,7 @@ public sealed partial class GameRoom
             added.Add(mon);
             if (mon.Hero.MonsterType == Hero.Types.MonsterType.PveBoss) _bossSpawned = true;
         }
+        if (added.Any(m => m.Hero.HeroId is 1013 or 1014)) InitWaterPair();
         return added;
     }
 
@@ -229,7 +230,7 @@ public sealed partial class GameRoom
         Room.VoteIds.Clear();
         Room.VoteInfo.Clear();
         foreach (var array in Room.LandBuffs.Values)
-            foreach (var b in array.Buffs.Values.Where(b => b.BuffId is 260001 or 240001).ToList())
+            foreach (var b in array.Buffs.Values.Where(b => b.BuffId is 260001 or 240001 or 230001).ToList())
                 array.Buffs.Remove(b.UniqueId);
     }
 
@@ -250,13 +251,14 @@ public sealed partial class GameRoom
     }
 
     private bool IsBranchAlly(Player unit) => Room?.MapId == 82013 && unit?.Hero?.HeroId is 2026 or 2027;
-    private bool SkipBranchEncounter(Player unit) => IsBranchAlly(unit) ||
+    private bool SkipBranchEncounter(Player unit) => IsWaterTrial && unit.Hero.HeroId == 1014 || HasMonsterPassive(unit,101711) || HasMonsterPassive(unit,105811) || IsBranchAlly(unit) ||
         (Room.MapId == 82014 && unit.Hero.HeroId == 1033 && Layers(unit,10331101) > 0);
 
     private int LimitBranchDamage(Player target, int amount)
     {
         if (amount <= 0 || !IsMonsterActor(target) || target.Hero == null) return amount;
-        if (SkipBranchEncounter(target)) return 0;
+        if (IsBranchAlly(target) || target.Hero.HeroId==1033 && Layers(target,10331101)>0 ||
+            HasMonsterPassive(target,106111) && !_joinedBattle.Contains(target.Id)) return 0;
         if (!AcademyElection || _deputySummoned || target.Hero.HeroId is not (1018 or 1019)) return amount;
         int floor = target.Hero.MaxHp * (target.Hero.HeroId == 1018 ? 70 : 60) / 100;
         return Math.Clamp(target.Hero.Hp - floor, 0, amount);
@@ -277,7 +279,7 @@ public sealed partial class GameRoom
             else RemoveBuffByIdLocked(scientist,10331101,effects);
             await PushHeroAttrsLockedAsync(scientist.Id, CauseOrigin.Types.source.Skill,103711,effects);
         }
-        if (Room.MapId == 82015 && id == 1044 && killer?.Hero != null && !IsMonsterActor(killer))
+        if (Room.MapId == 82015 && HasMonsterPassive(unit,104411) && killer?.Hero != null && !IsMonsterActor(killer))
         {
             killer.Hero.Cards.Add(CreateCardInfo(21020));
             effects.Add(BuildCardChangeEffect(killer.Id,killer.Hero));

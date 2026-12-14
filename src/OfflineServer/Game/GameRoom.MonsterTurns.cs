@@ -1,0 +1,160 @@
+using OfflineServer.Data;
+using OfflineServer.Protocol;
+using party.model;
+using party.protocol;
+
+namespace OfflineServer.Game;
+
+public sealed partial class GameRoom
+{
+
+    private async Task GatherGourdAsync(Player p)
+    {
+        int node=p.Hero.NodeId;
+        if(!_landTraps.TryGetValue(node,out var list)) return;
+        var items=list.Where(t=>t.SummonId==2300).ToArray();
+        if(items.Length==0) return;
+        var fx=new List<HeroAttrEffect>();
+        foreach(var t in items)
+        {
+            list.Remove(t);
+            if(Room.LandBuffs.TryGetValue(node,out var arr)) arr.Buffs.Remove(t.BuffUid);
+            if(HasMonsterPassive(GetActor(t.OwnerId),202711))
+            {
+                AdjustHeroStats(p,1,0,fx);
+                PutHeroStatus(p,20271101,202711,Layers(p,20271101)+1,0,fx);
+            }
+        }
+        await BroadcastLandBuffNodeLockedAsync(node);
+        if(fx.Count>0) await PushHeroAttrsLockedAsync(p.Id,CauseOrigin.Types.source.Skill,202711,fx);
+    }
+
+    private async Task MapRoundAsync()
+    {
+        _silenced.Clear();
+        _hurtJelly.Clear();
+        var fx = new List<HeroAttrEffect>();
+        foreach(var pair in _timedStats.Where(x=>x.Value.Until<=Room.Round).ToArray())
+        {
+            var (actor,source)=pair.Key;
+            var p=GetActor(actor);
+            if (p?.Hero!=null)
+            {
+                if (source==10711103) ConsumeTag(p,fx);
+                else
+                {
+                    AdjustHeroStats(p,-pair.Value.Attack,-pair.Value.Defense,fx);
+                    if (source==107501) RemoveBuffByIdLocked(p,10750101,fx);
+                }
+            }
+            _timedStats.Remove(pair.Key);
+        }
+        if(Room.Round==5 && LivingMonsters().Any(m=>HasMonsterPassive(m,106112)) &&
+            _configs.Mutator!=null && _configs.GetMapDifficultyItem(Room.MapId,Room.MapDifficultyId,Room.Difficulty) is {} diff &&
+            _configs.Mutator.PoolDict.TryGetValue(diff.MutatorPool,out var pool))
+        {
+            var term=pool.MutatorPoolConfigureItems.Where(t=>!Room.RoomTerms.Contains(t.MutatorId))
+                .OrderBy(_=>Random.Shared.Next()).FirstOrDefault();
+            if(term!=null)
+            {
+                Room.RoomTerms.Add(term.MutatorId);
+                foreach(var p in Room.Players.Where(p=>p.Hero!=null))
+                {
+                    AdjustHeroStats(p,1,0,fx);
+                    p.Hero.UseCardMaxNum=GetPlayerUseCardMaxNum(p);
+                }
+            }
+        }
+        if(fx.Count>0) await PushHeroAttrsLockedAsync(fx[0].PlayerId,CauseOrigin.Types.source.Unknown,0,fx);
+    }
+
+    private async Task MonsterPassingAsync(Player m,IEnumerable<Player> players)
+    {
+        var fx=new List<HeroAttrEffect>();
+        foreach(var p in players.Where(p=>p.Hero.Hp>0 && p.Hero.NodeId==m.Hero.NodeId && !IsFloating(p)))
+        {
+            if(HasMonsterPassive(m,100111))
+            {
+                int n=Math.Min(4,Math.Max(0,p.Hero.Gold));
+                AddEdgeGold(p,-n,fx);
+                AddEdgeGold(m,n,fx);
+            }
+            if(HasMonsterPassive(m,104011)) DealEventDamageLocked(p,2,fx);
+        }
+        if(fx.Count>0) await PushHeroAttrsLockedAsync(m.Id,CauseOrigin.Types.source.Skill,0,fx);
+    }
+
+    private async Task StartMapMonsterAsync(Player m)
+    {
+        var fx=new List<HeroAttrEffect>();
+        var h=m.Hero;
+        var players=Room.Players.Where(p=>p.Hero?.Hp>0).ToList();
+        bool Has(int id)=>HasMonsterPassive(m,id);
+        if(Has(102011) && !_hurtJelly.Remove(m.Id)) AdjustHeroStats(m,1,0,fx);
+        if(Has(107111)||Has(107113))
+        {
+            bool low=h.Hp*5<=h.MaxHp*3;
+            ChangeCuriosity(m,low?2:1,fx);
+            foreach(var p in players.Where(x=>Distance(m,x)<=5))
+            {
+                bool marked=Layers(p,10711103)>0;
+                if(marked || low && Has(107113)) DealEventDamageLocked(p,3,fx);
+                if(marked) ConsumeTag(p,fx);
+            }
+        }
+        if(Has(107411) && h.Hp*2<=h.MaxHp) AdjustHeroStats(m,1,0,fx);
+        if(Has(104811) && !players.Any(p=>Distance(m,p)<=4))
+        {
+            _swiftUntil[m.Id]=Room.Round;
+            TimedStats(m,104811,0,2,1,fx);
+        }
+        if(Has(105311))
+        {
+            foreach(var p in players.Where(p=>Distance(m,p)<=5)) BurnFeathers(p,1,fx);
+            int lost=h.Hp/10;
+            ChangeMonsterHp(m,h.Hp-lost,fx);
+            PhoenixLoss(m,lost,fx);
+        }
+        if(Has(106511) && Room.Round%3==0) await SpawnAtAsync(1066,h.NodeId);
+        if(fx.Count>0) await PushHeroAttrsLockedAsync(m.Id,CauseOrigin.Types.source.Skill,0,fx);
+    }
+
+    private void EndMapMonster(Player m,List<HeroAttrEffect> fx)
+    {
+        var h=m.Hero;
+        bool Has(int id)=>HasMonsterPassive(m,id);
+        if(Has(102611)) ClearChainArmor(m,fx);
+        if(Has(104011)) CountDownModification(m,fx);
+        if(Has(104611)) ChangeMonsterHp(m,h.Hp+2,fx);
+        if(Has(101911) && !_drankTea.Remove(m.Id))
+        {
+            int loss=LimitBranchDamage(m,h.MaxHp/10);
+            ChangeMonsterHp(m,h.Hp-loss,fx);
+            if(h.Hp==0) { _bossDefeated=true; return; }
+        }
+        if(Has(101912) && h.Hp*2<h.MaxHp)
+            Lightning(m,Room.Players.Where(p=>p.Hero?.Hp>0).ToList(),(p,d)=>DealEventDamageLocked(p,d,fx));
+        if(Has(101812)||Has(107711))
+        {
+            var targets=Room.Players.Where(p=>p.Hero?.Hp>0 && Layers(p,2101001)>0).ToList();
+            if(Has(101812) && targets.Count>=(h.Hp*2<h.MaxHp?2:3))
+                foreach(var p in targets) _monsterChallenges.Enqueue((m.Id,p.Id));
+            if(Has(107711) && targets.Count>0 && LivingMonsters(1018).FirstOrDefault() is Player boss)
+                ChangeMonsterHp(boss,boss.Hero.Hp+5*targets.Count,fx);
+        }
+    }
+
+    private async Task<bool> TryMonsterChallengeAsync()
+    {
+        while(_monsterChallenges.TryDequeue(out var next))
+        {
+            var m=GetActor(next.Source);
+            var p=GetPlayer(next.Target);
+            if(m?.Hero?.Hp is not > 0 || p?.Hero?.Hp is not > 0 || IsAlanaIronMaidenActiveLocked(p) ||
+                Layers(p,2101001)==0 || p.Hero.Buffs.Values.Any(b=>b.BuffId==1270202)) continue;
+            await StartFightLockedAsync(m,p,allowCounter:HasMosesWeakness(m,p));
+            return true;
+        }
+        return false;
+    }
+}

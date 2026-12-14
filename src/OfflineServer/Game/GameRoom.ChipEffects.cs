@@ -182,8 +182,12 @@ public sealed partial class GameRoom
         if (p.Hero.Hp <= 0) return;
         if (Layers(p, 10470101) > 0) AdjustHeroStats(p, -1, -1, effects);
         if (Layers(p, 10081102) > 0) DealEventDamageLocked(p, 1, effects);
+        if (Room.MapId != 82014) CountDownModification(p, effects);
+    }
+
+    private void CountDownModification(Player p, List<HeroAttrEffect> effects)
+    {
         int mod = Layers(p, 10009);
-        // 现有样本未覆盖倒计时，暂按自身行动开始时消耗一层。
         if (mod <= 0 || p.Hero.Hp <= 0) return;
         if (mod > 1) PutHeroStatus(p, 10009, 103301, mod - 1, 99, effects);
         else

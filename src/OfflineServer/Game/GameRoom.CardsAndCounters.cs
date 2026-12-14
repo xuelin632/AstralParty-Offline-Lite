@@ -490,6 +490,7 @@ public sealed partial class GameRoom
                     applyDamage(targetPlayer, 3);
                     if (th != null)
                     {
+                        WaterCleanse(targetPlayer, effects);
                         th.CanCounter = false;
                         effects.Add(new HeroAttrEffect { PlayerId = targetPlayer.Id, CanCounter = new HeroCounterChangeS2C { PlayerId = targetPlayer.Id, CanCounter = false } });
                     }
@@ -562,6 +563,13 @@ public sealed partial class GameRoom
 
             case 21020: // 彩羽：传送到目标格并回复 3 血
             {
+                foreach (var boss in LivingMonsters(1053))
+                {
+                    int left = Layers(boss,10531201)-1;
+                    if (left>0) PutHeroStatus(boss,10531201,105312,left,0,effects);
+                    else RemoveBuffByIdLocked(boss,10531201,effects);
+                }
+
                 int dest = req.TargetNodeIds.Count > 0 ? req.TargetNodeIds[0] : hero.NodeId;
                 if (_board.GetNode(dest) != null) teleportToNode(caster, dest);
                 applyHeal(caster, 3);
@@ -720,10 +728,14 @@ public sealed partial class GameRoom
         }
     }
 
+    private int _reportsPlayed;
+
     private void GrantExtraCardPlayThisTurnLocked(Player player, int extra, List<HeroAttrEffect> effects)
     {
         if (player?.Hero == null || extra <= 0) return;
         player.Hero.UseCardMaxNum += extra;
+        if (HasProgressClock || IsLibrary82016Room)
+            player.Hero.UseCardMaxNum = Math.Min(9, player.Hero.UseCardMaxNum);
         effects.Add(new HeroAttrEffect
         {
             PlayerId = player.Id,

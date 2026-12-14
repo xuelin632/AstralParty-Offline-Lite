@@ -53,7 +53,7 @@ public sealed partial class GameRoom
                     break;
                 case CmdIds.SelectEventC2S:
                     if (_pending?.CmdId != action.Id || _pending.PlayerId != id || _pending.Sn != action.Sn
-                        || _pending.Context is not int[] choices) return false;
+                        || _pending.Context is not int[] choices || choices.Length == 0) return false;
                     run = () => HandleSelectEventAsync(0, new()
                     {
                         Info = new ActionInfo { Sn = action.Sn }, Idx = Random.Shared.Next(choices.Length)

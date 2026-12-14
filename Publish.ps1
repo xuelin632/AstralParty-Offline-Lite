@@ -126,11 +126,17 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
         'Payload\Host\AstralParty.LanBridge.exe' {'Server\AstralParty.LanBridge.exe'}
         'Payload\Host\AstralParty.OfflineServer.dll' {'Server\AstralParty.OfflineServer.dll'}
         'Payload\Host\AstralParty.OfflineServer.exe' {'Server\AstralParty.OfflineServer.exe'}
+        { $_.StartsWith('Payload\Loader\') -and $_.EndsWith('.dll') } {
+            'Client\' + $_.Substring('Payload\Loader\'.Length)
+        }
+        { $_.StartsWith('Payload\Mod\') -and $_.Split('\').Count -eq 4 -and $_.Split('\')[2] -in $helpers } {
+            'Client\AstralParty_ModLoader\mods\' + $_.Substring('Payload\Mod\'.Length)
+        }
         default {''}
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.8';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.9';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

@@ -40,13 +40,15 @@ public sealed partial class GameRoom
     private async Task<bool> TryCastMonsterActiveSkillLockedAsync(Player monster)
     {
         if (monster?.Hero == null || monster.Hero.Hp <= 0 || !IsMonsterActor(monster)) return false;
-        if (await TryCastLibrary82016MonsterActiveSkillLockedAsync(monster)) return true;
+        if (IsWaterTrial && monster.Hero.HeroId == 1014) return await WaterRefill(monster);
         if (_configs.Monster == null || !_configs.Monster.InfoDict.TryGetValue(monster.Hero.HeroId, out var monCfg))
             return false;
 
-        int skillId = monCfg.ActiveSkill;
-        int pveSkill = _configs.GetMonsterAttributeForDifficulty(monster.Hero.HeroId, Room.Difficulty)?.PveActiveSkill ?? 0;
-        if (pveSkill is 107101 or 100501 or 101101 or 101102) skillId = pveSkill;
+        var row = _configs.GetMonsterAttributeForDifficulty(monster.Hero.HeroId, Room.Difficulty);
+        // Zero in a difficulty row explicitly disables the active skill.
+        int skillId = row?.PveActiveSkill ?? monCfg.ActiveSkill;
+        if (skillId == 0 || _silenced.Contains(monster.Id)) return false;
+        if (await TryCastLibrary82016MonsterActiveSkillLockedAsync(monster)) return true;
         if (skillId is 107101 or 100501 or 101101 or 101102)
         {
             int remaining = _monsterSkillCd.GetValueOrDefault(monster.Id);
@@ -60,12 +62,7 @@ public sealed partial class GameRoom
             await SummonForMonsterSkillLockedAsync(monster, skillId, cooldown);
             return true;
         }
-        if (skillId == 0 && monster.Hero.HeroId is 1047 or 1048) skillId = monster.Hero.HeroId * 100 + 1;
-        bool isBoss = monster.Hero.MonsterType == Hero.Types.MonsterType.PveBoss || monCfg.MonsterType == MonsterType.Boss;
-
-        // 递减怪物技能冷却
-        bool spiritSkill = Room.MapId == 82008 && skillId is 101001 or 104101 or 104201;
-        int cd = _monsterSkillCd.GetValueOrDefault(monster.Id, spiritSkill ? 0 : isBoss ? 1 : 2);
+        int cd = _monsterSkillCd.GetValueOrDefault(monster.Id);
         if (cd > 0)
         {
             _monsterSkillCd[monster.Id] = cd - 1;
@@ -73,11 +70,11 @@ public sealed partial class GameRoom
         }
 
         // 无配置主动技能的普通小怪不放技能；无主动技能的 Boss 每 3 轮释放一次范围震击
-        if (skillId <= 0 && !isBoss) return false;
+
 
         SkillInfoConfigure skillCfg = (skillId > 0 && _configs.Skill != null && _configs.Skill.InfoDict.TryGetValue(skillId, out var sc)) ? sc : null;
         int nextCd = Math.Max(1, skillCfg?.Round ?? 3);
-        _monsterSkillCd[monster.Id] = spiritSkill ? nextCd - 1 : nextCd;
+
 
         var alivePlayers = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0).ToList();
         if (alivePlayers.Count == 0) return false;
@@ -116,6 +113,14 @@ public sealed partial class GameRoom
 
         switch (skillId)
         {
+            case 107201:
+                foreach (var p in alivePlayers.Where(t => Distance(monster,t) <= 2))
+                {
+                    int before = p.Hero.Hp;
+                    DamageHeroByBoss(p, 2);
+                    if (p.Hero.Hp < before && HasMonsterPassive(monster,107211)) AdjustHeroStats(monster, 1, 0, effects);
+                }
+                break;
             case 100301: // 嘎呜：吐息 — 对累计伤害/仇恨最高角色造成 3 点伤害
             {
                 var target = alivePlayers.OrderByDescending(p => _playerDamage.GetValueOrDefault(p.Id)).First();
@@ -136,61 +141,36 @@ public sealed partial class GameRoom
                 Console.WriteLine($"[BossSkill] {monster.Nick} 施放【过节就是要放烟花】召唤 1016");
                 break;
             }
-            case 101801: // 学院安全官：指示 — 最近 1 名（半血以下 2 名）角色获得诅咒牌 21010 是他干的
-            {
-                int count = monster.Hero.Hp * 2 <= monster.Hero.MaxHp ? 2 : 1;
-                var targets = alivePlayers.OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId)).Take(count).ToList();
-                foreach (var t in targets)
-                {
-                    t.Hero.Cards.Add(CreateCardInfo(21010));
-                    effects.Add(BuildCardChangeEffect(t.Id, t.Hero));
-                }
-                Console.WriteLine($"[BossSkill] {monster.Nick} 施放【指示】塞给 {targets.Count} 名玩家诅咒卡 21010");
+            case 101801:
+            case 300101:
+            case 101802:
+                GiveReports(monster,skillId,alivePlayers,effects);
                 break;
-            }
-            case 101901: // 代理院长：下午茶时间 — 5 格内吸收茶壶攻防 +1，否则召唤魔法茶壶(1023)（半血额外召 1024）
-            {
-                var teapot = Room.Monsters.FirstOrDefault(m => m.Id != monster.Id && m.Hero != null && m.Hero.Hp > 0 &&
-                    (m.Hero.HeroId == 1023 || m.Hero.HeroId == 1024) &&
-                    _board.GetDistance(monster.Hero.NodeId, m.Hero.NodeId) <= 5);
-                if (teapot != null)
-                {
-                    int o = teapot.Hero.Hp;
-                    teapot.Hero.Hp = 0;
-                    monster.Hero.Attack += 1;
-                    monster.Hero.Defense += 1;
-                    effects.Add(new HeroAttrEffect { PlayerId = teapot.Id, Hp = new HeroHpChangeS2C { PlayerId = teapot.Id, ChangeHp = -o, OriHp = o, CurrHp = 0, RealChangeHp = -o, RealHp = 0, MaxHp = teapot.Hero.MaxHp } });
-                    effects.Add(new HeroAttrEffect { PlayerId = monster.Id, Atk = new HeroAtkChangeS2C { PlayerId = monster.Id, CurrAtk = monster.Hero.Attack } });
-                    effects.Add(new HeroAttrEffect { PlayerId = monster.Id, Def = new HeroDefChangeS2C { PlayerId = monster.Id, CurrDef = monster.Hero.Defense } });
-                    Console.WriteLine($"[BossSkill] {monster.Nick} 吸收茶壶 {teapot.Nick}，永久攻防 +1！");
-                }
-                else
-                {
-                    summonBatch.Add((1023, 1));
-                    if (monster.Hero.Hp * 2 <= monster.Hero.MaxHp) summonBatch.Add((1024, 1));
-                    Console.WriteLine($"[BossSkill] {monster.Nick} 施放【下午茶时间】召唤茶壶");
-                }
+            case 101901:
+            case 101902:
+                await TeaTimeAsync(monster,skillId,effects);
                 break;
-            }
             case 102601: // 天川真梦梓：连锁反应 — 弃 5 格内角色 1 张效果牌，手牌 < 4 额外受到 3 点伤害
             {
                 var inRange = alivePlayers.Where(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId) <= 5).ToList();
                 foreach (var t in inRange)
                 {
+                    int before = t.Hero.Cards.Count;
                     var effCard = t.Hero.Cards.FirstOrDefault(c => _configs.Card != null && _configs.Card.InfoDict.TryGetValue(c.CardId, out var cc) && cc.CardType == CardType.Effect);
                     if (effCard != null)
                     {
                         t.Hero.Cards.Remove(effCard);
                         effects.Add(BuildCardChangeEffect(t.Id, t.Hero));
                     }
-                    if (t.Hero.Cards.Count < 4) DamageHeroByBoss(t, 3);
+                    if (before < 4) DamageHeroByBoss(t, 3);
                 }
                 Console.WriteLine($"[BossSkill] {monster.Nick} 施放【连锁反应】影响 {inRange.Count} 名玩家");
                 break;
             }
+            case 300401:
             case 102701: // 天川苍鲤：召唤眷属 — 召唤金小鱼(1030)
             {
-                summonBatch.Add((1030, 1));
+                summonBatch.Add((skillId == 300401 ? 3051 : 1030, 1));
                 Console.WriteLine($"[BossSkill] {monster.Nick} 施放【召唤眷属】召唤金小鱼 1030");
                 break;
             }
@@ -199,7 +179,9 @@ public sealed partial class GameRoom
                 var target = alivePlayers.Where(p => !HasModification(p))
                     .OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId)).FirstOrDefault();
                 if (target != null) ApplyModification(target, 3, skillId, effects);
-                PlaceLandTrapLocked(monster, monster.Hero.NodeId, summonId: 2005);
+                foreach (var tile in _board.Nodes.Keys.Where(node => _board.GetDistance(monster.Hero.NodeId,node) <= 2))
+                    if (!Room.LandBuffs.TryGetValue(tile,out var traps) || !traps.Buffs.Values.Any(x => x.BuffId == 240001))
+                        await PlaceLandTrapLockedAsync(tile, 2400, monster.Id);
                 break;
             }
             case 103501:
@@ -264,16 +246,11 @@ public sealed partial class GameRoom
                 break;
             }
             default:
-            {
-                // 其余无专属 ActiveSkill 的 Boss：对 3 格内玩家释放范围震击（-2HP）
-                var inRange = alivePlayers.Where(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId) <= 3).ToList();
-                if (inRange.Count == 0) return false;
-                foreach (var t in inRange) DamageHeroByBoss(t, 2);
-                Console.WriteLine($"[BossSkill] {monster.Nick} 施放首领威压震击，命中 {inRange.Count} 名玩家(-2HP)");
+                if (!await CastMapMonsterAsync(monster, skillId, alivePlayers, effects, DamageHeroByBoss)) return false;
                 break;
-            }
         }
 
+        _monsterSkillCd[monster.Id] = nextCd - 1;
         if (skillId > 0)
         {
             var skillPush = new UseEffectCardS2C { PlayerId = monster.Id, UseSkill = true, SkillId = skillId };
@@ -575,6 +552,9 @@ public sealed partial class GameRoom
             }
             Console.WriteLine($"[Mode/Mutator] 异变词条已生效: [{string.Join(",", Room.RoomTerms)}]");
         }
+        if (IsPveRoom && Room.MapId is 83001 or 83002 or 83003)
+            foreach (var p in Room.Players.Where(p=>p.Hero!=null))
+                PutHeroStatus(p,10012,106511,Mind(p),0,new List<HeroAttrEffect>());
         if (IsPveRoom) AddTermSpawns();
     }
 

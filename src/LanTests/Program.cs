@@ -104,6 +104,12 @@ internal sealed class Peer : IDisposable
             await guest.Call(CmdIds.ChangeRoomC2S, new ChangeRoomC2S(), true);
             await host.Call(CmdIds.ChangeRoomC2S, new ChangeRoomC2S { MapId = 81003, Mode = 1, Difficulty = 1, Pwd = "" });
             await guest.Read(CmdIds.ChangeRoomS2C);
+            await guest.Call(CmdIds.RoomReadyC2S, new RoomReadyC2S { IsReady = true });
+            var changed = (await host.Call(CmdIds.ChangeRoomC2S, new ChangeRoomC2S
+                { MapId = 81003, Mode = 1, Difficulty = 2, Pwd = "" })).Parse(ChangeRoomS2C.Parser).Room;
+            Check(!changed.Players.Single(x=>x.Id==guest.Id).RoomReady, "rules change clears guest readiness");
+            await host.Call(CmdIds.StartGameC2S, new StartGameC2S(), true);
+            await host.Call(CmdIds.ChangeRoomC2S, new ChangeRoomC2S { MapId = 81003, Mode = 1, Difficulty = 1, Pwd = "" });
             await guest.Call(CmdIds.ExitRoomC2S, new ExitRoomC2S());
             await host.Read(CmdIds.ExitRoomS2C);
             await guest.Call(CmdIds.QuickJoinRoomC2S, new QuickJoinRoomC2S { MapMod = 1 });

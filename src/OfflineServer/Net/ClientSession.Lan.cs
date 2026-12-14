@@ -8,7 +8,10 @@ using party.protocol;
 
 namespace OfflineServer.Net;
 
-internal record SeatRequest(long RoomId, string Password, long Id, string Nick, byte[] Fashion);
+internal record SeatRequest(long RoomId, string Password, long Id, string Nick, byte[] Fashion, string Build)
+{
+    public const string CurrentBuild = "1.1.9";
+}
 
 public sealed partial class ClientSession
 {
@@ -158,7 +161,7 @@ public sealed partial class ClientSession
         {
             var avatar = _accounts.BuildRoomHostPlayer();
             var hello = new SeatRequest(target.Info.Id, password, _playerId, avatar.Nick,
-                avatar.FashionPlan.FirstOrDefault()?.ToByteArray());
+                avatar.FashionPlan.FirstOrDefault()?.ToByteArray(), SeatRequest.CurrentBuild);
             var packet = new NetFrame { CmdId = request.CmdId, UpSn = request.UpSn, Body = JsonSerializer.SerializeToUtf8Bytes(hello) };
             var stream = link.GetStream();
             await stream.WriteAsync(packet.Encode(), limit.Token);

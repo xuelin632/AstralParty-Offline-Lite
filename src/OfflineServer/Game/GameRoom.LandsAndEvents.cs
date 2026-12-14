@@ -552,7 +552,7 @@ public sealed partial class GameRoom
                 int actualDmg = ApplyDirectDamageModsLocked(target, dmg, effects);
                 if (actualDmg <= 0) continue;
                 int ori = target.Hero.Hp;
-                target.Hero.Hp = Math.Max(0, ori - actualDmg);
+                target.Hero.Hp = Math.Max(0, ori - CommitMonsterDamage(target, actualDmg, effects));
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = target.Id,
@@ -1442,6 +1442,9 @@ public sealed partial class GameRoom
     // ==================== 辅助：统一伤害免疫 / 命运增减 / 鼠鼠护盾过滤 ====================
 
     private int ApplyDirectDamageModsLocked(Player target, int rawDamage, List<HeroAttrEffect> effects = null)
+        => ApplyIncomingDamageLocked(target, rawDamage, effects, false);
+
+    private int ApplyIncomingDamageLocked(Player target, int rawDamage, List<HeroAttrEffect> effects, bool battle)
     {
         if (rawDamage <= 0 || target?.Hero == null) return 0;
 
@@ -1481,6 +1484,7 @@ public sealed partial class GameRoom
             Console.WriteLine($"[Skill/107] {target.Nick} 鼠鼠护盾抵挡 {blocked} 点伤害 (剩余={dmg})");
         }
 
+        if (!battle && HasMonsterPassive(target,107812)) dmg = Math.Max(0,dmg-3);
         return LimitBranchDamage(target, ApplyRelicDefenderDamageModLocked(target, dmg, effects ?? new List<HeroAttrEffect>()));
     }
 }

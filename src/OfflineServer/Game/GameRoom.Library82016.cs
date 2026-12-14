@@ -1454,7 +1454,7 @@ public sealed partial class GameRoom
                 {
                     // 106701【罪证质疑】（CD=2，第 2 轮起）：给最近存活角色塞 1 张 21025【罪证嫌疑】
                     if (Room.Round < 2) return true;
-                    _monsterSkillCd[monster.Id] = 2;
+                    _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[106701].Round - 1);
                     var target = alivePlayers
                         .OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId))
                         .First();
@@ -1468,7 +1468,7 @@ public sealed partial class GameRoom
                 else
                 {
                     // 106702【全员有罪】（CD=3，真凶揭露后）：全员存活角色获得 +1 层【罪证】
-                    _monsterSkillCd[monster.Id] = 3;
+                    _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[106702].Round - 1);
                     var effects = new List<HeroAttrEffect>();
                     foreach (var p in alivePlayers)
                     {
@@ -1498,7 +1498,7 @@ public sealed partial class GameRoom
                     .FirstOrDefault();
                 if (target == null) return true;
 
-                _monsterSkillCd[monster.Id] = 3;
+                _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[107001].Round - 1);
                 var effects = new List<HeroAttrEffect>();
                 ApplyBanditStealGoldLocked(monster, target, 4, effects);
                 if (effects.Count > 0)
@@ -1524,7 +1524,7 @@ public sealed partial class GameRoom
                     .FirstOrDefault();
                 if (target == null) return true;
 
-                _monsterSkillCd[monster.Id] = 1;
+                _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[107601].Round - 1);
                 int crime = GetActorCrimeStacksLocked(target);
                 int rawDmg = Math.Max(1, 6 - crime);
                 await ApplyLibraryMonsterSkillDamageLockedAsync(monster, target, rawDmg, Lib82016SkillTrendyMissile, damageType: 1);
@@ -1547,7 +1547,7 @@ public sealed partial class GameRoom
                     .FirstOrDefault();
                 if (target == null) return true;
 
-                _monsterSkillCd[monster.Id] = 1;
+                _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[102201].Round - 1);
                 await ApplyLibraryMonsterSkillDamageLockedAsync(monster, target, 3, Lib82016SkillJellyMissile, damageType: 1);
                 Console.WriteLine($"[Lib82016/102201] 果冻巫师施放【果冻飞弹】攻击 5 格外 {target.Nick} (原始伤害=3)");
                 return true;
@@ -1970,7 +1970,7 @@ public sealed partial class GameRoom
         // 全模式通用：倒地清除 2103201【鼓舞】(IsDeathClear = true) 并平账归还攻击力
         ClearInspireBuffsOnDeathLocked(victim, effects);
 
-        if (IsPveRoom && Room.MapId == 82017 && !HasRelic(victim, 50063))
+        if (IsPveRoom && HasProgressClock && !HasRelic(victim, 50063))
             _libPendingDeathProgressDelta++;
         if (!IsLibrary82016Room) return;
 

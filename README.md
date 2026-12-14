@@ -1,8 +1,16 @@
 # Astral Party Offline Lite
 
-[下载 1.1.8 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.8-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.9 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.9-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+
+## 1.1.9 · 合作地图与怪物技能修复
+
+- 修复水乡古镇共血、平台易伤、战斗预览和高升炮清除强化。极限模式补上 188 点锁血、第 8 轮合体及爆竹呱呱合并。
+- 魔法学院按难度处理果冻减防、举报牌、问题学生、茶壶吸收和副手登场。森秋幻境修复玩具恐龙范围伤害及孩子王反击。幽魂暗巷在本人行动结束时扣除改造层数。
+- 按怪物难度配置读取技能，补充召唤、追击、掉落、反击和状态结算。修复多张合作地图的进度上限、倒地推进、机器人指定骰优先级及反击用牌。
+- 房主更改对局规则后客人需重新准备。搜房和加入校验联机版本，请所有人升级，在新目录完整解压，联机运行 Lan.cmd，单机运行 Play.cmd。
+- 增加加载器与六项辅助模组的运行文件校验。感谢 [Issue #2](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/2) 提供复现用例、补丁和复测反馈。
 
 ## 1.1.8 · 角色技能与联机选择修复
 

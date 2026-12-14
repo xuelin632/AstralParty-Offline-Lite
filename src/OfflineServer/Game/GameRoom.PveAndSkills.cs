@@ -135,6 +135,7 @@ public sealed partial class GameRoom
             + GetRelicMoveBonus(player)
             + GetLibrary82016ExtraMoveBonusLocked(player)
             + GetHero308WisdomMoveBonusLocked(player)
+            - (Layers(player,10711103) > 0 ? 1 : 0)
             - (Layers(player, 1290101) > 0 ? 2 : 0);
     }
 
@@ -411,6 +412,10 @@ public sealed partial class GameRoom
         Room.MonsterAtkAdd = 0;
         Room.MonsterDefAdd = 0;
         _libPendingDeathProgressDelta = 0;
+        _platformAttempt = -1;
+        _reportsPlayed = 0;
+        ResetMonsterRules();
+        _waterSuppressed.Clear();
         _triggeredProgressEvents.Clear();
         _nextMonsterEntityId = 200001;
         _monsterIndexSeq = 1;
@@ -850,6 +855,17 @@ public sealed partial class GameRoom
             (83003,1065,0) => new[] { 1 },
             _ => Array.Empty<int>()
         };
+        if (mon.Id == 1053 && _configs.GetMonsterAttributeForDifficulty(mon.Id, Room.Difficulty)?.PvePassiveSkills.Contains(105312)==true)
+        {
+            var shield = CreateBuff(10531201,0,6,buff_source.Types.source.Skill,105312);
+            hero.Buffs[shield.UniqueId] = shield;
+        }
+        if (mon.Id==1066)
+        {
+            hero.MaxHp += 2*_mindLost;
+            hero.Hp=hero.MaxHp;
+            if (_mindLost>=3) { hero.Attack++; hero.Defense++; }
+        }
         hero.FrontNodeIds.AddRange(scripted.Where(fronts.Contains));
         if (hero.FrontNodeIds.Count == 0 && fronts.Length > 0)
             hero.FrontNodeIds.Add(fronts[Random.Shared.Next(fronts.Length)]);
@@ -953,9 +969,13 @@ public sealed partial class GameRoom
         await AdvancePveProgressLockedAsync(1);
     }
 
+    private bool HasProgressClock => IsPveRoom && !IsLibrary82016Room &&
+        Room.MapId is 82007 or 82008 or 82010 or 82012 or 82013 or 82014 or 82015 or 82017 or 83001 or 83002 or 83003
+        && _configs.GetMapDifficultyItem(Room.MapId, Room.MapDifficultyId, Room.Difficulty)?.ProgressLimit > 0;
+
     private async Task AdvancePveProgressLockedAsync(int delta)
     {
-        if (!IsPveRoom || delta <= 0) return;
+        if (!IsPveRoom || delta <= 0 || Room.State == Room.Types.State.Finish) return;
         if (IsLibrary82016Room)
         {
             await AdvanceLibrary82016ProgressLockedAsync(delta, "地图事件");
@@ -981,6 +1001,12 @@ public sealed partial class GameRoom
         if (Room.GameProgress > prev)
         {
             await TriggerProgressEventsLockedAsync(prev, Room.GameProgress);
+        }
+
+        if (HasProgressClock && Room.GameProgress >= limit)
+        {
+            if (!_bossDefeated && Room.State == Room.Types.State.Running) await FinishGameLockedAsync(0);
+            return;
         }
 
         // 兜底：若进度条已满且地图进度事件未召唤 Boss，则自动召唤本图 Boss
@@ -1019,7 +1045,7 @@ public sealed partial class GameRoom
 
         Console.WriteLine($"[PVE] 怪物被击杀: {monster.Nick}(Cfg={cfgId}, Boss={isBoss})，击杀者={killer?.Nick}");
 
-        if (isBoss && !IsLibrary82016Room)
+        if ((isBoss || IsWaterTrial && cfgId is 1014 or 1055) && !IsLibrary82016Room)
         {
             _bossDefeated = true;
         }
@@ -1027,6 +1053,7 @@ public sealed partial class GameRoom
         // 0. 角色 PVE 击倒怪物专属被动与突破结算（Z3000 109 / 蓝海晴 114）
         var killPassiveEffects = new List<HeroAttrEffect>();
         // Also handle direct skill deaths that skip the battle payout.
+        MonsterDrops(killer, monster, killPassiveEffects);
         FestivalDefeat(killer, monster, killPassiveEffects);
         // 0.1 Z3000(109)：PVE 被动 10912 击倒怪物主动技 CD -2；突破 10901 每击倒 2 只怪物永久攻击力 +1
         if (killer?.Hero != null && !IsMonsterActor(killer) && killer.Hero.HeroId == 109)
@@ -1142,7 +1169,6 @@ public sealed partial class GameRoom
             ? GetLibrary82016MonsterTurnOrderLocked()
             : Room.Monsters
                 .Where(m => m.Hero != null && m.Hero.Hp > 0)
-                .Where(m => !IsBranchAlly(m))
                 .Where(m => _bossAwakened || m.Hero.MonsterType != Hero.Types.MonsterType.PveBoss)
                 .OrderBy(m => m.Hero.ActionWeight)
                 .ThenBy(m => m.Hero.MonsterIndex)
@@ -1172,8 +1198,14 @@ public sealed partial class GameRoom
         {
             if (Room == null || Room.State != Room.Types.State.Running) return;
 
-            await FinishMonsterStatusesLockedAsync();
-            while (_monsterTurnQueue.Count > 0)
+            if (!_resumeMonsterMove) await FinishMonsterStatusesLockedAsync();
+            if (await CheckVictoryLockedAsync() || await TryMonsterChallengeAsync()) return;
+            if (_resumeMonsterMove)
+            {
+                monster=GetActor(_actingMonsterId);
+                if (monster?.Hero?.Hp is not > 0) { monster=null; _resumeMonsterMove=false; }
+            }
+            while (monster==null && _monsterTurnQueue.Count > 0)
             {
                 long mid = _monsterTurnQueue.Dequeue();
                 var candidate = Room.Monsters.FirstOrDefault(m => m.Id == mid && m.Hero != null && m.Hero.Hp > 0);
@@ -1193,10 +1225,15 @@ public sealed partial class GameRoom
             }
 
             _actingMonsterId = monster.Id;
-            if (Room.MapId == 82014 && monster.Hero.HeroId == 1033)
-                await ReviveCreationAsync(monster);
-            // 行动前先检查并释放 Boss/精英怪物真实主动技能
-            await TryCastMonsterActiveSkillLockedAsync(monster);
+            if (!_resumeMonsterMove)
+            {
+                if (Room.MapId == 82014 && monster.Hero.HeroId == 1033)
+                    await ReviveCreationAsync(monster);
+                await StartMapMonsterAsync(monster);
+                if (monster.Hero.Hp>0) await TryCastMonsterActiveSkillLockedAsync(monster);
+                if (await TryMonsterChallengeAsync()) { _resumeMonsterMove=true; return; }
+            }
+            _resumeMonsterMove=false;
             if (await CheckVictoryLockedAsync())
             {
                 _inMonsterPhase = false;
@@ -1222,17 +1259,27 @@ public sealed partial class GameRoom
                 return;
             }
 
+            if (monster.Hero.Hp<=0 || IsBranchAlly(monster) || monster.Hero.HeroId==1032 && !_partnerLost.Contains(monster.Id))
+            {
+                _ = RunDelayedAsync(450, ExecuteNextMonsterTurnAsync);
+                return;
+            }
             if (await TryExecuteLibrary82016MonsterMoveLockedAsync(monster, alivePlayers)) return;
 
             var targetPlayer = alivePlayers
-                .OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId))
+                .OrderByDescending(p => HasMonsterPassive(monster,104711) && Layers(p,10470101)>0)
+                .ThenBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId))
                 .First();
 
             // 怪物使用十面移动骰，技能移速修正在骰点之后计算。
-            int baseSteps = Random.Shared.Next(1, 11);
+            int baseSteps = IsWaterTrial && monster.Hero.HeroId == 1014 ? 3 : Random.Shared.Next(1, 11);
             await ConsumeAbyssSlowAsync(monster);
             int moveMod = _turnMoveBonus.Remove(monster.Id, out int modVal) ? modVal : 0;
+            if (_lowPhoenix.Contains(monster.Id) || _swiftUntil.GetValueOrDefault(monster.Id,-1)>=Room.Round) moveMod+=2;
+            if (HasMonsterPassive(monster,100112) && !alivePlayers.Any(p=>Distance(monster,p)<=6)) moveMod+=3;
             int steps = monster.Hero.HeroId == 1008 ? 3 : Math.Max(0, baseSteps + moveMod - RoarPenalty(monster));
+            if (HasMonsterPassive(monster,104011)) steps=4;
+            if (HasMonsterPassive(monster,106111)) steps=_joinedBattle.Contains(monster.Id)?6:2;
             Console.WriteLine($"[Monster] {monster.Nick} 移动骰={baseSteps} + 移速修正({moveMod}) = {steps} 步");
 
             var path = new List<int>();
@@ -1241,7 +1288,8 @@ public sealed partial class GameRoom
             mh.MovePoint = steps;
 
             // 仅 1070 大盗永不主动发起战斗；保留 1001 供传统模式/回归夹具测试怪物追击停格遭遇
-            bool skipActiveFight = mh.HeroId == 1070;
+            bool skipActiveFight = mh.HeroId is 1070 or 1040 or 1001 || SkipBranchEncounter(monster)
+                || HasMonsterPassive(monster,106111) && !_joinedBattle.Contains(monster.Id);
             for (int s = 0; s < steps; s++)
             {
                 int nextNode = _board.PickStepToward(mh.NodeId, mh.BackNodeId, targetPlayer.Hero.NodeId);
@@ -1256,6 +1304,8 @@ public sealed partial class GameRoom
                 mh.FrontNodeIds.Clear();
                 mh.FrontNodeIds.AddRange(cands);
 
+                if (mh.HeroId is 1001 or 1040)
+                    await MonsterPassingAsync(monster,alivePlayers);
                 if (!skipActiveFight)
                 {
                     var hit = alivePlayers.FirstOrDefault(p => p.Hero.NodeId == mh.NodeId && !IsFloating(p));
@@ -1522,7 +1572,7 @@ public sealed partial class GameRoom
             dmg = ApplyDirectDamageModsLocked(victim, dmg, effects);
             if (dmg <= 0) return;
             int ori = victim.Hero.Hp;
-            victim.Hero.Hp = Math.Max(0, victim.Hero.Hp - dmg);
+            victim.Hero.Hp = Math.Max(0, victim.Hero.Hp - CommitMonsterDamage(victim, dmg, effects));
             int realDmg = ori - victim.Hero.Hp;
             _playerDamage[caster.Id] = _playerDamage.GetValueOrDefault(caster.Id) + realDmg;
             effects.Add(new HeroAttrEffect
@@ -1716,6 +1766,8 @@ public sealed partial class GameRoom
 
             case 104: // 小町：忍术连击（本回合出牌数 +1）
                 hero.UseCardMaxNum += 1;
+                if (HasProgressClock || IsLibrary82016Room)
+                    hero.UseCardMaxNum = Math.Min(9, hero.UseCardMaxNum);
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = caster.Id,
@@ -2515,6 +2567,7 @@ public sealed partial class GameRoom
     private void TryTriggerDamagedPassiveLocked(Player victim, List<HeroAttrEffect> effects)
     {
         OnChipDamaged(victim, effects);
+        OnMapMonsterHit(victim, effects);
         if (victim?.Hero == null || IsMonsterActor(victim)) return;
         if (victim.Hero.HeroId == 103)
         {
@@ -2641,6 +2694,7 @@ public sealed partial class GameRoom
         {
             if (b.BuffId is 1280101 or 1280201 or 1280202 or 5007002 or 5008702 or 1201202 or 1201302) continue;
             if (IsHero307Or308ManagedTurnEndBuff(b.BuffId) || b.BuffId == Lib82016BuffInspire || IsRoundEventBuff(b.BuffId) || b.BuffId is 3020801 or 1240202) continue;
+            if (b.BuffId == 10711103) continue;
             if (b.KeepRound > 0 && b.KeepRound < 50)
             {
                 b.KeepRound--;
@@ -2868,7 +2922,14 @@ public sealed partial class GameRoom
             buffArr = new BuffArray();
             Room.LandBuffs[nodeId] = buffArr;
         }
-        if (summonId is 12911 or 12912 or 12921 or 12922)
+        if (summonId is 2300 or 2400)
+        {
+            var wave = new Buff { UniqueId=uid, BuffIndex=++_landBuffIndexCounter, NodeId=nodeId,
+                BuffId=summonId*100+1, Progress=1, Source=new buff_source { S=buff_source.Types.source.Summon,Id=summonId } };
+            wave.Chain.Add(wave.Source.Clone());
+            buffArr.Buffs[uid]=wave;
+        }
+        else if (summonId is 12911 or 12912 or 12921 or 12922)
         {
             var abyss = new Buff
             {
@@ -3025,7 +3086,7 @@ public sealed partial class GameRoom
                     if (trapDmg > 0)
                     {
                         int oriHp = victim.Hero.Hp;
-                        victim.Hero.Hp = Math.Max(0, oriHp - trapDmg);
+                        victim.Hero.Hp = Math.Max(0, oriHp - CommitMonsterDamage(victim, trapDmg, effects));
                         effects.Add(new HeroAttrEffect
                         {
                             PlayerId = victim.Id,
@@ -3066,7 +3127,7 @@ public sealed partial class GameRoom
             int actualLinkDmg = ApplyDirectDamageModsLocked(partner, dmg, effects);
             if (actualLinkDmg <= 0) continue;
             int ori = partner.Hero.Hp;
-            partner.Hero.Hp = Math.Max(0, ori - actualLinkDmg);
+            partner.Hero.Hp = Math.Max(0, ori - CommitMonsterDamage(partner, actualLinkDmg, effects));
             int real = ori - partner.Hero.Hp;
             effects.Add(new HeroAttrEffect
             {

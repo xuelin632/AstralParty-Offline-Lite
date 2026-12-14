@@ -71,7 +71,7 @@ public sealed partial class GameRoom
         if (ramDmg > 0)
         {
             int oriHp = enemy.Hero.Hp;
-            enemy.Hero.Hp = Math.Max(0, oriHp - ramDmg);
+            enemy.Hero.Hp = Math.Max(0, oriHp - CommitMonsterDamage(enemy, ramDmg, ramEffects));
             ramEffects.Add(new HeroAttrEffect
             {
                 PlayerId = enemy.Id,

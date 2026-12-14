@@ -20,6 +20,50 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("Configured map phases", MapPhaseCoverage),
+            ("Monster skills by difficulty", MonsterSkillCoverage),
+            ("Extreme transformation", ExtremeWater),
+            ("Water preview", PlatformPreview),
+            ("Thief movement", ThiefMove),
+            ("King threshold", KingThreshold),
+            ("Extreme Academy branches", ExtremeAcademy),
+            ("Monster skill cadence", MonsterCadence),
+            ("Monster status expiry", MonsterExpiry),
+            ("FourSeat FixedDice", () => FourSeatCheck("FixedDice")),
+            ("FourSeat NineCap", () => FourSeatCheck("NineCap")),
+            ("FourSeat Clock82010", () => FourSeatCheck("Clock82010")),
+            ("FourSeat Clock82015", () => FourSeatCheck("Clock82015")),
+            ("FourSeat Clock82017", () => FourSeatCheck("Clock82017")),
+            ("FourSeat Clock82016", () => FourSeatCheck("Clock82016")),
+            ("FourSeat Down82010", () => FourSeatCheck("Down82010")),
+            ("FourSeat Down82015", () => FourSeatCheck("Down82015")),
+            ("FourSeat Down82017", () => FourSeatCheck("Down82017")),
+            ("FourSeat Down82016", () => FourSeatCheck("Down82016")),
+            ("FourSeat WaterLink", () => FourSeatCheck("WaterLink")),
+            ("FourSeat WaterLinkFrames", () => FourSeatCheck("WaterLinkFrames")),
+            ("FourSeat WaterStacks", () => FourSeatCheck("WaterStacks")),
+            ("FourSeat WaterLion", () => FourSeatCheck("WaterLion")),
+            ("FourSeat WaterFrog", () => FourSeatCheck("WaterFrog")),
+            ("FourSeat WaterRefill", () => FourSeatCheck("WaterRefill")),
+            ("FourSeat WaterNoDuel", () => FourSeatCheck("WaterNoDuel")),
+            ("FourSeat DinoRange", () => FourSeatCheck("DinoRange")),
+            ("FourSeat DinoAttack", () => FourSeatCheck("DinoAttack")),
+            ("FourSeat Jelly", () => FourSeatCheck("Jelly")),
+            ("FourSeat ReportThird", () => FourSeatCheck("ReportThird")),
+            ("FourSeat ReportHeld", () => FourSeatCheck("ReportHeld")),
+            ("FourSeat AlleyTick", () => FourSeatCheck("AlleyTick")),
+            ("FourSeat WaterImmune", () => FourSeatCheck("WaterImmune")),
+            ("FourSeat WaterFinish", () => FourSeatCheck("WaterFinish")),
+            ("FourSeat WaterResume", () => FourSeatCheck("WaterResume")),
+            ("FourSeat WaterLionHit", () => FourSeatCheck("WaterLionHit")),
+            ("FourSeat WaterLionReply", () => FourSeatCheck("WaterLionReply")),
+            ("FourSeat WaterMiss", () => FourSeatCheck("WaterMiss")),
+            ("FourSeat WaterFire", () => FourSeatCheck("WaterFire")),
+            ("FourSeat ProtectedDown", () => FourSeatCheck("ProtectedDown")),
+            ("FourSeat AlleyEnd", () => FourSeatCheck("AlleyEnd")),
+            ("FourSeat KingHigh", () => FourSeatCheck("KingHigh")),
+            ("FourSeat KingLow", () => FourSeatCheck("KingLow")),
+            ("FourSeat ReplyChoice", () => FourSeatCheck("ReplyChoice")),
             ("PVE restock threshold", RestockThreshold),
             ("PVE pull threshold", PullBoundary),
             ("PVP abyss stop", AbyssEntry),
@@ -969,6 +1013,7 @@ internal static partial class Program
         var f = new Fixture(128);
         f.Game.Room.Monsters.Clear();
         f.Game.Room.Monsters.Add(f.First);
+        f.First.Hero.HeroId = 1002; // The thief has its own movement and encounter rules.
         f.First.Hero.MonsterType = monsterType;
         f.Player.Hero.NodeId = 128;
         Set(f.Game, "_inMonsterPhase", true);
