@@ -2,7 +2,7 @@
 
 [下载 1.1.9 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.9-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
-适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、离线服务端、OfflineMod 和 CesiumLoader 4.2.0 所需组件。无需安装 SDK、开发工具或单独下载加载器。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
 ---
 
@@ -16,7 +16,7 @@
 4. **双击启动**：双击 **`Play.cmd`** 即可。首次准备本地文件后会弹出 Windows 管理员权限确认，仅用于给副本中的客户端、本地目录服务和游戏服务添加出站限制；游戏本身仍以普通用户权限运行。以后每次游玩双击同一文件即可。
 
 > **常用快捷键 & 注意事项**
-> - 内置动画加速（初次运行默认 2 倍速）：按 **`Delete`** 切换原速 / 记忆倍率，按 **`Alt + =`** 加速、**`Alt + -`** 减速（每次 0.5 倍）。
+> - 内置动画加速（来自上游 CesiumLoader 的 `SpeedHackMod`，初次运行默认 2 倍速）：按 **`Delete`** 切换原速 / 记忆倍率，按 **`Alt + =`** 加速、**`Alt + -`** 减速（每次 0.5 倍）。
 > - 启动窗口在游戏运行期间需保持打开；请勿同时启动、更新或修复官服。
 > - 升级新版本时请解压到**新目录**（旧版 `.local` 运行目录可保留以防混用，勿覆盖混装）。
 > - 模组会改变本地客户端行为，仅供个人离线环境使用，请勿将加载器或模组装进联网官服客户端。本项目与官方无关。
@@ -170,9 +170,12 @@
 
 发布维护脚本 `Publish.ps1` 使用预检目录的 `src\Protocol`、上游原始 `cesium-loader-4.2.0.zip`、第三方声明目录和一个新工作目录。签名前会运行联机回归测试。如果预检生成的 `ServerData` 不在 `src` 同级目录，用 `-TestServerData` 指定其路径。脚本只生成待测试的发行目录，不上传任何文件。请勿发布本地构建目录、开发用 `Protocol`、Steam 目录、`.local` 或玩家文件。
 
-## 第三方组件
+## 致谢与第三方组件
 
-- [CesiumLoader 4.2.0 对应源码及构建文件](https://github.com/higashitaniyume/CesiumLoader/tree/79e9baa0edc903e8ef2eb5d51f2e131a607126f1) · [源码归档](https://github.com/higashitaniyume/CesiumLoader/archive/79e9baa0edc903e8ef2eb5d51f2e131a607126f1.zip) · [上游发布](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.2.0)。发行包使用上游原版核心组件、SDK 及六个辅助模组（CombatOddsMod、ForkDirectionMod、MapPeekMod、ShopRelicPeekMod、SpeedHackMod、TurnClockMod），对应源码见上述同一提交的 mods 目录。AGPL-3.0 许可证和声明见 `Payload\Loader`。SDK 使用 MIT 许可证。
-- [.NET](https://github.com/dotnet/runtime)、[ASP.NET Core](https://github.com/dotnet/aspnetcore)、[AssetsTools.NET](https://github.com/nesrak1/AssetsTools.NET)、[Google.Protobuf](https://github.com/protocolbuffers/protobuf) 等组件的许可证及声明见 `Payload\Notices`。
+- **模组加载器与内置辅助模组原作者**：感谢 [@higashitaniyume](https://github.com/higashitaniyume)（Yume Higashitani）开源的 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)！本发行包直接使用了上游原版核心组件、SDK 及以下六项原版辅助模组（非本项目原创）：
+  - `CombatOddsMod`（战斗胜率助手）、`ForkDirectionMod`（岔路地块标记）、`MapPeekMod`（选人地图预览）、`ShopRelicPeekMod`（商店与筹码看板）、`SpeedHackMod`（动画加速）、`TurnClockMod`（回合时钟）。
+  - 对应源码与许可：[CesiumLoader 4.2.0 对应提交及 mods 目录](https://github.com/higashitaniyume/CesiumLoader/tree/79e9baa0edc903e8ef2eb5d51f2e131a607126f1) · [源码归档](https://github.com/higashitaniyume/CesiumLoader/archive/79e9baa0edc903e8ef2eb5d51f2e131a607126f1.zip) · [上游发布](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.2.0)。AGPL-3.0 许可证与声明见 `Payload\Loader`，SDK 使用 MIT 许可证。
+- **问题反馈与测试贡献**：感谢 [@YouBaoWW](https://github.com/YouBaoWW) 在 [Issue #2](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/2) 中提交的详细复现用例、候选补丁与多轮复测验证。
+- **其他开源依赖**：[.NET](https://github.com/dotnet/runtime)、[ASP.NET Core](https://github.com/dotnet/aspnetcore)、[AssetsTools.NET](https://github.com/nesrak1/AssetsTools.NET)、[Google.Protobuf](https://github.com/protocolbuffers/protobuf) 等组件的许可证及声明见 `Payload\Notices`。
 
 请使用自己的合法游戏副本。项目不提供任何游戏资源的再分发授权。
