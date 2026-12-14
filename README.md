@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.9 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.9-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.10 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.10-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -40,14 +40,12 @@
 
 ---
 
-## 最新更新（1.1.9 · 合作地图与怪物技能修复）
+## 最新更新（1.1.10 · 出牌上限、指挥平台移动与魔法箭袋结算修复）
 
-- 修复水乡古镇双 Boss 共血、指挥平台「脆弱中枢」易伤、战斗伤害预览同步及高升炮清除强化；极限模式补上 188 点锁血、第 8 轮合体（`1055`）及爆竹呱呱合并。
-- 魔法学院按难度处理果冻战士减防与未受伤加攻、安全官举报牌计数与问题学生加攻清状态、茶壶吸收和副手登场；森秋幻境修复玩具恐龙范围伤害冷却及孩子王受击跨 60% 血量反击；幽魂暗巷调整为本人行动结束时扣除改造层数。
-- 按各难度怪物配置表读取技能，补充召唤、追击、掉落、反击和状态结算；修复多张合作地图的进度上限判负、倒地推进、机器人指定骰优先级及反击出牌。
-- 房主更改对局规则后客人需重新准备；搜房与加入新增联机版本校验（联机请全员升级并在新目录完整解压）。
-- 增加加载器与六项辅助模组的运行副本完整性校验。
-- **特别致谢**：非常感谢 [@YouBaoWW](https://github.com/YouBaoWW) 在 [Issue #2](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/2) 中提交的详尽问题反馈、复现用例、候选补丁与多轮复测验证！
+- **全路径出牌上限统一封顶 9 次**：收口角色技能（含忍者小町主动技能）、筹码效果以及临时加出牌次数的卡牌（含凛活体书页命中 3 层以上标记、风水师福卡等）所有加成路径，任意模式均不会突破 9 次上限。
+- **水乡指挥平台固定移动 3 格**：修正指挥平台（`1014`）受加减速状态影响的问题，最终移动步数始终固定为 3 格。
+- **魔法箭袋（`50047`）前置叠加标记**：对已有标记的存活怪物使用效果牌时，改为在伤害与卡牌特效结算**之前**先叠加 1 层标记，使标记易伤、忍术飞镖（`50045`）增伤以及凛活体书页的 `>= 3` 层标记加出牌判定都能立即吃到最新层数；结算后再复制回手，且不会误吃喷罐（`50032`）打完才新挂上的标记。
+- 同步更新联机版本号至 `1.1.10`（联机请全员升级并在新目录完整解压）。
 
 ---
 
@@ -91,7 +89,14 @@
 ## 历史版本更新记录
 
 <details>
-<summary>点击展开查看 1.1.8 ~ 1.0.3 历史更新日志</summary>
+<summary>点击展开查看 1.1.9 ~ 1.0.3 历史更新日志</summary>
+
+### 1.1.9 · 合作地图与怪物技能修复
+- 修复水乡古镇双 Boss 共血、指挥平台「脆弱中枢」易伤、战斗伤害预览同步及高升炮清除强化；极限模式补上 188 点锁血、第 8 轮合体（`1055`）及爆竹呱呱合并。
+- 魔法学院按难度处理果冻战士减防与未受伤加攻、安全官举报牌计数与问题学生加攻清状态、茶壶吸收和副手登场；森秋幻境修复玩具恐龙范围伤害冷却及孩子王受击跨 60% 血量反击；幽魂暗巷调整为本人行动结束时扣除改造层数。
+- 按各难度怪物配置表读取技能，补充召唤、追击、掉落、反击和状态结算；修复多张合作地图的进度上限判负、倒地推进、机器人指定骰优先级及反击出牌。
+- 房主更改对局规则后客人需重新准备；搜房与加入新增联机版本校验；增加加载器与六项辅助模组的运行副本完整性校验。
+- 特别致谢 [@YouBaoWW](https://github.com/YouBaoWW) 在 [Issue #2](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/2) 中的详尽反馈、复现用例与多轮复测验证。
 
 ### 1.1.8 · 角色技能与联机选择修复
 - Z3000 拉回存活的目标后，满足突破条件时可以选择是否挑战。墨影可以传送到选中的影子。希罗标记后的询战会保留，标记目标仍须开战。
