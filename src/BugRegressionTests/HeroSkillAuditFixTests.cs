@@ -88,7 +88,8 @@ internal static partial class Program
         ("技能体检 PVP治愈", AuditCure),
         ("技能体检 墨影传送", () => AuditShadow(false)),
         ("技能体检 墨影收招", () => AuditShadow(true)),
-        ("技能体检 爱意移速", AuditLove)
+        ("技能体检 爱意移速", AuditLove),
+        ("技能体检 原地复活不漂移", AuditReviveInPlace)
     };
 
     private static Player Rival(Fixture f, int id = 102, int node = 2)
@@ -897,5 +898,22 @@ internal static partial class Program
         Require(f.Player.Hero.SkillCds[id] == 3, "仙酿错误减冷却");
         await Call(f.Game, "TriggerMoveAgainLandLockedAsync", f.Player, true);
         Require(f.Player.Hero.SkillCds[id] == 1, "疾行格没有减冷却");
+    }
+
+    private static async Task AuditReviveInPlace()
+    {
+        using var f = F(102);
+        var h = f.Player.Hero;
+        h.BeBornNodeId = 0;
+        h.NodeId = 5;
+        h.BackNodeId = 4;
+        h.Hp = 0;
+        h.ReviveRoundNum = 1;
+        f.Game.Room.Monsters.Clear();
+        Set(f.Game, "_currentTurnIndex", 0);
+        await Call(f.Game, "StartCurrentPlayerTurnAsync");
+        Require(h.Hp == h.MaxHp && h.ReviveRoundNum == 0 && h.NodeId == 5 && h.BackNodeId == 4 &&
+            !Changes(f).Any(x => x.PlayerId == f.Player.Id && x.Place != null),
+            "普通倒地复活应留在原地且不发送回保障点位置变更");
     }
 }

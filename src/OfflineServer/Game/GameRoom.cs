@@ -847,27 +847,28 @@ public sealed partial class GameRoom
                 }
                 else
                 {
-                    // 满血在出生点复活！
+                    // 与官服一致：倒地原地满血复活，保留当前格子与朝向，避免服务端改回保障点导致客户端模型漂移
                     hero.ReviveRoundNum = 0;
                     int oriHp = hero.Hp;
                     hero.Hp = hero.MaxHp;
-                    var born = _board.GetNode(hero.BeBornNodeId) ?? _board.GetBornNodeForSlot(player.Slot);
-                    var (fronts, back) = _board.GetInitialDirection(born);
-                    hero.NodeId = born.Id;
-                    hero.BackNodeId = back;
-                    hero.FrontNodeIds.Clear();
-                    hero.FrontNodeIds.AddRange(fronts);
+                    if (_board.GetNode(hero.NodeId) == null)
+                    {
+                        var born = _board.GetNode(hero.BeBornNodeId) ?? _board.GetBornNodeForSlot(player.Slot);
+                        if (born != null)
+                        {
+                            var (fronts, back) = _board.GetInitialDirection(born);
+                            hero.NodeId = born.Id;
+                            hero.BackNodeId = back;
+                            hero.FrontNodeIds.Clear();
+                            hero.FrontNodeIds.AddRange(fronts);
+                        }
+                    }
                     await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 0, new[]
                     {
                         new HeroAttrEffect
                         {
                             PlayerId = player.Id,
                             Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = hero.MaxHp - oriHp, OriHp = oriHp, CurrHp = hero.Hp, RealChangeHp = hero.MaxHp - oriHp, RealHp = hero.Hp, MaxHp = hero.MaxHp }
-                        },
-                        new HeroAttrEffect
-                        {
-                            PlayerId = player.Id,
-                            Place = new HeroPlaceChangeS2C { PlayerId = player.Id, Place = BuildHeroPlace(hero) }
                         }
                     });
                 }

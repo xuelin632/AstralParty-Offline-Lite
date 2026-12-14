@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.12 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.12-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.12-lan.2 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.12-lan.2) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -40,9 +40,11 @@
 
 ---
 
-## 最新更新（1.1.12 · 合作规则大修与全 38 角色技能全面修复）
+## 最新更新（1.1.12-lan.2 · 修复复活从保障点漂移、合作规则大修与全 38 角色技能全面修复）
 
 > 特别感谢 [@YouBaoWW](https://github.com/YouBaoWW) 在 [Issue #3](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/3) 中提供的高质量复现用例与候选修复补丁，以及 [@retr0qwq](https://github.com/retr0qwq) 在 [Issue #4](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/4) 中反馈的详细实机问题！
+
+- **彻底修复角色复活后“从保障点穿墙漂移”Bug**：对齐官服实录，倒地复活改为在倒地原地满血站起（保留原格与朝向，不再把角色改回保障点并下发客户端不移动模型的 `Unknown` 位置包）。
 
 - **合作规则与地图机制修复**：
   - 合作模式玩家倒地保留星币（不再按 PVP 规则扣一半给怪物）。
