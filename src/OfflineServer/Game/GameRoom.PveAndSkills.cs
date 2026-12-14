@@ -1153,15 +1153,21 @@ public sealed partial class GameRoom
 
     // ==================== PVE 怪物行动回合 ====================
 
+    private async Task EndMonsterPhaseLockedAsync()
+    {
+        _inMonsterPhase = false;
+        if (await TryRunLibrary82016RoundEndBeforeNextRoundLockedAsync()) return;
+        await BeginNextRoundLockedAsync();
+    }
+
     private async Task StartMonsterPhaseLockedAsync()
     {
         _monsterTurnQueue.Clear();
         if (_timeWatchFreezeMonstersThisRound)
         {
             _timeWatchFreezeMonstersThisRound = false;
-            _inMonsterPhase = false;
             Console.WriteLine("[Relic/50074] 时间怀表生效，本轮所有怪物冻结跳过行动！");
-            await BeginNextRoundLockedAsync();
+            await EndMonsterPhaseLockedAsync();
             return;
         }
 
@@ -1176,9 +1182,7 @@ public sealed partial class GameRoom
 
         if (aliveMonsters.Count == 0)
         {
-            _inMonsterPhase = false;
-            if (await TryRunLibrary82016RoundEndBeforeNextRoundLockedAsync()) return;
-            await BeginNextRoundLockedAsync();
+            await EndMonsterPhaseLockedAsync();
             return;
         }
 
@@ -1192,71 +1196,69 @@ public sealed partial class GameRoom
 
     private async Task ExecuteNextMonsterTurnAsync()
     {
-        Player monster = null;
+        Player monster;
         await _gate.WaitAsync();
         try
         {
             if (Room == null || Room.State != Room.Types.State.Running) return;
 
-            if (!_resumeMonsterMove) await FinishMonsterStatusesLockedAsync();
-            if (await CheckVictoryLockedAsync() || await TryMonsterChallengeAsync()) return;
-            if (_resumeMonsterMove)
+            List<Player> alivePlayers;
+            while (true)
             {
-                monster=GetActor(_actingMonsterId);
-                if (monster?.Hero?.Hp is not > 0) { monster=null; _resumeMonsterMove=false; }
-            }
-            while (monster==null && _monsterTurnQueue.Count > 0)
-            {
-                long mid = _monsterTurnQueue.Dequeue();
-                var candidate = Room.Monsters.FirstOrDefault(m => m.Id == mid && m.Hero != null && m.Hero.Hp > 0);
-                if (candidate != null)
+                monster = null;
+                if (!_resumeMonsterMove) await FinishMonsterStatusesLockedAsync();
+                if (await CheckVictoryLockedAsync() || await TryMonsterChallengeAsync()) return;
+                if (_resumeMonsterMove)
                 {
-                    monster = candidate;
-                    break;
+                    monster=GetActor(_actingMonsterId);
+                    if (monster?.Hero?.Hp is not > 0) { monster=null; _resumeMonsterMove=false; }
                 }
-            }
-
-            if (monster == null)
-            {
-                _inMonsterPhase = false;
-                if (await TryRunLibrary82016RoundEndBeforeNextRoundLockedAsync()) return;
-                await BeginNextRoundLockedAsync();
-                return;
-            }
-
-            _actingMonsterId = monster.Id;
-            if (!_resumeMonsterMove)
-            {
-                if (Room.MapId == 82014 && monster.Hero.HeroId == 1033)
-                    await ReviveCreationAsync(monster);
-                await StartMapMonsterAsync(monster);
-                if (monster.Hero.Hp>0) await TryCastMonsterActiveSkillLockedAsync(monster);
-                if (await TryMonsterChallengeAsync()) { _resumeMonsterMove=true; return; }
-            }
-            _resumeMonsterMove=false;
-            if (await CheckVictoryLockedAsync())
-            {
-                _inMonsterPhase = false;
-                return;
-            }
-
-            // 找距离最近的存活且未开启铁处女（不可被挑战）的玩家作为追击目标
-            var alivePlayers = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0 && !IsAlanaIronMaidenActiveLocked(p)
-                && !p.Hero.Buffs.Values.Any(b => b.BuffId == 1270202)).ToList();
-            FilterTauntedTargetsLocked(monster, alivePlayers);
-            if (alivePlayers.Count == 0)
-            {
-                // 若仍有存活玩家（全员开启铁处女无法被挑战），跳过本怪追击直接切下一只怪
-                if (Room.Players.Any(p => p.Hero != null && p.Hero.Hp > 0))
+                while (monster==null && _monsterTurnQueue.Count > 0)
                 {
-                    Console.WriteLine($"[Monster] {monster.Nick} 无可攻击目标（玩家处于铁处女不可挑战状态），跳过本回合追击");
+                    long mid = _monsterTurnQueue.Dequeue();
+                    var candidate = Room.Monsters.FirstOrDefault(m => m.Id == mid && m.Hero != null && m.Hero.Hp > 0);
+                    if (candidate != null)
+                    {
+                        monster = candidate;
+                        break;
+                    }
+                }
+
+                if (monster == null)
+                {
+                    await EndMonsterPhaseLockedAsync();
+                    return;
+                }
+
+                _actingMonsterId = monster.Id;
+                if (!_resumeMonsterMove)
+                {
+                    if (Room.MapId == 82014 && monster.Hero.HeroId == 1033)
+                        await ReviveCreationAsync(monster);
+                    await StartMapMonsterAsync(monster);
+                    if (monster.Hero.Hp>0) await TryCastMonsterActiveSkillLockedAsync(monster);
+                    if (await TryMonsterChallengeAsync()) { _resumeMonsterMove=true; return; }
+                }
+                _resumeMonsterMove=false;
+                if (await CheckVictoryLockedAsync())
+                {
+                    _inMonsterPhase = false;
+                    return;
+                }
+
+                // 找距离最近的存活且未开启铁处女（不可被挑战）的玩家作为追击目标
+                alivePlayers = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0 && !IsAlanaIronMaidenActiveLocked(p)
+                    && !p.Hero.Buffs.Values.Any(b => b.BuffId == 1270202)).ToList();
+                FilterTauntedTargetsLocked(monster, alivePlayers);
+                if (alivePlayers.Count > 0) break;
+
+                // 无人可追击时仍按队列逐只结算行动结束、胜负和地图任务。
+                // 全员倒地没有移动动画，直接处理下一只，不额外等待。
+                if (Room.Players.Any(p => p.Hero?.Hp > 0))
+                {
                     _ = RunDelayedAsync(450, ExecuteNextMonsterTurnAsync);
                     return;
                 }
-                _inMonsterPhase = false;
-                if (!await CheckVictoryLockedAsync())
-                    await BeginNextRoundLockedAsync();
-                return;
             }
 
             if (monster.Hero.Hp<=0 || IsBranchAlly(monster) || monster.Hero.HeroId==1032 && !_partnerLost.Contains(monster.Id))
@@ -1386,12 +1388,18 @@ public sealed partial class GameRoom
         if (await OfferBranchVoteAsync()) return;
         if (await OfferRoundMissionRewardsLockedAsync()) return;
         await TickRoundEventsLockedAsync();
-        Room.Round++;
-        if (Room.Round > 50)
+        if (Room.State != Room.Types.State.Running) return;
+        if (Room.Round >= 50)
         {
-            await FinishGameByScoreLockedAsync();
+            if (IsPveRoom)
+            {
+                // 最后一轮击倒首领仍可获胜，未完成目标才判负。
+                if (!await CheckVictoryLockedAsync()) await FinishGameLockedAsync(0);
+            }
+            else await FinishGameByScoreLockedAsync();
             return;
         }
+        Room.Round++;
         _ = RunDelayedAsync(800, StartRoundAsync);
     }
 
@@ -1438,6 +1446,13 @@ public sealed partial class GameRoom
     private async Task<bool> ResolveActiveSkillLockedAsync(Player caster, UseEffectCardC2S req, long upSn)
     {
         var hero = caster.Hero;
+        // 自动选敌也要在扣冷却之前完成，避免无目标空放或命中后换目标。
+        if (hero.HeroId == HeroIdHiro)
+        {
+            var selected = ResolveHero307SkillTargetLocked(caster, req);
+            if (selected == null) return false;
+            if (req.TargetIds.Count == 0) req.TargetIds.Add(selected.Id);
+        }
         int skillId = req.SkillId > 0 ? req.SkillId : GetPlayerActiveSkillId(caster);
         var skCfg = _configs.Skill?.InfoDict.GetValueOrDefault(skillId);
         int cd = Math.Max(1, (skCfg?.Round ?? 3) - (HasRelic(caster, 50025) ? 1 : 0));

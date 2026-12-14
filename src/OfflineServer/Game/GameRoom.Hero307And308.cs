@@ -315,7 +315,7 @@ public sealed partial class GameRoom
         {
             foreach (var monster in Room.Monsters)
             {
-                if (monster?.Hero == null || monster.Hero.Hp <= 0) continue;
+                if (!IsHiroEnemyMonster(monster)) continue;
                 if (monster.Hero.Buffs.Values.Any(b => b.BuffId == BuffHiroPveIncorrect)) continue;
 
                 var markBuff = CreateBuff(BuffHiroPveIncorrect, keepRound: 0, progress: 0, buff_source.Types.source.Skill, reviveSkillId);
@@ -442,11 +442,6 @@ public sealed partial class GameRoom
         var target = ResolveHero307SkillTargetLocked(caster, req);
         if (target?.Hero == null || target.Hero.Hp <= 0)
         {
-            // 若 6 格内无目标：PVE 依然给予 1 层从头开始兜底，避免白耗冷却
-            if (IsPveRoom)
-            {
-                IncrementHiroReviveStackLocked(caster, BuffHiroPveRevive, SkillHiroPveRevive, effects);
-            }
             return (false, null);
         }
 
@@ -462,11 +457,11 @@ public sealed partial class GameRoom
             return (false, null);
         }
 
-        // PVE 30702：对目标造成 3 次 1 点伤害（中途击倒即停止后续段数）
+        // PVE 30702：对目标造成 3 次 1 点伤害（中途击倒即停止后续段数；仅首段记一次新筹码使用计数）
         for (int hit = 0; hit < 3; hit++)
         {
             if (target.Hero.Hp <= 0) break;
-            ApplyHero307SkillDamageHitLocked(caster, target, 1, extraAllDamageBonus + GetNewRelicAllDamageBonusLocked(caster, target, true), effects, killedMonsters);
+            ApplyHero307SkillDamageHitLocked(caster, target, 1, extraAllDamageBonus + GetNewRelicAllDamageBonusLocked(caster, target, recordUsage: hit == 0), effects, killedMonsters);
         }
 
         // 获得 1 层 3071301【从头开始】
@@ -478,36 +473,30 @@ public sealed partial class GameRoom
         return (hasIncorrect, hasIncorrect ? target : null);
     }
 
+    // 指挥平台不能触发路过遭遇，但允许成为技能目标，不能套用 SkipBranchEncounter。
+    private bool IsHiroEnemyMonster(Player unit) =>
+        unit?.Hero?.Hp > 0 && IsMonsterActor(unit) && !IsBranchAlly(unit) && !IsProtectedScientist(unit);
+
+    private bool IsHiroSkillTarget(Player caster, Player unit)
+    {
+        if (unit?.Hero?.Hp is not > 0 || unit.Hero.NotSelect ||
+            _board.GetDistance(caster.Hero.NodeId, unit.Hero.NodeId) > 6) return false;
+        if (IsPveRoom) return IsHiroEnemyMonster(unit);
+        return !IsMonsterActor(unit) && unit.Id != caster.Id && unit.Hero.TeamId != caster.Hero.TeamId
+            && _board.GetNode(unit.Hero.NodeId)?.LandType != (int)LandType.Hospital;
+    }
+
     private Player ResolveHero307SkillTargetLocked(Player caster, UseEffectCardC2S req)
     {
-        const int maxRange = 6;
-        int origin = caster.Hero.NodeId;
-
-        bool IsValidEnemy(Player candidate)
+        if (req?.TargetIds.Count > 0)
         {
-            if (candidate?.Hero == null || candidate.Hero.Hp <= 0) return false;
-            if (IsPveRoom) return IsMonsterActor(candidate);
-            return !IsMonsterActor(candidate) && candidate.Id != caster.Id && candidate.Hero.TeamId != caster.Hero.TeamId;
+            if (req.TargetIds.Count != 1) return null;
+            var selected = GetActor(req.TargetIds[0]);
+            return IsHiroSkillTarget(caster, selected) ? selected : null;
         }
 
-        if (req?.TargetIds != null && req.TargetIds.Count > 0)
-        {
-            foreach (long tid in req.TargetIds)
-            {
-                var t = GetActor(tid);
-                if (IsValidEnemy(t) && _board.GetDistance(origin, t.Hero.NodeId) <= maxRange)
-                {
-                    return t;
-                }
-            }
-            return null;
-        }
-
-        IEnumerable<Player> pool = IsPveRoom
-            ? Room.Monsters.Where(IsValidEnemy)
-            : Room.Players.Where(IsValidEnemy);
-
-        var inRange = pool.Where(e => _board.GetDistance(origin, e.Hero.NodeId) <= maxRange).ToList();
+        var inRange = (IsPveRoom ? Room.Monsters : Room.Players)
+            .Where(unit => IsHiroSkillTarget(caster, unit)).ToList();
         if (inRange.Count == 0) return null;
 
         if (IsPveRoom)
@@ -1257,7 +1246,7 @@ public sealed partial class GameRoom
 
         if (IsPveRoom)
         {
-            return IsMonsterActor(defender) && defender.Hero.Buffs.Values.Any(b => b.BuffId == BuffHiroPveIncorrect)
+            return IsHiroEnemyMonster(defender) && defender.Hero.Buffs.Values.Any(b => b.BuffId == BuffHiroPveIncorrect)
                 ? 2
                 : 0;
         }
@@ -1283,7 +1272,7 @@ public sealed partial class GameRoom
     {
         if (!IsPveRoom || attacker?.Hero == null || defender?.Hero == null) return false;
         if (IsMonsterActor(attacker) || attacker.Hero.HeroId != HeroIdHiro) return false;
-        if (!IsMonsterActor(defender) || defender.Hero.Hp <= 0) return false;
+        if (!IsHiroEnemyMonster(defender)) return false;
         return defender.Hero.Buffs.Values.Any(b => b.BuffId == BuffHiroPveIncorrect);
     }
 
@@ -1293,7 +1282,7 @@ public sealed partial class GameRoom
     private void OnMonsterDamagedPlayerForHero307Locked(Player monster, Player victim, int realDamage, List<HeroAttrEffect> effects)
     {
         if (!IsPveRoom || realDamage <= 0) return;
-        if (monster?.Hero == null || monster.Hero.Hp <= 0 || !IsMonsterActor(monster)) return;
+        if (!IsHiroEnemyMonster(monster)) return;
         if (victim?.Hero == null || IsMonsterActor(victim)) return;
 
         // 检查受击玩家身上是否带有 3071401 团队光环（或队内存在 307）

@@ -411,17 +411,6 @@ public sealed partial class GameRoom
                 Console.WriteLine($"[Skill/306] 橘雪莉【怪力投掷】：命中 {enemies.Count} 名敌方(-2HP)");
                 return true;
             }
-            case 307: // 6 格内敌方单体造成 2 伤 + 1 层标记
-            {
-                var tgt = targets.FirstOrDefault(t => t.Id != caster.Id)
-                       ?? (IsPveRoom ? Room.Monsters : Room.Players).FirstOrDefault(e => e.Id != caster.Id && e.Hero != null && e.Hero.Hp > 0 && _board.GetDistance(hero.NodeId, e.Hero.NodeId) <= 6);
-                if (tgt != null)
-                {
-                    damageTarget(tgt, 2);
-                    AddMarkStacksLocked(tgt, 1, effects);
-                }
-                return true;
-            }
             case 308: // 本回合移速 +3 并抽 1 张牌
             {
                 _turnMoveBonus[caster.Id] = _turnMoveBonus.GetValueOrDefault(caster.Id) + 3;

@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.10 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.10-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.11 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.11-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -40,7 +40,15 @@
 
 ---
 
-## 最新更新（1.1.10 · 出牌上限、指挥平台移动与魔法箭袋结算修复）
+## 最新更新（1.1.11 · 合作回合结算与二阶堂希罗修复）
+
+- 经过倒地队友时继续移动。全员倒地后保留复活机会，怪物逐只结算回合结束效果，不再漏掉学院院长扣血和图书馆任务奖励。
+- 走完第 50 轮仍未完成合作目标时判负。最后一轮击败首领仍可获胜，对战模式继续按排名结算。
+- 二阶堂希罗的「正义审判」排除分支友军、受保护的科学怪人和不可选目标。无效选择不消耗冷却、不增加复活层数。三段伤害只计一次仪礼剑使用。
+- 远程挑战先发出询问，再确认开战。希罗面对带有「不正确」的目标仍不能放过。
+- 联机请全员更新到 `1.1.11`，在新目录完整解压。
+
+## 上一版（1.1.10 · 出牌上限、指挥平台移动与魔法箭袋结算修复）
 
 - **全路径出牌上限统一封顶 9 次**：收口角色技能（含忍者小町主动技能）、筹码效果以及临时加出牌次数的卡牌（含凛活体书页命中 3 层以上标记、风水师福卡等）所有加成路径，任意模式均不会突破 9 次上限。
 - **水乡指挥平台固定移动 3 格**：修正指挥平台（`1014`）受加减速状态影响的问题，最终移动步数始终固定为 3 格。

@@ -315,6 +315,16 @@ internal static partial class Program
             ("Cangli PVE counterattack stacks up to four, awakens on fourth counter, grants ATK and DEF immediately, and ignores fifth or lethal hits", CangliCounterStacksAndAwakening),
             ("Cangli awakened PVE skill places XianNiang and grants non-stacking MoveAgain after landing resolution", CangliAwakenedXianNiangAndMoveAgain),
             ("Cangli PVP drink heals without PVE buff and Zhenmengzi PVE skill draw grants Cangli one counter", CangliPvpAndZhenmengziSynergy),
+            ("PVE human passes downed ally without pausing", () => PassDownedAlly(false)),
+            ("PVE bot passes downed ally without pausing", () => PassDownedAlly(true)),
+            ("PVE all down through monster end and scheduled Hiro revival", AllDownThroughMonsterPhase),
+            ("Library all down still grants round rewards", () => LibraryEndWithNoChase(false)),
+            ("Library frozen monsters still grant round rewards", () => LibraryEndWithNoChase(true)),
+            ("Round cap preserves PVP scores and final PVE boss wins", RoundLimitOutcome),
+            ("Hiro excludes ally 2026", () => HiroMapTarget(2026)),
+            ("Hiro excludes ally 2027", () => HiroMapTarget(2027)),
+            ("Hiro excludes protected scientist until shield breaks", () => HiroMapTarget(1033)),
+            ("Hiro can still target the water platform", () => HiroMapTarget(1014)),
             ("Hero 307 Hiro PVE and PVP passives, active skill remote fight, forced battle, revive, and 308 bond", Hero307HiroPveAndPvp),
             ("Hero 308 Emma discover 5403/5404 courage/wisdom buffs, growth cap, and 30813 teammate bonds", Hero308EmmaDiscoverGrowthAndBonds),
             ("Map 82016 progression limits, 5 clues, 4 missions, progress events, Warden two phases, and Guard gravestone", Library82016ProgressionBossAndGuard),
@@ -1545,8 +1555,14 @@ internal static partial class Program
             Require(f.First.Hero.Hp == hpBefore - 3, $"30702 should deal 3x1=3 damage (before={hpBefore}, after={f.First.Hero.Hp}).");
             Require(f.Player.Hero.Buffs.Values.Any(b => b.BuffId == 3071301 && b.Progress == 2),
                 "30702 should increase 3071301 stacks from 1 to 2.");
-            Require(PendingCommand(f.Game) == CmdIds.AskBattleC2S, "Hiro should receive the challenge step.");
+            f.RequireTarget(f.First.Id);
+            var prompt = f.Sink.Pushes.OfType<PredictActionS2C>().SelectMany(x => x.Actions).Last(x => x.Id == CmdIds.AskBattleC2S);
+            var ask = AskBattleC2S.Parser.ParseFrom(prompt.Data);
+            Require(!ask.IsBattle && !ask.FightBack && ask.SkillPlayerId == f.Player.Id && prompt.PlayerId == f.Player.Id,
+                "Remote 5047 should identify the caster without confirming battle.");
             await f.Decline();
+            Require(f.Sink.Frames.Single(x => x.UpSn == 12 && x.CmdId == CmdIds.AskBattleS2C).Message is AskBattleS2C { IsBattle: true } ack &&
+                ack.PlayerId == f.Player.Id && ack.AskPlayerId == f.First.Id, "Marked enemy requires a confirmed 5048.");
             Require(Get<object>(f.Game, "_battle") != null, "30702 against surviving 3071402 monster should start remote battle.");
 
             // 远程挑战结束存活后返回掷骰前出牌阶段（不切回合）
@@ -1581,6 +1597,33 @@ internal static partial class Program
                 "307 PVE revive should apply 3071402 to all alive monsters.");
             Require(f.Game.Room.GameProgress == progBefore - 1,
                 $"307 PVE revive should decrease GameProgress by 1 ({progBefore} -> {f.Game.Room.GameProgress}).");
+
+            // 30702 携带 50100 仪礼剑施放 1 次仅计 1 次使用次数；且选敌过滤 NotSelect
+            f.Player.Hero.SelectRelics[50100] = true;
+            var swordInitFx = new List<HeroAttrEffect>();
+            Invoke(f.Game, "ApplyNewRelicAcquireLocked", f.Player, 50100, swordInitFx);
+            f.First.Hero.Hp = 20;
+            f.First.Hero.MaxHp = 20;
+            f.First.Hero.NodeId = f.Player.Hero.NodeId;
+            var swordEffects = new List<HeroAttrEffect>();
+            var swordKilled = new List<Player>();
+            Invoke(f.Game, "ExecuteHero307ActiveSkillLocked", f.Player,
+                new UseEffectCardC2S { UseSkill = true, SkillId = 30702, TargetIds = { f.First.Id } },
+                30702, swordEffects, swordKilled, 0);
+            var swordBuff = f.Player.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 5010001);
+            Require(swordBuff != null && swordBuff.UseTime == 1,
+                $"30702 with relic 50100 should increment UseTime once, got {swordBuff?.UseTime}.");
+
+            f.First.Hero.NotSelect = true;
+            bool allowNotSelect = (bool)Invoke(f.Game, "ValidSkillSelection", f.Player,
+                new UseEffectCardC2S { UseSkill = true, SkillId = 30702, TargetIds = { f.First.Id } })!;
+            Require(!allowNotSelect, "307 skill selection should reject NotSelect targets.");
+            int stacksBeforeInvalid = f.Player.Hero.Buffs.Values.First(b => b.BuffId == 3071301).Progress;
+            Invoke(f.Game, "ExecuteHero307ActiveSkillLocked", f.Player,
+                new UseEffectCardC2S { UseSkill = true, SkillId = 30702, TargetIds = { f.First.Id } },
+                30702, new List<HeroAttrEffect>(), new List<Player>(), 0);
+            Require(f.Player.Hero.Buffs.Values.First(b => b.BuffId == 3071301).Progress == stacksBeforeInvalid,
+                "Invalid 30702 cast should not grant a free 3071301 stack.");
         }
 
         // 2) PVP：开局 1 层 3071101、敌方击倒挂 3071202（+3 攻）、倒地原地复活

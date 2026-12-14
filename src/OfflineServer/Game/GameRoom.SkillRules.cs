@@ -65,7 +65,7 @@ public sealed partial class GameRoom
             304 => !IsPveRoom || ally && t != p,
             306 => Node(IsPveRoom ? 7 : 5) && SkillEnemies(p).Any(x =>
                 _board.GetDistance(h.NodeId, x.Hero.NodeId) <= (IsPveRoom ? 3 : 2)),
-            307 => enemy && range <= 6,
+            307 => IsHiroSkillTarget(p, t),
             _ => true
         };
     }
@@ -74,8 +74,10 @@ public sealed partial class GameRoom
         && cfg.CardType is CardType.Attack or CardType.Defend;
 
     private IEnumerable<Player> SkillEnemies(Player p) => IsPveRoom
-        ? Room.Monsters.Where(m => m.Hero?.Hp > 0)
-        : Room.Players.Where(x => x != p && x.Hero?.Hp > 0 && x.Hero.TeamId != p.Hero.TeamId);
+        ? Room.Monsters.Where(m => m.Hero?.Hp > 0 && !m.Hero.NotSelect)
+        : Room.Players.Where(x => x != p && x.Hero?.Hp > 0 && !x.Hero.NotSelect
+            && x.Hero.TeamId != p.Hero.TeamId
+            && (_board.GetNode(x.Hero.NodeId)?.LandType ?? 0) != (int)LandType.Hospital);
 
     private async Task OfferSkillBattleAsync(Player p, Player target)
     {
@@ -85,7 +87,7 @@ public sealed partial class GameRoom
             await StartFightLockedAsync(p, target);
             return;
         }
-        await PromptEncounterLockedAsync(p, target);
+        await PromptEncounterLockedAsync(p, target, p.Id);
     }
 
     private readonly Queue<Player> _stockRewards = new();

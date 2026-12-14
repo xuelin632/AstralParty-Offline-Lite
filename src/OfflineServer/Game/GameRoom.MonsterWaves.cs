@@ -251,13 +251,16 @@ public sealed partial class GameRoom
     }
 
     private bool IsBranchAlly(Player unit) => Room?.MapId == 82013 && unit?.Hero?.HeroId is 2026 or 2027;
+    private bool IsProtectedScientist(Player unit) =>
+        Room.MapId == 82014 && unit.Hero.HeroId == 1033 && Layers(unit,10331101) > 0;
+
     private bool SkipBranchEncounter(Player unit) => IsWaterTrial && unit.Hero.HeroId == 1014 || HasMonsterPassive(unit,101711) || HasMonsterPassive(unit,105811) || IsBranchAlly(unit) ||
-        (Room.MapId == 82014 && unit.Hero.HeroId == 1033 && Layers(unit,10331101) > 0);
+        IsProtectedScientist(unit);
 
     private int LimitBranchDamage(Player target, int amount)
     {
         if (amount <= 0 || !IsMonsterActor(target) || target.Hero == null) return amount;
-        if (IsBranchAlly(target) || target.Hero.HeroId==1033 && Layers(target,10331101)>0 ||
+        if (IsBranchAlly(target) || IsProtectedScientist(target) ||
             HasMonsterPassive(target,106111) && !_joinedBattle.Contains(target.Id)) return 0;
         if (!AcademyElection || _deputySummoned || target.Hero.HeroId is not (1018 or 1019)) return amount;
         int floor = target.Hero.MaxHp * (target.Hero.HeroId == 1018 ? 70 : 60) / 100;

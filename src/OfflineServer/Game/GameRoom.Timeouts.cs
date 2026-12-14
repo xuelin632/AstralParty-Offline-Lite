@@ -116,7 +116,7 @@ public sealed partial class GameRoom
             case CmdIds.LandChoiceTargetC2S: return () => HandleLandChoiceTargetAsync(0, new() { Exit = true }, id);
             case CmdIds.TriggerDestinyC2S: return () => HandleTriggerDestinyAsync(0, new(), id);
             case CmdIds.TriggerDivinationC2S: return () => HandleTriggerDivinationAsync(0, new(), id);
-            case CmdIds.AskReviveTeammateC2S: return () => HandleAskReviveTeammateAsync(0, new() { IsRevive = true }, id);
+            case CmdIds.AskReviveTeammateC2S: return () => HandleAskReviveTeammateAsync(0, new() { IsRevive = false }, id);
             case CmdIds.SelectMechanismC2S: return () => HandleSelectMechanismAsync(0, new(), id);
             case CmdIds.VendorBuyCardC2S: return () => HandleVendorBuyCardAsync(0, new(), id);
             default: return null;

@@ -1893,7 +1893,6 @@ public sealed partial class GameRoom
         var hero = player.Hero;
         var path = new List<int>();
         Player encounteredEnemy = null;
-        Player encounteredDownedAlly = null;
         var visits = IsPveRoom && hero.HeroId == 304 ? new HeroSkillMoveEffectS2C { PlayerId = player.Id } : null;
         var visitStats = visits == null ? null : new List<HeroAttrEffect>();
         bool stoppedAtFork = false;
@@ -1966,7 +1965,7 @@ public sealed partial class GameRoom
                 break;
             }
 
-            // 苍鲤(130) 葫芦饮/仙酿 (13011/13012/13013)：任意玩家角色经过时强制停步，同格若有倒地队友/怪物仍继续结算
+            // 苍鲤(130) 葫芦饮/仙酿 (13011/13012/13013)：任意玩家角色经过时强制停步，同格若有怪物仍继续结算
             if (Room.MapId==82013 && !IsMonsterActor(player))
                 await GatherGourdAsync(player);
             if (!IsMonsterActor(player) && HasCangliDrinkAtNodeLocked(hero.NodeId))
@@ -1974,18 +1973,6 @@ public sealed partial class GameRoom
                 cangliDrinkNodeId = hero.NodeId;
                 _currentMoveRemaining = 0;
                 stoppedByRoadblock = true;
-            }
-
-            // PVE 模式下路过倒地队友：弹出 5233 AskReviveTeammate 询问是否救起队友
-            if (IsPveRoom)
-            {
-                var downedAlly = Room.Players.FirstOrDefault(p =>
-                    p.Id != player.Id && p.Hero != null && p.Hero.Hp <= 0 && p.Hero.TeamId == hero.TeamId && p.Hero.NodeId == hero.NodeId);
-                if (downedAlly != null)
-                {
-                    encounteredDownedAlly = downedAlly;
-                    break;
-                }
             }
 
             // 检查是否路过可开战敌方（PVE 遭遇存活怪物，同队玩家不互相攻击；PVP 遭遇异队且未开启铁处女的玩家）
@@ -2045,7 +2032,7 @@ public sealed partial class GameRoom
             }
         }
 
-        if ((encounteredEnemy != null || encounteredDownedAlly != null) && _currentMoveRemaining > 0
+        if (encounteredEnemy != null && _currentMoveRemaining > 0
             && !stoppedByRoadblock && _board.IsNeedStopLand(hero.NodeId, hero.BeBornNodeId))
             _deferredPass = (player.Id, hero.NodeId);
 
@@ -2053,17 +2040,15 @@ public sealed partial class GameRoom
         if (charge != null && isMoveFinished)
         {
             encounteredEnemy = await FinishChargeLockedAsync(player, charge);
-            if (encounteredDownedAlly != null && encounteredEnemy != null)
-                PrepareMovementEncountersLocked(player, player);
         }
         var moveBroadcast = new MoveS2C
         {
             PlayerId = player.Id,
-            End = isMoveFinished && encounteredEnemy == null && encounteredDownedAlly == null && !stoppedAtFork && !stoppedAtPassableLand
+            End = isMoveFinished && encounteredEnemy == null && !stoppedAtFork && !stoppedAtPassableLand
         };
         moveBroadcast.NodeIds.AddRange(path);
 
-        Console.WriteLine($"[Battle] {player.Nick} 移动路径: [{string.Join(" -> ", path)}] (剩余步数={_currentMoveRemaining}, 遭遇={encounteredEnemy?.Nick ?? "无"}, 倒地队友={encounteredDownedAlly?.Nick ?? "无"}, 路过格={stoppedAtPassableLand})");
+        Console.WriteLine($"[Battle] {player.Nick} 移动路径: [{string.Join(" -> ", path)}] (剩余步数={_currentMoveRemaining}, 遭遇={encounteredEnemy?.Nick ?? "无"}, 路过格={stoppedAtPassableLand})");
         // 注意：必须以 UPSN = 0 推送广播（客户端 OnMoveS2CServerCallBack 检查 isDispatch == (upsn == 0)）！
         if (visits?.EffectData.Count > 0)
             await _sink.SendPushAsync(CmdIds.HeroSkillMoveEffectS2C, visits);
@@ -2077,25 +2062,9 @@ public sealed partial class GameRoom
         }
 
         // 客户端 BattleLogic.OnMoveS2CServerCallBack 在串行 RPC 队列中会自行 await ExecuteMove 播完所有格子，
-        // 人类交互弹窗（遇敌挑战/倒地救人/路过商店/分叉选路）仅留 80ms 即可在棋子停步瞬间零卡顿弹出；落脚格与 Bot 保留轻快过渡
+        // 人类交互弹窗（遇敌挑战/路过商店/分叉选路）仅留 80ms 即可在棋子停步瞬间零卡顿弹出；落脚格与 Bot 保留轻快过渡
         int interactWaitMs = player.IsBot ? 250 : 80;
         int landWaitMs = player.IsBot ? 300 : 120;
-
-        if (encounteredDownedAlly != null)
-        {
-            var allyRef = encounteredDownedAlly;
-            _ = RunDelayedAsync(interactWaitMs, async () =>
-            {
-                await _gate.WaitAsync();
-                try
-                {
-                    if (Room == null || Room.State != Room.Types.State.Running) return;
-                    await TriggerAskReviveTeammateLockedAsync(player, allyRef);
-                }
-                finally { _gate.Release(); }
-            });
-            return;
-        }
 
         if (encounteredEnemy != null)
         {
@@ -2233,14 +2202,16 @@ public sealed partial class GameRoom
         await PromptEncounterLockedAsync(attacker, defender);
     }
 
-    private async Task PromptEncounterLockedAsync(Player attacker, Player defender)
+    private async Task PromptEncounterLockedAsync(Player attacker, Player defender, long skillPlayerId = 0)
     {
         long sn = NextSn();
         var ask = new AskBattleC2S
         {
             AskPlayerId = defender.Id,
-            IsBattle = true,
-            FightBack = false
+            // 官服 5047 仅询问，是否开战由 5048 回包确认（含希罗强制挑战）。
+            IsBattle = false,
+            FightBack = false,
+            SkillPlayerId = skillPlayerId
         };
         _pending = new PendingAction { Sn = sn, CmdId = CmdIds.AskBattleC2S, PlayerId = attacker.Id, Context = defender };
         await PushPredictActionLockedAsync(CmdIds.AskBattleC2S, attacker.Id, sn, ask);
@@ -4416,13 +4387,7 @@ public sealed partial class GameRoom
 
         if (IsPveRoom)
         {
-            // PVE 团灭判负：当全部人类与 Bot 队友均倒地时立刻判负结束
-            if (Room.Players.Count > 0 && Room.Players.All(p => p.Hero == null || (p.Hero.Hp <= 0 && !HasRelic(p, 50074))))
-            {
-                Console.WriteLine("[PVE] 全员阵亡，本局挑战失败！");
-                await FinishGameLockedAsync(0);
-                return true;
-            }
+            // PVE 仅按进度/回合耗尽（或地图专属失败条件）判负，全员倒地不直接判负，等待下一轮复活倒计时/怀表/希罗【从头开始】
             if (HasProgressClock && _libPendingDeathProgressDelta > 0)
             {
                 await FlushLibrary82016PendingDeathProgressLockedAsync();
