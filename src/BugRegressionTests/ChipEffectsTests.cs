@@ -95,6 +95,48 @@ internal static partial class Program
         Require(f.Player.Hero.Cards.Count == 0, "Quiver used a newly applied mark");
     }
 
+    private static async Task ChipQuiverPreMarkOrder()
+    {
+        // 1) 激光(基础3伤) + 魔法箭袋(50047) 命中 1 层标记怪：先上 1 层标记变 2 层，伤害为 3 + 1(标记易伤) = 4，并复制回手
+        using (var f = new Fixture(14))
+        {
+            await GiveChips(f, 50047);
+            f.First.Hero.Hp = f.First.Hero.MaxHp = 20;
+            f.First.Hero.MarkNum = 1;
+            await PlayChipCard(f, 21012, f.First);
+            Require(f.First.Hero.MarkNum == 2, $"Quiver mark count wrong: {f.First.Hero.MarkNum}");
+            Require(f.First.Hero.Hp == 16, $"Laser+Quiver expected 4 dmg (hp=16), got hp={f.First.Hero.Hp}");
+            Require(f.Player.Hero.Cards.Count == 1 && f.Player.Hero.Cards[0].CardId == 21012, "Quiver did not return laser");
+        }
+        // 2) 激光 + 魔法箭袋(50047) + 忍术飞镖(50045) 命中 1 层标记怪：先变 2 层，伤害为 3 + 1 + 2 = 6
+        using (var f = new Fixture(14))
+        {
+            await GiveChips(f, 50047, 50045);
+            f.First.Hero.Hp = f.First.Hero.MaxHp = 20;
+            f.First.Hero.MarkNum = 1;
+            await PlayChipCard(f, 21012, f.First);
+            Require(f.First.Hero.MarkNum == 2, $"Quiver+Dart mark count wrong: {f.First.Hero.MarkNum}");
+            Require(f.First.Hero.Hp == 14, $"Laser+Quiver+Dart expected 6 dmg (hp=14), got hp={f.First.Hero.Hp}");
+            Require(f.Player.Hero.Cards.Count == 1 && f.Player.Hero.Cards[0].CardId == 21012, "Quiver+Dart did not return laser");
+        }
+        // 3) 凛(121) 活体书页(20031) + 魔法箭袋(50047) + 忍术飞镖(50045) 命中 1 层标记怪：
+        //    箭袋先 +1 -> 2 层，书页打 2(基础) + 1(标记易伤) + 2(飞镖2层) = 5 伤，书页再 +1 -> 3 层并当场触发出牌上限 +1
+        using (var f = new Fixture(14))
+        {
+            f.Player.Hero.HeroId = 121;
+            await GiveChips(f, 50047, 50045);
+            f.First.Hero.Hp = f.First.Hero.MaxHp = 20;
+            f.First.Hero.MarkNum = 1;
+            int beforeMax = f.Player.Hero.UseCardMaxNum;
+            await PlayChipCard(f, 20031, f.First);
+            Require(f.First.Hero.MarkNum == 3, $"Rin+Quiver expected 3 marks, got {f.First.Hero.MarkNum}");
+            Require(f.First.Hero.Hp == 15, $"Rin+Quiver+Dart expected 5 dmg (hp=15), got hp={f.First.Hero.Hp}");
+            Require(f.Player.Hero.UseCardMaxNum == beforeMax + 1,
+                $"Rin+Quiver expected +1 card play ({beforeMax + 1}), got {f.Player.Hero.UseCardMaxNum}");
+            Require(f.Player.Hero.Cards.Count == 1 && f.Player.Hero.Cards[0].CardId == 20031, "Quiver did not return 20031");
+        }
+    }
+
     private static async Task ChipRebirth()
     {
         using var f = new Fixture();

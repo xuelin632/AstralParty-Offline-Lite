@@ -1271,13 +1271,16 @@ public sealed partial class GameRoom
                 .ThenBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId))
                 .First();
 
-            // 怪物使用十面移动骰，技能移速修正在骰点之后计算。
-            int baseSteps = IsWaterTrial && monster.Hero.HeroId == 1014 ? 3 : Random.Shared.Next(1, 11);
+            // 怪物使用十面移动骰，技能移速修正在骰点之后计算；指挥平台(1014)与 1008 最终固定移动 3 格，不受加减速影响。
+            bool fixedPlatformMove = IsWaterTrial && monster.Hero.HeroId == 1014;
+            int baseSteps = fixedPlatformMove ? 3 : Random.Shared.Next(1, 11);
             await ConsumeAbyssSlowAsync(monster);
             int moveMod = _turnMoveBonus.Remove(monster.Id, out int modVal) ? modVal : 0;
             if (_lowPhoenix.Contains(monster.Id) || _swiftUntil.GetValueOrDefault(monster.Id,-1)>=Room.Round) moveMod+=2;
             if (HasMonsterPassive(monster,100112) && !alivePlayers.Any(p=>Distance(monster,p)<=6)) moveMod+=3;
-            int steps = monster.Hero.HeroId == 1008 ? 3 : Math.Max(0, baseSteps + moveMod - RoarPenalty(monster));
+            int steps = (monster.Hero.HeroId == 1008 || fixedPlatformMove)
+                ? 3
+                : Math.Max(0, baseSteps + moveMod - RoarPenalty(monster));
             if (HasMonsterPassive(monster,104011)) steps=4;
             if (HasMonsterPassive(monster,106111)) steps=_joinedBattle.Contains(monster.Id)?6:2;
             Console.WriteLine($"[Monster] {monster.Nick} 移动骰={baseSteps} + 移速修正({moveMod}) = {steps} 步");
@@ -1764,10 +1767,8 @@ public sealed partial class GameRoom
                 SetAlanaCourageLocked(caster, true, effects);
                 break;
 
-            case 104: // 小町：忍术连击（本回合出牌数 +1）
-                hero.UseCardMaxNum += 1;
-                if (HasProgressClock || IsLibrary82016Room)
-                    hero.UseCardMaxNum = Math.Min(9, hero.UseCardMaxNum);
+            case 104: // 小町：忍术连击（本回合出牌数 +1，全局封顶 9）
+                hero.UseCardMaxNum = Math.Min(MaxUseCardNumCap, hero.UseCardMaxNum + 1);
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = caster.Id,
@@ -3792,13 +3793,16 @@ public sealed partial class GameRoom
 
     // ==================== 筹码商店 (5249) + 筹码三选一 (5211) + 真实属性加成 ====================
 
+    private const int MaxUseCardNumCap = 9;
+
     private int GetPlayerUseCardMaxNum(Player player)
     {
-        return _configs.GetBaseUseCardMaxNum(Room?.MapType ?? 1)
+        int total = _configs.GetBaseUseCardMaxNum(Room?.MapType ?? 1)
             + GetRelicExtraUseCardMaxLocked(player)
             + GetLibrary82016ExtraUseCardMaxLocked(player)
             + GetHero308ExtraUseCardMaxLocked(player)
             + (Room?.MapType == 12 && Room.RoomTerms.Count > 0 ? 1 : 0);
+        return Math.Min(MaxUseCardNumCap, total);
     }
 
     private int GetRelicMoveBonus(Player player)

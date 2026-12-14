@@ -291,7 +291,7 @@ public sealed partial class GameRoom
         }
         void SyncUseCardMax()
         {
-            hero.UseCardMaxNum = Math.Max(hero.UseCardMaxNum + 1, GetPlayerUseCardMaxNum(player));
+            hero.UseCardMaxNum = Math.Min(MaxUseCardNumCap, Math.Max(hero.UseCardMaxNum + 1, GetPlayerUseCardMaxNum(player)));
             effects.Add(new HeroAttrEffect { PlayerId = player.Id, UseCardNum = new HeroUseCardNumChangeS2C { PlayerId = player.Id, UseCardNum = _turnCardUsedCount.GetValueOrDefault(player.Id), UseCardMaxNum = hero.UseCardMaxNum } });
         }
 
@@ -530,12 +530,28 @@ public sealed partial class GameRoom
 
     }
 
+    /// <summary>
+    /// 50047 魔法箭袋前置触发：每回合一次，对已有标记的存活怪物使用效果牌时，在结算前先 +1 标记，
+    /// 使本次效果牌伤害（标记易伤 / 忍术飞镖 50045）与凛活体书页(20031)的标记层数判定均吃到最新层数。
+    /// </summary>
+    private bool TryApplyQuiverPreMarkLocked(Player caster, Player target, List<HeroAttrEffect> effects)
+    {
+        if (caster?.Hero == null || IsMonsterActor(caster)) return false;
+        if (!HasRelic(caster, 50047) || target?.Hero == null || !IsMonsterActor(target) || target.Hero.Hp <= 0)
+            return false;
+        if (target.Hero.MarkNum <= 0 || !_relicQuiverUsedThisTurn.Add(caster.Id))
+            return false;
+        AddMarkStacksLocked(target, 1, effects);
+        return true;
+    }
+
     private void OnRelicAfterEffectCardLocked(
         Player caster,
         int cardId,
         CardInfoConfigure cfg,
         Player target,
-        List<HeroAttrEffect> effects)
+        List<HeroAttrEffect> effects,
+        bool quiverTriggered = false)
     {
         if (caster?.Hero == null || IsMonsterActor(caster)) return;
         var hero = caster.Hero;
@@ -569,16 +585,11 @@ public sealed partial class GameRoom
         }
 
 
-        // 50047 魔法箭袋：每回合一次，对有标记的怪物用效果牌，+1 标记并复制回手
-        if (HasRelic(caster, 50047) && target != null && IsMonsterActor(target) &&
-            target.Hero.MarkNum > 0 && _relicQuiverUsedThisTurn.Add(caster.Id))
+        // 50047 魔法箭袋后置回手：+1 标记已于效果牌结算前叠加，此处仅复制回手
+        if (quiverTriggered && hero.Cards.Count < limit)
         {
-            AddMarkStacksLocked(target, 1, effects);
-            if (hero.Cards.Count < limit)
-            {
-                hero.Cards.Add(CreateCardInfo(cardId));
-                effects.Add(BuildCardChangeEffect(caster.Id, hero));
-            }
+            hero.Cards.Add(CreateCardInfo(cardId));
+            effects.Add(BuildCardChangeEffect(caster.Id, hero));
         }
 
         // 50056 惊涛御守：使用效果牌受到 1 点伤害（铁处女免疫）

@@ -1242,6 +1242,9 @@ public sealed partial class GameRoom
             });
         }
 
+        // 50047 魔法箭袋：每回合一次，对已有标记的存活怪物使用效果牌时，在伤害与卡牌特效结算前先 +1 标记
+        bool quiverTriggered = TryApplyQuiverPreMarkLocked(caster, targetPlayer, effects);
+
         // 读取官方卡牌配置的默认视觉 Buff（如 21003 加急加快 -> 3000201）
         int primaryBuffId = (cfg != null && cfg.BuffIds.Count > 0) ? cfg.BuffIds[0] : 0;
 
@@ -1618,7 +1621,7 @@ public sealed partial class GameRoom
             await PlaceLandTrapLockedAsync(hero.NodeId, 2005, caster.Id);
         ApplySupportHealing(caster, effects);
         int priorRelics = hero.SelectRelics.Count;
-        OnRelicAfterEffectCardLocked(caster, req.CardId, cfg, targetPlayer, effects);
+        OnRelicAfterEffectCardLocked(caster, req.CardId, cfg, targetPlayer, effects, quiverTriggered);
         if (HasRelic(caster, 50032))
         {
             foreach (var id in effects.Where(e => e.Hp?.CurrHp < e.Hp?.OriHp).Select(e => e.PlayerId).Distinct().ToArray())

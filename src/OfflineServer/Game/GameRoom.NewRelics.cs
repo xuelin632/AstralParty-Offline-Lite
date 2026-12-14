@@ -290,7 +290,7 @@ public sealed partial class GameRoom
 
             case RelicIdFlowerHeadwear: // 50101 花型头饰：出牌上限 +1，挂隐藏 Buff 5010101
                 EnsureNewRelicBuffLocked(hero, BuffIdRelic50101, RelicIdFlowerHeadwear, 0, 0, 0, effects, player.Id);
-                hero.UseCardMaxNum = Math.Max(hero.UseCardMaxNum + 1, GetPlayerUseCardMaxNum(player));
+                hero.UseCardMaxNum = Math.Min(MaxUseCardNumCap, Math.Max(hero.UseCardMaxNum + 1, GetPlayerUseCardMaxNum(player)));
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = player.Id,

@@ -733,9 +733,7 @@ public sealed partial class GameRoom
     private void GrantExtraCardPlayThisTurnLocked(Player player, int extra, List<HeroAttrEffect> effects)
     {
         if (player?.Hero == null || extra <= 0) return;
-        player.Hero.UseCardMaxNum += extra;
-        if (HasProgressClock || IsLibrary82016Room)
-            player.Hero.UseCardMaxNum = Math.Min(9, player.Hero.UseCardMaxNum);
+        player.Hero.UseCardMaxNum = Math.Min(MaxUseCardNumCap, player.Hero.UseCardMaxNum + extra);
         effects.Add(new HeroAttrEffect
         {
             PlayerId = player.Id,

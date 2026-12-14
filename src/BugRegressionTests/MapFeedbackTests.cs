@@ -57,6 +57,71 @@ internal static partial class Program
             Log(p.Hero.UseCardMaxNum == 9 && effects.Last().UseCardNum.UseCardMaxNum == 9, $"max={p.Hero.UseCardMaxNum}");
             return;
         }
+        if (test == "NineCapAllPaths")
+        {
+            // 验证所有路径（GetPlayerUseCardMaxNum / 筹码获取 / 小町主动 / 非合作图临时加出牌）全部严格封顶 9
+            Init(82010);
+            var fx = new List<HeroAttrEffect>();
+            p.Hero.UseCardMaxNum = 9;
+            // 1) 筹码 50101（NewRelics）与 50050（RelicsAndBuffs）获得时不得突破 9
+            await Call(g, "GrantAndApplyRelicLockedAsync", p, 50101);
+            await Call(g, "GrantAndApplyRelicLockedAsync", p, 50050);
+            int afterRelics = p.Hero.UseCardMaxNum;
+            // 2) 多筹码叠满基础上限时 GetPlayerUseCardMaxNum 仍封顶 9
+            foreach (int rid in new[] { 50028, 50031, 50040, 50050, 50068, 50076, 50087, 50101, 50102 })
+                p.Hero.SelectRelics[rid] = true;
+            int calcMax = (int)Invoke(g, "GetPlayerUseCardMaxNum", p);
+            // 3) 小町(104) 主动技能不得突破 9
+            p.Hero.HeroId = 104;
+            p.Hero.UseCardMaxNum = 9;
+            await Call(g, "ResolveActiveSkillLockedAsync", p, new UseEffectCardC2S { UseSkill = true, SkillId = 10402 }, 0L);
+            int afterKomachi = p.Hero.UseCardMaxNum;
+            // 4) 非合作模式（如标准 PVP）GrantExtraCardPlayThisTurnLocked 同样封顶 9
+            r.MapType = 1;
+            r.MapId = 81003;
+            p.Hero.UseCardMaxNum = 7;
+            Invoke(g, "GrantExtraCardPlayThisTurnLocked", p, 5, fx);
+            int afterPvpExtra = p.Hero.UseCardMaxNum;
+            Log(afterRelics == 9 && calcMax <= 9 && afterKomachi == 9 && afterPvpExtra == 9,
+                $"afterRelics={afterRelics} calcMax={calcMax} afterKomachi={afterKomachi} afterPvpExtra={afterPvpExtra}");
+            return;
+        }
+        if (test == "WaterPlatformFixedMove")
+        {
+            Init(82010);
+            await Go(2);
+            var pad = r.Monsters.First(m => m.Hero.HeroId == 1014);
+            var moveBonus = Get<Dictionary<long, int>>(g, "_turnMoveBonus");
+            var swift = Get<Dictionary<long, int>>(g, "_swiftUntil");
+            var lowPhx = Get<HashSet<long>>(g, "_lowPhoenix");
+            var queue = Get<Queue<long>>(g, "_monsterTurnQueue");
+            // 1) 同时施加正加速（+5 与 swift / lowPhoenix）仍固定走 3 格
+            moveBonus[pad.Id] = 5;
+            swift[pad.Id] = r.Round;
+            lowPhx.Add(pad.Id);
+            Set(g, "_inMonsterPhase", true);
+            queue.Clear();
+            queue.Enqueue(pad.Id);
+            await Call(g, "ExecuteNextMonsterTurnAsync");
+            var diceBuffed = f.Sink.Pushes.OfType<ThrowDiceS2C>().Last(d => d.PlayerId == pad.Id);
+            var moveBuffed = f.Sink.Pushes.OfType<MoveS2C>().Last(m => m.PlayerId == pad.Id);
+            // 2) 同时施加负减速（-4 与深渊减速）仍固定走 3 格
+            moveBonus[pad.Id] = -4;
+            swift.Remove(pad.Id);
+            lowPhx.Remove(pad.Id);
+            pad.Hero.Buffs[99001] = new Buff { BuffId = 1290101, KeepRound = 1, Progress = 1 };
+            int countBeforeSlow = f.Sink.Pushes.OfType<ThrowDiceS2C>().Count(d => d.PlayerId == pad.Id);
+            Set(g, "_inMonsterPhase", true);
+            queue.Clear();
+            queue.Enqueue(pad.Id);
+            await Call(g, "ExecuteNextMonsterTurnAsync");
+            var diceSlowed = f.Sink.Pushes.OfType<ThrowDiceS2C>().Where(d => d.PlayerId == pad.Id).Skip(countBeforeSlow).Last();
+            var moveSlowed = f.Sink.Pushes.OfType<MoveS2C>().Last(m => m.PlayerId == pad.Id);
+            Log(diceBuffed.MovePoint == 3 && diceBuffed.Vals.SequenceEqual(new[] { 3 }) && moveBuffed.NodeIds.Count == 3
+                && diceSlowed.MovePoint == 3 && diceSlowed.Vals.SequenceEqual(new[] { 3 }) && moveSlowed.NodeIds.Count == 3,
+                $"buffed={diceBuffed.MovePoint}/{moveBuffed.NodeIds.Count} slowed={diceSlowed.MovePoint}/{moveSlowed.NodeIds.Count}");
+            return;
+        }
         if (test.StartsWith("Clock"))
         {
             int m = int.Parse(test.Substring(5));
