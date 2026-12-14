@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.11 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.11-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.11-lan.2 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.11-lan.2) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -40,13 +40,13 @@
 
 ---
 
-## 最新更新（1.1.11 · 合作回合结算与二阶堂希罗修复）
+## 最新更新（1.1.11-lan.2 · 启动器防闪退、自动清残留与合作修复）
 
-- 经过倒地队友时继续移动。全员倒地后保留复活机会，怪物逐只结算回合结束效果，不再漏掉学院院长扣血和图书馆任务奖励。
-- 走完第 50 轮仍未完成合作目标时判负。最后一轮击败首领仍可获胜，对战模式继续按排名结算。
-- 二阶堂希罗的「正义审判」排除分支友军、受保护的科学怪人和不可选目标。无效选择不消耗冷却、不增加复活层数。三段伤害只计一次仪礼剑使用。
-- 远程挑战先发出询问，再确认开战。希罗面对带有「不正确」的目标仍不能放过。
-- 联机请全员更新到 `1.1.11`，在新目录完整解压。
+- **修复 `Lan.cmd` 报错直接闪退**：透传子脚本退出码并直接在窗口高亮显示中文报错原因，按 UTF-8 输出日志避免乱码，不再无声闪退。
+- **网卡检测兜底**：在 `Get-NetIPConfiguration` 不可用的精简系统上自动回退 .NET 原生接口枚举小蓝盾与局域网网卡。
+- **自动清理上次残留服务**：游戏本体未运行时，自动清理本目录残留的 `OfflineServer` / `LocalCatalog` / `LanBridge` 进程；若官服或客户端正在运行，直接提示具体占用路径。
+- **防火墙规则自动自检补建**：规则丢失或被安全软件清除时自动重新申请管理员权限补建，并明确提示具体缺失/未开启的网络配置（如小蓝盾公用网络）。
+- **保持与 `1.1.11` 完全兼容联机**（包含 `1.1.11` 全部合作回合结算与二阶堂希罗修复：经过倒地队友继续移动、全员倒地保留复活、第 50 轮判负、希罗「正义审判」选敌与远程挑战协议修复）。
 
 ## 上一版（1.1.10 · 出牌上限、指挥平台移动与魔法箭袋结算修复）
 

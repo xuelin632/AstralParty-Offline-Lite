@@ -13,7 +13,8 @@ if errorlevel 1 goto direct
 set "rc=%errorlevel%"
 if "%rc%"=="0" goto done
 echo.
-type "%log%"
+"%ps%" -NoProfile -Command "if (Test-Path -LiteralPath '%log%') { Get-Content -LiteralPath '%log%' -Encoding UTF8 }" 2>nul
+if errorlevel 1 type "%log%"
 echo.
 echo Lan failed. Exit code %rc%. Log: "%log%"
 echo For a blocked script, verify the original ZIP and see README.md.

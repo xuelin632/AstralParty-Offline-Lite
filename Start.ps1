@@ -25,6 +25,8 @@ $log="$root\ServerData\launch.log"
 function Write-Status([string]$msg) {
     $line="[$(Get-Date -Format HH:mm:ss)] $msg"
     Write-Host $line
+    $logDir=[IO.Path]::GetDirectoryName($log)
+    if ($logDir -and !(Test-Path -LiteralPath $logDir)) { $null=New-Item -ItemType Directory -Path $logDir -Force }
     Add-Content -LiteralPath $log -Value $line -Encoding UTF8
 }
 # INetFwPolicy2.CurrentProfileTypes is a bitmask. A VPN and a physical
@@ -42,7 +44,7 @@ function Assert-ActiveFirewallProfiles([int]$mask, [object[]]$profiles){
         $match=@($profiles | Where-Object { $_.Name -eq $names[$bit] })
         $label="$($labels[$bit]) ($($names[$bit]))"
         if($match.Count -ne 1){throw "无法确认 $label 的防火墙状态。请检查 Windows 防火墙服务。"}
-        if([string]$match[0].Enabled -ne 'True'){throw "$label 的防火墙未开启。请在 Windows 安全中心的「防火墙和网络保护」中检查此网络。"}
+        if([string]$match[0].Enabled -ne 'True'){throw "$label 的防火墙未开启。请在 Windows 安全中心的「防火墙和网络保护」中开启此网络（连小蓝盾时常激活公用网络）。"}
         if([string]$match[0].AllowLocalFirewallRules -notin 'True','NotConfigured'){
             throw "$label 不允许或无法确认本地防火墙规则。请联系设备管理员确认网络策略。"
         }
@@ -53,10 +55,23 @@ function Confirm-Firewall([int]$mask){
     foreach ($file in @($game,$server,$catalog)) {
         $name='AstralParty-Lite-'+$id+'-'+[IO.Path]::GetFileNameWithoutExtension($file)
         $r=Get-NetFirewallRule -PolicyStore ActiveStore -Name $name -ErrorAction SilentlyContinue
-        if(!$r){throw '请先按 README 说明配置轻量版的防火墙规则。'}
+        if(!$r){throw "缺少轻量版防火墙规则 $name。请重新运行 Play.cmd 或以管理员身份运行 Firewall.ps1 配置。"}
         $filter=$r | Get-NetFirewallApplicationFilter
         $addr=$r | Get-NetFirewallAddressFilter
-        if($r.Action -ne 'Block' -or $r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Profile -ne 'Any' -or $filter.Program -ne $file -or (Compare-Object $ranges $addr.RemoteAddress)){throw "请检查防火墙规则 $name"}
+        if($r.Action -ne 'Block' -or $r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Profile -ne 'Any' -or $filter.Program -ne $file -or (Compare-Object $ranges $addr.RemoteAddress)){throw "请检查防火墙规则 $name（目标应为 $file）。"}
+    }
+}
+function Stop-DirManagedServices([string]$baseRoot) {
+    $normRoot=[IO.Path]::GetFullPath($baseRoot).TrimEnd('\') + '\'
+    foreach ($proc in @(Get-Process -Name AstralParty.OfflineServer,AstralParty.LocalCatalog,AstralParty.LanBridge -ErrorAction SilentlyContinue)) {
+        $procPath=$null
+        try { $procPath=$proc.MainModule.FileName } catch { $procPath=$null }
+        if ($procPath -and $procPath.StartsWith($normRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            try {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                $null=$proc.WaitForExit(3000)
+            } catch {}
+        }
     }
 }
 function Confirm-Isolation {
@@ -79,7 +94,39 @@ function Confirm-Isolation {
         if((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint){throw "用户目录不能是链接 $path"}
     }
     if(Get-ChildItem -LiteralPath "$profileDir\BnSdk" -File -Recurse -Filter '*.bin'){throw '检测到账号缓存，已取消启动。'}
-    if(Get-Process -Name AstralParty_CN,AstralParty.OfflineServer,AstralParty.LocalCatalog -ErrorAction SilentlyContinue){throw '请先关闭正在运行的游戏和服务端。'}
+
+    $runningClient=@(Get-Process -Name AstralParty_CN -ErrorAction SilentlyContinue)
+    if($runningClient.Count -gt 0){
+        $pPath=''
+        try { $pPath=$runningClient[0].MainModule.FileName } catch {}
+        $hint=if($pPath){" ($pPath)"}else{''}
+        throw "检测到游戏正在运行$hint。请先关闭正在运行的离线版或 Steam 官服游戏后再启动。"
+    }
+    $staleServices=@(Get-Process -Name AstralParty.OfflineServer,AstralParty.LocalCatalog,AstralParty.LanBridge -ErrorAction SilentlyContinue)
+    if($staleServices.Count -gt 0){
+        $normRoot=[IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
+        $stopped=0
+        $foreign=@()
+        foreach($proc in $staleServices){
+            $procPath=$null
+            try { $procPath=$proc.MainModule.FileName } catch { $procPath=$null }
+            if($procPath -and $procPath.StartsWith($normRoot, [System.StringComparison]::OrdinalIgnoreCase)){
+                try {
+                    Stop-Process -Id $proc.Id -Force -ErrorAction Stop
+                    $null=$proc.WaitForExit(3000)
+                    $stopped++
+                } catch {
+                    $foreign += "$($proc.ProcessName) (PID $($proc.Id))"
+                }
+            } else {
+                $foreign += "$($proc.ProcessName) (PID $($proc.Id))"
+            }
+        }
+        if($stopped -gt 0){ Write-Status "已自动清理上次残留的 $stopped 个本地服务进程。" }
+        if($foreign.Count -gt 0){
+            throw ("检测到其他目录或高权限残留的本地服务进程：" + ($foreign -join ', ') + "。请先在任务管理器中结束它们后重试。")
+        }
+    }
 }
 function Wait-LocalPort($proc,[int]$port){
     for ($i=0;$i -lt 40;$i++){
@@ -131,6 +178,6 @@ try {
     throw
 } finally {
     foreach ($child in $children){if(!$child.HasExited){$child.Kill(); $null=$child.WaitForExit(4000)}}
+    Stop-DirManagedServices $root
     foreach($stream in $locks){$stream.Dispose()}
 }
-
