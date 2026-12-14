@@ -1363,8 +1363,8 @@ public sealed partial class GameRoom
                 moveBroadcast.NodeIds.AddRange(path);
                 Console.WriteLine($"[Monster] {monster.Nick} 追击移动: [{string.Join(" -> ", path)}] (目标={targetPlayer.Nick}, 遭遇={collidedPlayer?.Nick ?? "无"})");
                 await _sink.SendPushAsync(CmdIds.MoveS2C, moveBroadcast);
-                await FinishSlimeSlowAsync(monster);
             }
+            await FinishSlimeSlowAsync(monster);
 
             if (mh.HeroId == 1008 && collidedPlayer != null)
             {

@@ -1774,8 +1774,8 @@ public sealed partial class GameRoom
             var moveBroadcast = new MoveS2C { PlayerId = monster.Id, End = true };
             moveBroadcast.NodeIds.AddRange(path);
             await _sink.SendPushAsync(CmdIds.MoveS2C, moveBroadcast);
-            await FinishSlimeSlowAsync(monster);
         }
+        await FinishSlimeSlowAsync(monster);
 
         Console.WriteLine($"[Lib82016/怪物移动] {monster.Nick}(Cfg={cfgId}) 骰={baseSteps}+加成({turnMod + passiveMod})={steps} 步, 仅罪证={crimeOnly}, 遭遇={collidedPlayer?.Nick ?? "无"}");
 
