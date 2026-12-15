@@ -301,7 +301,8 @@ public sealed partial class GameRoom
         {
             case 50027:
             case 50056:
-                _knownHands.TryAdd(player.Id, hero.Cards.Select(c => c.UniqueId).ToHashSet());
+                // 新筹码从当前手牌快照起算，开局或上次同步的旧牌不触发。
+                _knownHands[player.Id] = hero.Cards.Select(c => c.UniqueId).ToHashSet();
                 break;
             case 50001: AddAtk(1); break;
             case 50002: AddAtk(2); break;
@@ -760,6 +761,14 @@ public sealed partial class GameRoom
 
     // ==================== 5. 战斗全程筹码钩子 (开战/减伤/免死/命中/闪避/放过) ====================
 
+    // 满血固定攻击已计入面板。进战与照的追击只追加满血时的治愈层数。
+    private static int KnifeCureBonus(Player attacker)
+    {
+        var h = attacker.Hero;
+        if (h.MaxHp <= 0 || h.Hp < h.MaxHp) return 0;
+        return h.CureNum * ((HasRelic(attacker, 50010) ? 1 : 0) + (HasRelic(attacker, 50011) ? 1 : 0));
+    }
+
     private (int atkBonus, int defBonus, bool noCounter) ComputeRelicBattleStartBonusesLocked(
         Player attacker,
         Player defender,
@@ -775,9 +784,7 @@ public sealed partial class GameRoom
             var ah = attacker.Hero;
             bool halfHp = ah.MaxHp > 0 && ah.Hp * 2 <= ah.MaxHp;
 
-            // 美工刀满血固定加攻已同步至面板，战斗时仅追加治愈层数加成
-            int knife = ah.CureNum * ((HasRelic(attacker, 50010) ? 1 : 0) + (HasRelic(attacker, 50011) ? 1 : 0));
-            atkAdd += knife;
+            atkAdd += KnifeCureBonus(attacker);
             // 50013 手电筒-强光：攻击怪物时每 4 层薪资 +1 攻
             if (HasRelic(attacker, 50013) && IsMonsterActor(defender))
                 atkAdd += _actorSalaryStacks.GetValueOrDefault(attacker.Id) / 4;
@@ -791,14 +798,9 @@ public sealed partial class GameRoom
                 ah.Gold = Math.Max(0, ah.Gold - 6);
                 preEffects.Add(new HeroAttrEffect { PlayerId = attacker.Id, Gold = new HeroGoldChangeS2C { PlayerId = attacker.Id, ChangeGold = ah.Gold - oriG, OriGold = oriG, CurrGold = ah.Gold } });
             }
-            // 50044 鹰眼瞄具：先 +1 标记，再加目标标记层数 * 2 的攻击
-            if (HasRelic(attacker, 50044))
-            {
-                int m = AddMarkStacksLocked(defender, 1, preEffects);
-                atkAdd += m * 2;
-            }
-            // 50052 普通瞄具：攻击时 +1 标记
+            // 两种获取顺序均先结算普通瞄具，鹰眼按追加自身标记后的总层数加攻。
             if (HasRelic(attacker, 50052)) AddMarkStacksLocked(defender, 1, preEffects);
+            if (HasRelic(attacker, 50044)) atkAdd += 2 * AddMarkStacksLocked(defender, 1, preEffects);
             if (HasRelic(attacker, 50049) && defender.Hero.HeroId is 1023 or 1024)
                 GiveRoundStats(attacker, 1, 1, preEffects);
             // 50059 交错双鲤：不可反击

@@ -142,8 +142,11 @@ internal static partial class Program
                 break;
             case 108:
                 for (int i = 0; i <= _configs.GetHandCardLimit(g.Room.MapType); i++) Card(f, p, 10001);
+                await Call(g, "TryPromptAbandonCardIfOverflowLockedAsync", p, null);
+                Require(PendingCommand(g) == CmdIds.AbandonCardC2S, "Mimi overflow prompt");
+                int beforeDiscard = h.Cards.Count;
                 await g.HandleAbandonCardAsync(1, new AbandonCardC2S { CardUniqueIds = { h.Cards[0].UniqueId } }, p.Id);
-                Require(h.Gold == 21, "Discard reward");
+                Require(h.Gold == 21 && h.Cards.Count == beforeDiscard - 1, "Discard reward");
                 break;
             case 109:
                 if (pvp)

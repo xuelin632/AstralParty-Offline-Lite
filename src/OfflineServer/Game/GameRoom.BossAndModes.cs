@@ -282,10 +282,7 @@ public sealed partial class GameRoom
         if (fox != null)
         {
             int light = fox.Hero.Buffs.Values.First(b => b.BuffId == 1241201).Progress;
-            // 追击不再掷骰。美工刀按治愈层数加攻，标记按每次受伤加 1。
-            int cureBonus = (HasRelic(fox, 50010) ? fox.Hero.CureNum : 0)
-                          + (HasRelic(fox, 50011) ? fox.Hero.CureNum : 0);
-            int damage = Math.Max(1, fox.Hero.Attack + light + cureBonus - defender.Hero.Defense);
+            int damage = Math.Max(1, fox.Hero.Attack + light + KnifeCureBonus(fox) - defender.Hero.Defense);
             if (defender.Hero.MarkNum > 0) damage++;
             return (fox.Id, damage);
         }

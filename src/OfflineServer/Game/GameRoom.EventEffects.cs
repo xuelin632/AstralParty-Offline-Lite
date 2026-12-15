@@ -195,7 +195,8 @@ public sealed partial class GameRoom
         }
     }
 
-    private static bool IsRoundEventBuff(int id) => id is 3000601 or 3001201;
+    // 调查隐匿保留到怪物行动结束，主动挑战或倒地仍可提前解除。
+    private static bool IsRoundEventBuff(int id) => id is 3000601 or 3001201 or 1270202;
 
     private async Task TickRoundEventsLockedAsync()
     {
@@ -325,25 +326,39 @@ public sealed partial class GameRoom
         PublishStatus(ally, b, false, effects);
     }
 
-    private bool _pageOverflowPending;
+    // 事件书页和骰点赠牌可能在同一场战斗中触发多次，只记录需要复查的玩家。
+    private readonly HashSet<long> _pendingHandLimits = new();
+
+    private void QueueHandLimitCheck(Player p)
+    {
+        if (p.Hero.Cards.Count(c => !c.IsTemp) > _configs.GetHandCardLimit(Room.MapType))
+            _pendingHandLimits.Add(p.Id);
+    }
 
     private void GrantEventPages(List<HeroAttrEffect> effects)
     {
         foreach (var rin in Room.Players.Where(x => x.Hero?.HeroId == 121 && x.Hero.Hp > 0))
         {
             GrantSkillCard(rin, IsPveRoom ? 20031 : 20030, effects);
-            if (rin.Hero.Cards.Count > _configs.GetHandCardLimit(Room.MapType)) _pageOverflowPending = true;
+            QueueHandLimitCheck(rin);
         }
     }
 
     private readonly Dictionary<long, long> _investigationOwners = new();
 
-    // 多名凛同时超限时逐一发弃牌请求，避免覆盖前一位玩家的待处理操作。
-    private async Task ResolvePageOverflowAsync(Func<Task> next)
+    private async Task ResolvePendingHandLimitsAsync(Func<Task> next)
     {
-        foreach (var rin in Room.Players.Where(p => p.Hero?.HeroId == 121 && p.Hero.Hp > 0))
-            if (await TryPromptAbandonCardIfOverflowLockedAsync(rin, () => ResolvePageOverflowAsync(next))) return;
-        _pageOverflowPending = false;
+        if (_pendingHandLimits.Count != 0)
+        {
+            foreach (var owner in Room.Players.Where(p => p.Hero?.Hp > 0 && _pendingHandLimits.Contains(p.Id))
+                                              .OrderBy(p => p.Slot))
+            {
+                // 战斗期间可能已经消耗了牌，弹窗前重新计算实际超限数。
+                if (await TryPromptAbandonCardIfOverflowLockedAsync(owner, () => ResolvePendingHandLimitsAsync(next)))
+                    return;
+            }
+            _pendingHandLimits.Clear();
+        }
         await next();
     }
 

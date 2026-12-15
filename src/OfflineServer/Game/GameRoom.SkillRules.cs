@@ -128,7 +128,10 @@ public sealed partial class GameRoom
         foreach (int n in rolls)
             if (n is 1 or 6) GrantSkillCard(p, n == 6 ? 20027 : IsPveRoom ? 20029 : 20028, effects);
         if (effects.Count > 0)
+        {
+            QueueHandLimitCheck(p);
             await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Skill, IsPveRoom ? 12312 : 12311, effects);
+        }
     }
 
 

@@ -12,7 +12,7 @@ public sealed partial class GameRoom
         FinishVisitLocked(actor, effects);
         if (RemoveBuffByIdLocked(actor, 1030201, effects) && actor.Hero.Hp > 0)
             PutHeroStatus(actor, 1030101, 10301, 0, 1, effects);
-        foreach (int id in new[] { 1110101, 1110201, 1230101, 1230201, 1270202, 3020101, 3030101 })
+        foreach (int id in new[] { 1110101, 1110201, 1230101, 1230201, 3020101, 3030101 })
             RemoveBuffByIdLocked(actor, id, effects);
         if (RemoveBuffByIdLocked(actor, 3031102, effects))
             AppendAddMoveSyncEffectLocked(actor, effects);

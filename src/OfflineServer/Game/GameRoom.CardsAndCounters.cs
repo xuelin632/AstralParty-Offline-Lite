@@ -303,13 +303,15 @@ public sealed partial class GameRoom
             var player = GetPlayer(playerId);
             var resp = new AbandonCardS2C { PlayerId = playerId };
             if (Room?.State == Room.Types.State.Running && player?.Hero != null &&
-                (_pending?.CmdId != CmdIds.AbandonCardC2S || _pending.PlayerId == playerId))
+                _pending?.CmdId == CmdIds.AbandonCardC2S && _pending.PlayerId == playerId &&
+                (req.Info == null || req.Info.Sn == 0 || req.Info.Sn == _pending.Sn))
             {
                 int limit = _configs.GetHandCardLimit(Room.MapType);
+                int overflow = Math.Max(0, player.Hero.Cards.Count(c => !c.IsTemp) - limit);
                 var discardedBattle = player.Hero.Cards.Where(IsCombatCard).Select(c => c.UniqueId).ToHashSet();
                 var uids = new HashSet<int>(req.CardUniqueIds);
                 var removed = new List<int>();
-                for (int i = player.Hero.Cards.Count - 1; i >= 0; i--)
+                for (int i = player.Hero.Cards.Count - 1; i >= 0 && removed.Count < overflow; i--)
                 {
                     if (!player.Hero.Cards[i].IsTemp && uids.Contains(player.Hero.Cards[i].UniqueId))
                     {
@@ -331,12 +333,13 @@ public sealed partial class GameRoom
                 if (player.Hero.HeroId == 108 && coins > 0) AddEdgeGold(player, coins, effects);
                 await PushHeroAttrsLockedAsync(playerId, CauseOrigin.Types.source.Unknown, 0, effects);
                 Console.WriteLine($"[AbandonCard] {player.Nick} 弃牌完成 ({removed.Count} 张)，当前手牌 {player.Hero.Cards.Count}/{limit}");
+                _pending = null;
                 nextAction = _afterAbandonCallback;
                 _afterAbandonCallback = null;
             }
             else
             {
-                await _sink.SendAckAsync(CmdIds.AbandonCardS2C, upSn, resp);
+                await _sink.RetryActionAsync(CmdIds.AbandonCardS2C, upSn, resp);
                 return;
             }
 

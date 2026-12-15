@@ -108,7 +108,7 @@ internal static partial class Program
             await SendPanel(f);
             int expected=hp==10?8:hp>0 && hp<=5?14:2;
             Require(h.Attack==expected,"threshold "+hp);
-            if(hp>0)Require(PanelFight(f).A==6 && h.Attack==expected,"cure should count twice, flat only once");
+            if(hp>0)Require(PanelFight(f).A==(hp==10 ? 6 : 0) && h.Attack==expected,"knives require full HP, flat bonus only once");
         }
     }
 

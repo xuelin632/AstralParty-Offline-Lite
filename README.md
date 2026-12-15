@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.12-lan.3 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.12-lan.3) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.13-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.13-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -40,7 +40,20 @@
 
 ---
 
-## 最新更新（1.1.12-lan.3 · 条件筹码实时同步面板、复活原地不漂移与全 38 角色技能修复）
+## 1.1.13-lan.1 · 合作筹码、弃牌与调查隐匿修复
+
+特别感谢 **[@YouBaoWW](https://github.com/YouBaoWW)** 在 [Issue #5](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/5) 中提供详细复现步骤、实战数值、测试用例和候选补丁，帮助定位本次问题。
+
+- **维生素药丸、惊涛御守** 只统计取得筹码后新获得的牌。重复同步已有手牌不会额外增加治愈或生命值。
+- **姬梦朝与凛的弃牌提示** 姬梦朝掷出 1 或 6 获得符卡、凛通过事件获得书页后，手牌超限都会提示弃牌。多人同时超限时依次处理，战斗和反击结束后再弃牌，随后恢复原操作。机器人和超时托管会自动处理，临时牌不占名额。
+- **普通瞄具、鹰眼瞄具** 两件同时持有时，无论获取顺序，普通瞄具先叠标记，鹰眼再叠一层并按最终层数加攻。例如目标已有 7 层标记，结算后为 9 层，鹰眼加 18 攻。
+- **两把美工刀** 只有满血时才按治愈层数额外加攻。普通战斗与照的追击使用相同规则。
+- **邦妮的调查隐匿** 本人行动结束时不再提前解除，未消耗的隐匿在本轮怪物行动结束后清除。主动挑战或倒地仍会提前解除。
+- **联机版本** 搜房和入座使用相同版本号。请房主和其他玩家一起更新至 1.1.13。
+
+本次还复测了凛的活体书页、标记喷罐与魔法箭袋。两种获取顺序下都可以续出第三张书页，暂时保留现有规则。
+
+## 历史更新（1.1.12-lan.3 · 条件筹码实时同步面板、复活原地不漂移与全 38 角色技能修复）
 
 > 特别感谢 [@YouBaoWW](https://github.com/YouBaoWW) 在 [Issue #3](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/3) 中持续提供的高质量复现用例、条件筹码面板同步与复核补丁，以及 [@retr0qwq](https://github.com/retr0qwq) 在 [Issue #4](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/4) 中反馈的详细实机问题！
 
@@ -59,7 +72,7 @@
   - 全面修复帕帕拉、恋、璐璐（含突破迷你史莱姆）、姬梦枫、阿尔、南希露（整场含反击结束后弃牌）、姬梦朝、照、真梦梓（含撕咬禁反击与 PVP 被动）、邦妮、玲玲、赛克斯、超天酱、吉尔、多萝西、远野汉娜、橘雪莉（战后加攻）等全部 P0/P1/P2 角色技能缺陷。
 - **联机请全员更新到 `1.1.12`，并在全新目录完整解压**（避免覆盖旧目录触发完整性校验不符）。
 
-## 上一版（1.1.11-lan.2 · 启动器防闪退、自动清残留与合作修复）
+## 历史更新（1.1.11-lan.2 · 启动器防闪退、自动清残留与合作修复）
 
 - **修复 `Lan.cmd` 报错直接闪退**：透传子脚本退出码并直接在窗口高亮显示中文报错原因，按 UTF-8 输出日志避免乱码，不再无声闪退。
 - **网卡检测兜底**：在 `Get-NetIPConfiguration` 不可用的精简系统上自动回退 .NET 原生接口枚举小蓝盾与局域网网卡。

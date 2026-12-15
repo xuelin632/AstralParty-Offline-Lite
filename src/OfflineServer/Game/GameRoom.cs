@@ -3407,31 +3407,37 @@ public sealed partial class GameRoom
                     : curAtk;
                 int remainSteps = _battle.RemainingStepsAfterBattle;
                 _battle = null;
-                if (_inMonsterPhase)
+                // 正反击全部结束后再处理弃牌，怪物阶段也不能把超限手牌带到下一轮。
+                await ResolvePendingHandLimitsAsync(ContinueAfterBattleAsync);
+
+                async Task ContinueAfterBattleAsync()
                 {
-                    // 怪物行动阶段触发的战斗结束后，若刚触发了进度刷怪事件则多留出客户端演出余量
-                    int nextDelayMs = deathEventSpawned > 0 ? 1800 : 700;
-                    _ = RunDelayedAsync(nextDelayMs, ExecuteNextMonsterTurnAsync);
-                }
-                else if (await TryResumeAfterHero307RemoteBattleLockedAsync(turnOwner))
-                {
-                    return;
-                }
-                else if (await TryResumeAfterAssaultChallengeBattleLockedAsync(turnOwner))
-                {
-                    return;
-                }
-                else if (turnOwner?.Hero != null && turnOwner.Hero.Hp > 0 && !_skipLandingAfterBattle)
-                {
-                    // 玩家遭遇战结束且仍存活：恢复战前剩余步数继续走完，步数为 0 再结算最终落脚格！
-                    _currentMoveRemaining = remainSteps;
-                    Console.WriteLine($"[Fight] 战斗结束，{turnOwner.Nick} 恢复剩余步数={_currentMoveRemaining}");
-                    await ResumeMovementOrLandLockedAsync(turnOwner);
-                }
-                else
-                {
-                    _skipLandingAfterBattle = false;
-                    await EndCurrentTurnLockedAsync();
+                    if (_inMonsterPhase)
+                    {
+                        // 怪物行动阶段触发的战斗结束后，若刚触发了进度刷怪事件则多留出客户端演出余量
+                        int nextDelayMs = deathEventSpawned > 0 ? 1800 : 700;
+                        _ = RunDelayedAsync(nextDelayMs, ExecuteNextMonsterTurnAsync);
+                    }
+                    else if (await TryResumeAfterHero307RemoteBattleLockedAsync(turnOwner))
+                    {
+                        return;
+                    }
+                    else if (await TryResumeAfterAssaultChallengeBattleLockedAsync(turnOwner))
+                    {
+                        return;
+                    }
+                    else if (turnOwner?.Hero != null && turnOwner.Hero.Hp > 0 && !_skipLandingAfterBattle)
+                    {
+                        // 玩家遭遇战结束且仍存活：恢复战前剩余步数继续走完，步数为 0 再结算最终落脚格！
+                        _currentMoveRemaining = remainSteps;
+                        Console.WriteLine($"[Fight] 战斗结束，{turnOwner.Nick} 恢复剩余步数={_currentMoveRemaining}");
+                        await ResumeMovementOrLandLockedAsync(turnOwner);
+                    }
+                    else
+                    {
+                        _skipLandingAfterBattle = false;
+                        await EndCurrentTurnLockedAsync();
+                    }
                 }
             }
         }
@@ -4243,9 +4249,9 @@ public sealed partial class GameRoom
 
     private async Task EndCurrentTurnLockedAsync()
     {
-        if (_pageOverflowPending && Room?.State == Room.Types.State.Running)
+        if (_pendingHandLimits.Count != 0 && Room?.State == Room.Types.State.Running)
         {
-            await ResolvePageOverflowAsync(EndCurrentTurnLockedAsync);
+            await ResolvePendingHandLimitsAsync(EndCurrentTurnLockedAsync);
             return;
         }
         _deferredPass = null;
@@ -4587,11 +4593,11 @@ public sealed partial class GameRoom
     private Task PushPredictActionLockedAsync(int actionCmdId, long playerId, long sn, IMessage data)
     {
         Task Send() => _sink.SendPushAsync(CmdIds.PredictActionS2C, BuildPrompt(actionCmdId, playerId, sn, data));
-        if (!_pageOverflowPending || actionCmdId == CmdIds.AbandonCardC2S || _battle != null) return Send();
+        if (_pendingHandLimits.Count == 0 || actionCmdId == CmdIds.AbandonCardC2S || _battle != null) return Send();
 
         // 击杀触发的调查可能发生在战斗中。等到下一次操作前再插入弃牌，随后恢复原请求和序号。
         var pending = _pending;
-        return ResolvePageOverflowAsync(() =>
+        return ResolvePendingHandLimitsAsync(() =>
         {
             _pending = pending;
             return Send();

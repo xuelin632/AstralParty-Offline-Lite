@@ -2623,7 +2623,7 @@ public sealed partial class GameRoom
         var expired = new List<Buff>();
         foreach (var b in hero.Buffs.Values.ToList())
         {
-            if (b.BuffId is 3030101 or 3031102 or 1230101 or 1230201 or 1240102 or 1270202 or 3040202 or 1120101) continue;
+            if (b.BuffId is 3030101 or 3031102 or 1230101 or 1230201 or 1240102 or 3040202 or 1120101) continue;
             if (b.BuffId is 1280101 or 1280201 or 1280202 or 5007002 or 5008702 or 1201202 or 1201302) continue;
             if (IsHero307Or308ManagedTurnEndBuff(b.BuffId) || b.BuffId == Lib82016BuffInspire || IsRoundEventBuff(b.BuffId) || b.BuffId is 3020801 or 1240202) continue;
             // DecayCangliDrinkBuffsLocked owns each drink's timer and attack rollback.
@@ -3124,7 +3124,7 @@ public sealed partial class GameRoom
         ResetHeroEffectsLocked();
         _actingMonsterId = 0;
         _investigationOwners.Clear();
-        _pageOverflowPending = false;
+        _pendingHandLimits.Clear();
         _actionStats.Clear();
         _erosion.Clear();
         _investigationEvent = 12702;
@@ -3596,7 +3596,7 @@ public sealed partial class GameRoom
                     await PromptPostEffectCardNextActionLockedAsync(triggerPlayer);
                 else await EndCurrentTurnLockedAsync();
             }
-            await ResolvePageOverflowAsync(ContinueEventAsync);
+            await ResolvePendingHandLimitsAsync(ContinueEventAsync);
         }
         finally { _gate.Release(); }
     }
