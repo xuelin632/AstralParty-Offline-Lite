@@ -75,6 +75,17 @@ public sealed partial class GameRoom
         int skill;
         switch (attacker.Hero.HeroId)
         {
+            // Once per whole challenge, including any reply. A defeated player has
+            // already lost a crime stack. A defeated pot has no post-fight effect.
+            case Lib82016MonsterSinTeapot:
+                if (!IsLibrary82016Room || attacker.Hero.Hp <= 0 || !IsMonsterActor(attacker)
+                    || defender?.Hero == null || IsMonsterActor(defender)
+                    || GetActorCrimeStacksLocked(defender) <= 0) return;
+                ChangeLibraryCrimeStacksLocked(defender, -1, effects);
+                ChangeLibraryCrimeStacksLocked(attacker, 1, effects);
+                SyncSinTeapotCrimeStatBonusLocked(attacker, effects);
+                skill = Lib82016SkillSinTeapotThirst;
+                break;
             case 113:
                 ChangeFocus(attacker, -1, effects);
                 skill = 11312;

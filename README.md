@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.16-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.16-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.17-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.17-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -39,6 +39,19 @@
 </details>
 
 ---
+
+## 1.1.17-lan.1 · 合作挑战多地图结算修复
+
+特别感谢 **[@YouBaoWW](https://github.com/YouBaoWW)** 在 [Issue #7](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/7) 提供详尽的多地图复核、配表/录像比对与补丁。本版合入其中 7 项已核实修复（幽魂暗巷阶段精英复活是否占用 BOSS 当轮施法待官服实录确认，暂保留原行为）：
+
+- **异变图书馆**　罪恶茶壶主动挑战吸取罪证调整至整场战斗（含反击）结束后生效，不再于战前提前加攻。
+- **龙宫游乐园**　补齐「获得 4 个葫芦」与「苍鲤金鳞达到 11 层」两项分支任务推进、奖励发放与防重入校验。
+- **幽魂暗巷**　修复固定毒雾区落地未按改造状态回血/扣血的问题，仅在重新施放身体改造时替换临时毒雾范围，并保持飘浮免踩陷阱。
+- **怪物接战与防守**　长戟灵体、爆竹呱呱与科学怪人路过玩家时不再主动开战（保留技能与原有反击）；金小鱼与糖果皮纳塔自动防守优先选闪避（皮纳塔固定 4 点，禁闪效果仍优先）。
+- **森秋幻境**　芳香蜜桃与电流蒲公英建造时不再改写原地块类型，完善建筑槽校验与经过触发效果，并补齐官服一致的 `BuildingTrigger` 植物触发特效通知。
+- **行动顺位**　细分星趴·梦想号（疯狂）海王鲨与精锐顺位，补齐水乡古镇合体舞狮与三联爆竹呱顺位。
+
+联机时，房主和队友请一起更新到 1.1.17，解压到新目录后使用 `Lan.cmd`。
 
 ## 1.1.16-lan.1 · 龙宫游乐园练家子移动修复
 

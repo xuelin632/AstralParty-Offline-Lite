@@ -1306,7 +1306,7 @@ public sealed partial class GameRoom
             mh.MovePoint = steps;
 
             // 友方、偷窃和路过伤害单位能移动，但不主动接战。
-            bool skipActiveFight = mh.HeroId is 1070 or 1040 or 1001 || SkipBranchEncounter(monster)
+            bool skipActiveFight = mh.HeroId is 1070 or 1040 or 1001 or 1010 or 1016 or 1033 || SkipBranchEncounter(monster)
                 || HasMonsterPassive(monster,106111) && !_joinedBattle.Contains(monster.Id);
             for (int s = 0; s < steps; s++)
             {

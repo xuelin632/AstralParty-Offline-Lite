@@ -1822,31 +1822,13 @@ public sealed partial class GameRoom
 
     // ==================== 6. 战斗前/受伤/死亡/击杀联动钩子 ====================
 
-    /// <summary>
-    /// 战斗开始前调用（StartFightLockedAsync）：
-    /// 1) 重置本场战斗 10014 闪避反击追踪状态；
-    /// 2) 罪恶茶壶(1069) 主动挑战角色时吸取目标 1 层【罪证】并实时更新自身攻防；
-    /// 3) 返回典狱长(1067) / 看守(1068) 攻击带【罪证】目标时的临时攻击力加成（每层罪证 +1）。
-    /// </summary>
-    private int OnLibrary82016BattleStartLocked(Player attacker, Player defender, bool isFightBack, List<HeroAttrEffect> preEffects)
+    // Current combat uses the pre-challenge crime and panel values.
+    private int OnLibrary82016BattleStartLocked(Player attacker, Player defender)
     {
         _libBattleDodgePointBonus = 0;
         _libBattle10014UsedCount = 0;
 
         if (!IsLibrary82016Room || attacker?.Hero == null || defender?.Hero == null) return 0;
-
-        // 罪恶茶壶(1069) 主动挑战时吸取目标 1 层罪证
-        if (!isFightBack && IsMonsterActor(attacker) && attacker.Hero.HeroId == Lib82016MonsterSinTeapot && !IsMonsterActor(defender))
-        {
-            int defCrime = GetActorCrimeStacksLocked(defender);
-            if (defCrime > 0)
-            {
-                ChangeLibraryCrimeStacksLocked(defender, -1, preEffects);
-                ChangeLibraryCrimeStacksLocked(attacker, 1, preEffects);
-                SyncSinTeapotCrimeStatBonusLocked(attacker, preEffects);
-                Console.WriteLine($"[Lib82016/106911] 罪恶茶壶主动挑战吸取 {defender.Nick} 1 层罪证，茶壶当前罪证={GetActorCrimeStacksLocked(attacker)}");
-            }
-        }
 
         // 典狱长(1067) / 看守(1068) 攻击时：目标每有 1 层【罪证】，本次攻击力 +1
         if (IsMonsterActor(attacker) && !IsMonsterActor(defender)

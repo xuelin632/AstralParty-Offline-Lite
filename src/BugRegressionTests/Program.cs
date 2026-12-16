@@ -20,6 +20,15 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("Map18 Contact", Map18Contact),
+            ("Map18 Fog", Map18Fog),
+            ("Map18 FogCast", Map18FogCast),
+            ("Map18 Cups", Map18Cups),
+            ("Map18 Scales", Map18Scales),
+            ("Map18 Plant", Map18Plant),
+            ("Map18 Pot", Map18Pot),
+            ("Map18 Dodge", Map18Dodge),
+            ("Map18 Queue", Map18Queue),
             ("PvE Luka six-sided dice", () => RoleLukaDice(false)),
             ("PvE Luka six-sided dice bot", () => RoleLukaDice(true)),
             ("PvE investigation ordinary Rin", () => RoleInvestigationRewards(false)),

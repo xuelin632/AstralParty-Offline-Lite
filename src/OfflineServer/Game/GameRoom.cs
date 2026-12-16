@@ -1070,6 +1070,9 @@ public sealed partial class GameRoom
         var effects = new List<HeroAttrEffect>();
         // 同时拦截跳过普通出牌提示的内部调用，禁止打出持有生效牌
         if (IsHeldOnlyCard(req.CardId)) return false;
+        // Validate again before payment, including replays and delayed card continuations.
+        if (Room.MapId == 82017 && req.CardId is >= 21026 and <= 21031 &&
+            !ValidateSpecialCardTarget(caster, req)) return false;
         // An invalid transfer must not consume a card or fall back to the caster.
         if (req.CardId == Lib82016CardCrimeSuspect &&
             (!ValidateSpecialCardTarget(caster, req) ||
@@ -1999,6 +2002,9 @@ public sealed partial class GameRoom
             // 苍鲤(130) 葫芦饮/仙酿 (13011/13012/13013)：任意玩家角色经过时强制停步，同格若有怪物仍继续结算
             if (Room.MapId==82013 && !IsMonsterActor(player))
                 await GatherGourdAsync(player);
+            if (Room == null || Room.State != Room.Types.State.Running) return;
+            if (Room.MapId==82017 && !IsMonsterActor(player))
+                await CrossForestBuilding18(player);
             if (!IsMonsterActor(player) && HasCangliDrinkAtNodeLocked(hero.NodeId))
             {
                 cangliDrinkNodeId = hero.NodeId;
@@ -2342,7 +2348,7 @@ public sealed partial class GameRoom
         ChallengeMonster(attacker, defender, isFightBack, preEffects);
         int fanBonus = MarkFanAtBattle(attacker, defender, preEffects);
         var (atkRelicBonus, defRelicBonus, relicNoCounter) = ComputeRelicBattleStartBonusesLocked(attacker, defender, isFightBack, preEffects);
-        int libAtkBonus = OnLibrary82016BattleStartLocked(attacker, defender, isFightBack, preEffects);
+        int libAtkBonus = OnLibrary82016BattleStartLocked(attacker, defender);
         int investigationBonus = InvestigationAttackLocked(attacker, defender, isFightBack, preEffects);
         // 战前同步帕帕拉(106)半血被动「可爱即正义」，保证面板 Attack 与战斗 InitAtk 一致且不重复叠加
         if (!IsMonsterActor(attacker)) SyncPaparaLowHpPassiveLocked(attacker, preEffects);
@@ -3112,8 +3118,12 @@ public sealed partial class GameRoom
             var atkRole = _battle.Proto.Attacker;
             var defRole = _battle.Proto.Defender;
 
+            // These monsters normally choose dodge. Keep explicit no-dodge effects authoritative.
+            if (IsPveRoom && IsMonsterActor(curDef) && curDef.Hero.HeroId is 1030 or 1040)
+                dodge = !_madnessNextAttack.Contains(curAtk.Id);
             int dice;
-            if (_sink is not OfflineServer.Net.HostedRoom && devPoint >= 1 && devPoint <= 6)
+            if (dodge && HasMonsterPassive(curDef,104011)) dice = 4;
+            else if (_sink is not OfflineServer.Net.HostedRoom && devPoint >= 1 && devPoint <= 6)
             {
                 dice = devPoint;
             }
@@ -3124,7 +3134,6 @@ public sealed partial class GameRoom
             else
             {
                 dice = RollBattleDie(curDef, curAtk);
-                if (dodge && HasMonsterPassive(curDef,104011)) dice = 4;
             if (dodge && IsPveRoom && curDef.Hero.HeroId == 125)
                     dice = Math.Max(dice, 1 + PrecisionStacks(curDef));
             }
@@ -3539,13 +3548,14 @@ public sealed partial class GameRoom
         // 落脚效果与投骰累计分开，避免分段移动重复计数。
         var moveRelicEffects = new List<HeroAttrEffect>();
         OnChipLandingLocked(player, lt, moveRelicEffects);
+        ResolveAlleyFog18(player, moveRelicEffects);
         if (moveRelicEffects.Count > 0)
         {
             await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 0, moveRelicEffects);
         }
 
         // 优先结算该格放置的停留陷阱（2001 钓鱼执法 / 2002 爆破专家 / 2005 便当陷阱）
-        if (!IsFloating(player) && await TriggerLandTrapsOnStayLockedAsync(player, node))
+        if (hero.Hp <= 0 || !IsFloating(player) && await TriggerLandTrapsOnStayLockedAsync(player, node))
         {
             await EndCurrentTurnLockedAsync();
             return;
@@ -4421,7 +4431,7 @@ public sealed partial class GameRoom
                 await FlushLibrary82016PendingDeathProgressLockedAsync();
                 if (Room.State == Room.Types.State.Finish) return true;
             }
-            if (Room.MapId == 82013) await CheckDragonHealthAsync();
+            if (Room.MapId == 82013) { await DragonObjective(); await CheckDragonHealthAsync(); }
             if (!_bossDefeated) return false;
             var mvp = Room.Players
                 .OrderByDescending(p => _playerDamage.GetValueOrDefault(p.Id))

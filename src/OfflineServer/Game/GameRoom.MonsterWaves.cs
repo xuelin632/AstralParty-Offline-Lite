@@ -226,6 +226,10 @@ public sealed partial class GameRoom
 
     private void ResetWaveBranches()
     {
+        foreach (var list in _landTraps.Values) list.RemoveAll(t => t.SummonId == 2400);
+        collected = 0;
+        dragonMilestone = 0;
+        foreach (var list in _landTraps.Values) list.RemoveAll(t => t.SummonId == 2300);
         _waveStart.Clear();
         Room.DelayProgressMapEvent.Clear();
         _waveDefeats.Clear();

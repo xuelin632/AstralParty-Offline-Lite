@@ -635,10 +635,10 @@ public sealed partial class GameRoom
 
             case 21026: // 疾行菇 -> 变更为 MoveAgain(12)
             case 21027: // 仙品杨桃 -> 变更为 FillingStation(2)
-            case 21028: // 芳香蜜桃 -> 变更为 Heal(20)
+            case 21028: // 芳香蜜桃，保留原地块
             case 21029: // 招财树 -> 变更为 Pveshop(22)
             case 21030: // 开花仙人球 -> 变更为 MonsterPursuit(21)
-            case 21031: // 电流蒲公英 -> 变更为 DrawCard(14)
+            case 21031: // 电流蒲公英，保留原地块
             {
                 int targetNodeId = req.TargetNodeIds.Count > 0 ? req.TargetNodeIds[0] : hero.NodeId;
                 var targetNode = _board.GetNode(targetNodeId);
@@ -648,10 +648,10 @@ public sealed partial class GameRoom
                     {
                         21026 => (int)LandType.MoveAgain,
                         21027 => (int)LandType.FillingStation,
-                        21028 => (int)LandType.Heal,
+                        21028 => targetNode.LandType,
                         21029 => (int)LandType.Pveshop,
                         21030 => (int)LandType.MonsterPursuit,
-                        _ => (int)LandType.DrawCard
+                        _ => targetNode.LandType
                     };
                     int oldLandType = targetNode.LandType;
                     targetNode.LandType = newLandType;
@@ -659,16 +659,19 @@ public sealed partial class GameRoom
                     if (newPlant && _plantedLandNodeIds.Count <= 8 && _plantedLandNodeIds.Count % 2 == 0)
                         foreach (var wing in Room.Players.Where(p => HasRelic(p, 50095)))
                             AppendAddMoveSyncEffectLocked(wing, effects);
-                    effects.Add(new HeroAttrEffect
+                    if (oldLandType != newLandType)
                     {
-                        PlayerId = caster.Id,
-                        LandTypeChange = new LandTypeChangeS2C
+                        effects.Add(new HeroAttrEffect
                         {
-                            NodeId = targetNodeId,
-                            OldLandType = oldLandType,
-                            NewLandType = newLandType
-                        }
-                    });
+                            PlayerId = caster.Id,
+                            LandTypeChange = new LandTypeChangeS2C
+                            {
+                                NodeId = targetNodeId,
+                                OldLandType = oldLandType,
+                                NewLandType = newLandType
+                            }
+                        });
+                    }
                     SyncPlant(caster, req, targetNodeId, effects);
                     AdvanceNonKillMissionsLocked(MapMissionTarget.Types.Type.BuildBuilding, 1, caster.Id);
                 }

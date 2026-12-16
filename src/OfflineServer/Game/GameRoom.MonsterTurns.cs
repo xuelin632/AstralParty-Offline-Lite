@@ -8,25 +8,81 @@ namespace OfflineServer.Game;
 public sealed partial class GameRoom
 {
 
+private int collected, dragonMilestone;
+
+    private bool HasGourdAt(int node) =>
+        _landTraps.TryGetValue(node,out var list) && list.Any(t=>t.SummonId==2300);
+
     private async Task GatherGourdAsync(Player p)
     {
-        int node=p.Hero.NodeId;
-        if(!_landTraps.TryGetValue(node,out var list)) return;
-        var items=list.Where(t=>t.SummonId==2300).ToArray();
-        if(items.Length==0) return;
-        var fx=new List<HeroAttrEffect>();
-        foreach(var t in items)
+        if (Room.MapId != 82013 || p?.Hero?.Hp is not > 0 || IsMonsterActor(p)) return;
+        int node = p.Hero.NodeId;
+        if (!_landTraps.TryGetValue(node,out var list)) return;
+        var items = list.Where(t=>t.SummonId==2300).ToArray();
+        if (items.Length==0) return;
+        var fx = new List<HeroAttrEffect>();
+        foreach (var t in items)
         {
             list.Remove(t);
-            if(Room.LandBuffs.TryGetValue(node,out var arr)) arr.Buffs.Remove(t.BuffUid);
-            if(HasMonsterPassive(GetActor(t.OwnerId),202711))
+            if (Room.LandBuffs.TryGetValue(node,out var arr)) arr.Buffs.Remove(t.BuffUid);
+            if (HasMonsterPassive(GetActor(t.OwnerId),202711))
             {
                 AdjustHeroStats(p,1,0,fx);
                 PutHeroStatus(p,20271101,202711,Layers(p,20271101)+1,0,fx);
             }
+            if (Room.CampId==2027)
+            {
+                collected++;
+            }
         }
         await BroadcastLandBuffNodeLockedAsync(node);
-        if(fx.Count>0) await PushHeroAttrsLockedAsync(p.Id,CauseOrigin.Types.source.Skill,202711,fx);
+        if (fx.Count>0) await PushHeroAttrsLockedAsync(p.Id,CauseOrigin.Types.source.Skill,202711,fx);
+        if (Room.CampId==2027) await DragonObjective(p.Id);
+    }
+
+    // 320560 counts the real pickup objects. 320570 reads the boss's live scale count.
+    // Commit completion before broadcasting rewards to avoid a second grant on reentry.
+    private async Task DragonObjective(long collector=0)
+    {
+        if (Room.MapId!=82013 || Room.CampId is not (2026 or 2027) || dragonMilestone!=0) return;
+        bool scales=Room.CampId==2026;
+        int job=scales?320570:320560;
+        var q=Room.MapMissions.FirstOrDefault(x=>x.MissionId==job && x.MissionState==MapMission.Types.State.Accept);
+        var boss=LivingMonsters(scales?1027:1026).FirstOrDefault();
+        if (q==null || q.Targets.Count==0 || boss==null ||
+            !_configs.PVEMission.InfoDict.TryGetValue(job,out var row) ||
+            row.MissionParam.Count==0 || row.RewardParam.Count<3) return;
+        int have=scales?Layers(boss,10271101):collected;
+        int left=Math.Max(0,row.MissionParam[0]-have);
+        if (left>0 && left==q.Targets[0].TargetNum) return;
+        q.Targets[0].TargetNum=left;
+        if (collector>0) q.LastProgressPlayerId=collector;
+        if (left==0)
+        {
+            dragonMilestone=job;
+            q.MissionState=MapMission.Types.State.Complete;
+        }
+        await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission=q.Clone() });
+        if (left!=0) return;
+
+        var fx=new List<HeroAttrEffect>();
+        if (scales)
+        {
+            int stacks=Layers(boss,10271101);
+            if (stacks>0)
+            {
+                AdjustHeroStats(boss,-stacks,-stacks,fx);
+                RemoveBuffByIdLocked(boss,10271101,fx);
+            }
+        }
+        else ClearChainArmor(boss,fx);
+        int loss=Math.Min(boss.Hero.Hp,boss.Hero.MaxHp*row.RewardParam[0]/100);
+        ChangeMonsterHp(boss,boss.Hero.Hp-loss,fx);
+        await PushHeroAttrsLockedAsync(boss.Id,CauseOrigin.Types.source.Mission,job,fx);
+        foreach (var member in Room.Players)
+            if (member.Hero!=null && !HasRelic(member,row.RewardParam[1]))
+                await GrantAndApplyRelicLockedAsync(member,row.RewardParam[1]);
+        if (boss.Hero.Hp<=0) await OnMonsterKilledInPveLockedAsync(null,boss);
     }
 
     private async Task MapRoundAsync()

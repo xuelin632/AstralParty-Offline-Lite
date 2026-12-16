@@ -35,6 +35,19 @@ public sealed partial class GameRoom
         if (Room.MapId == 82013) return DragonWeight(id, h.MonsterType == Hero.Types.MonsterType.PveBoss);
         if (Room.MapId == 82016) return h.ActionWeight;
         if (id == 1001) return -1;
+        if (Room.MapId == 82007 && Room.Difficulty == 3)
+        {
+            // The Wiki lists the two Sea Kings on opposite sides of the first pair
+            // of elites. Use the display index within the species, never the entity ID.
+            switch (id)
+            {
+                case 1059: return 10;
+                case 1025: return h.MonsterIndex <= 1 ? 20 : 36;
+                case 1005: return h.MonsterIndex <= 2 ? 30 : 40;
+                case 1058: return 34;
+                case 1056: return 55;
+            }
+        }
         return (Room.MapId, id) switch
         {
             // 海盗精锐、海盗鲨鱼、海盗王使用已有权重 40、50、90。
@@ -45,6 +58,8 @@ public sealed partial class GameRoom
             (82008, 1012) => 40,
             (82010, 1014) => 10,
             (82010, 1013) => 20,
+            (82010, 1055) => 23,
+            (82010, 1054) => 26,
             (82010, 1016) => 30,
             (82010, 1015) => 40,
             (82010, 1017) => 50,

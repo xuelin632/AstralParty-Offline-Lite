@@ -179,9 +179,7 @@ public sealed partial class GameRoom
                 var target = alivePlayers.Where(p => !HasModification(p))
                     .OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId)).FirstOrDefault();
                 if (target != null) ApplyModification(target, 3, skillId, effects);
-                foreach (var tile in _board.Nodes.Keys.Where(node => _board.GetDistance(monster.Hero.NodeId,node) <= 2))
-                    if (!Room.LandBuffs.TryGetValue(tile,out var traps) || !traps.Buffs.Values.Any(x => x.BuffId == 240001))
-                        await PlaceLandTrapLockedAsync(tile, 2400, monster.Id);
+                await ReplaceScientistFog18(monster);
                 break;
             }
             case 103501:

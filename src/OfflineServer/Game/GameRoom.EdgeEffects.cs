@@ -200,17 +200,28 @@ public sealed partial class GameRoom
             return t?.Hero?.Hp > 0 && HasModification(t);
         }
         if (req.CardId is < 21026 or > 21031) return true;
-        int slot = req.TargetBuildingGuids.FirstOrDefault();
-        int node = req.TargetNodeIds.FirstOrDefault();
-        if (slot != 0 && Room.MapId == 82017)
+        if (Room.MapId != 82017)
         {
-            if (slot < 2 || slot >= GardenNodes.Length) return false;
-            int mapped = GardenNodes[slot];
-            if (node != 0 && mapped != node) return false;
-            if (node == 0) req.TargetNodeIds.Add(mapped);
-            node = mapped;
+            int other = req.TargetNodeIds.FirstOrDefault();
+            return other > 0 && _board.GetNode(other) != null;
         }
-        return node > 0 && _board.GetNode(node) != null;
+        if (req.TargetBuildingGuids.Count > 1 || req.TargetNodeIds.Count > 1) return false;
+        int slot = req.TargetBuildingGuids.Count == 1
+            ? req.TargetBuildingGuids[0] : Array.IndexOf(GardenNodes, req.TargetNodeIds.FirstOrDefault());
+        if (slot < 2 || slot >= GardenNodes.Length) return false;
+        int node = GardenNodes[slot];
+        if (req.TargetNodeIds.Count == 1 && req.TargetNodeIds[0] != node) return false;
+        if (!FreeForestPlot(node)) return false;
+        if (req.TargetNodeIds.Count == 0) req.TargetNodeIds.Add(node);
+        if (req.TargetBuildingGuids.Count == 0) req.TargetBuildingGuids.Add(slot);
+        return true;
+    }
+
+    private bool FreeForestPlot(int node)
+    {
+        int slot = Array.IndexOf(GardenNodes, node);
+        return Room.MapId == 82017 && slot >= 2 && _board.GetNode(node) != null &&
+            !_plantedLandNodeIds.Contains(node) && !Room.Buildings.ContainsKey(slot);
     }
 
     private void SyncPlant(Player p, UseEffectCardC2S req, int node, List<HeroAttrEffect> effects)
