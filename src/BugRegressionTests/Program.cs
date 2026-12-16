@@ -166,6 +166,11 @@ internal static partial class Program
             ("Multiple battle cards then confirm", () => CombatConfirmation(true, 2, 2)),
             ("Unaffordable battle card keeps prompt", () => CombatConfirmation(true, 0, 1, invalid: true)),
             ("Both humans must confirm battle cards", () => CombatConfirmation(true, 3, 1, duel: true)),
+            ("PvE deck progress limits", PveDeckLimits),
+            ("PvE deck normal and generated", PveDeckNormal),
+            ("PvE deck charge and derived", PveDeckDerived),
+            ("PvE deck events and passive", PveDeckEvents),
+            ("PvE deck Misaki", PveDeckMisaki),
             ("Effect card presentation 21001", () => CardPresentation(21001)),
             ("Effect card presentation 21012", () => CardPresentation(21012)),
             ("Effect card presentation 21013", () => CardPresentation(21013)),
@@ -233,6 +238,19 @@ internal static partial class Program
             ("PVE AcademySafety", () => MonsterWaveTest("AcademySafety")),
             ("PVE LobsterWave", () => MonsterWaveTest("LobsterWave")),
             ("PVE SportsBoss", () => MonsterWaveTest("SportsBoss")),
+            ("PvE order dragon palace live rounds", PveDragonLiveOrder),
+            ("PvE order pirate summons and next round", PvePirateLiveOrder),
+            ("PvE deck real shop unlock and exhaustion", PveShopStock),
+            ("PvE order alley phases", PveAlleyOrdinaryOrder),
+            ("PvE order encounter", PveEncounterOrder),
+            ("PvE order family ties", PveMixedTypes),
+            ("PvE order late arrivals", PveLateArrivals),
+            ("PvE order Tea Party", () => PveKnockoutGroup(82012,32047)),
+            ("PvE order strong helpers", () => PveKnockoutGroup(82014,32062)),
+            ("PvE order bird wave", () => PveKnockoutGroup(82015,32087)),
+            ("PvE order library death progress", PveLibraryKnockoutProgress),
+            ("PvE order creation revival", PveCreationOrder),
+            ("PvE order normal wave control", PveOrdinaryWaveControl),
             ("PVE SceneRoutes", () => MonsterWaveTest("SceneRoutes")),
             ("PVE AllMaps", () => MonsterWaveTest("AllMaps")),
             ("PVE SceneTown", () => MonsterWaveTest("SceneTown")),
@@ -330,6 +348,12 @@ internal static partial class Program
             ("Sherry sparing a monster does not grant reasoning", SherryDecline),
             ("Sherry PVP reasoning requires an enemy player challenge", SherryPvp),
             ("Sherry guards Hanna within four tiles while alive in PVE", SherryFriendGuard),
+            ("PvE table attacker", () => PveTableBudget(true)),
+            ("PvE table defender", () => PveTableBudget(false)),
+            ("PvE table PvP control", PveNoBudgetLeak),
+            ("PvE table high-cost shelf", PveShopPool),
+            ("PvE table paid overflow", () => PvePaidOverflow(false)),
+            ("PvE table spent overflow", () => PvePaidOverflow(true)),
             ("normal monster base movement spans one through ten", NormalMonsterMovement),
             ("boss base movement spans one through ten", BossMovement),
             ("monster movement applies positive and negative modifiers once", MonsterMovementModifiers),
@@ -355,6 +379,10 @@ internal static partial class Program
             ("Hiro can still target the water platform", () => HiroMapTarget(1014)),
             ("Hero 307 Hiro PVE and PVP passives, active skill remote fight, forced battle, revive, and 308 bond", Hero307HiroPveAndPvp),
             ("Hero 308 Emma discover 5403/5404 courage/wisdom buffs, growth cap, and 30813 teammate bonds", Hero308EmmaDiscoverGrowthAndBonds),
+            ("Library crime suspect menu", () => LibraryCrimeSuspect("menu")),
+            ("Library crime suspect targets", () => LibraryCrimeSuspect("targets")),
+            ("Library crime suspect handoff", () => LibraryCrimeSuspect("handoff")),
+            ("Library crime suspect relay", () => LibraryCrimeSuspect("relay")),
             ("Map 82016 progression limits, 5 clues, 4 missions, progress events, Warden two phases, and Guard gravestone", Library82016ProgressionBossAndGuard),
             ("Map 82016 clue 1/3 RelicContend evolution, new monsters 1069/1070/1076, and new cards 10014/21032/21033/21034", Library82016CluesContendMonstersAndCards),
             ("New relics 50097-50103 pool isolation, 50093 Purple quality, evolution balance, and all relic effects", NewRelics50097To50103AndPoolIsolation),
@@ -367,6 +395,11 @@ internal static partial class Program
         else if (args.Contains("--review-only")) tests = FollowupCases().ToArray();
         else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
         else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).Concat(IssueFiveCases()).ToArray();
+        if (args.Contains("--pve-report"))
+        {
+            string[] groups = { "Library crime suspect ", "PvE table ", "PvE order ", "PvE deck ", "PvE relic list " };
+            tests = tests.Where(t => groups.Any(prefix => t.Name.StartsWith(prefix, StringComparison.Ordinal))).ToArray();
+        }
         int failures = 0;
         foreach (var test in tests)
         {
@@ -2226,8 +2259,8 @@ internal static partial class Program
             // 再加一名存活 Bot 避免全队全灭，模拟主人(307)和队友(103)倒地推进进度 6->7 的场景
             var ally = Actor(2, 101, 5, false);
             ally.IsBot = true;
-            ally.Hero.Hp = 10;
-            ally.Hero.MaxHp = 10;
+            // Keep a legal target alive during all four additional monster turns.
+            ally.Hero.Hp = ally.Hero.MaxHp = 100;
             f.Game.Room.Players.Add(ally);
 
             f.Player.Hero.HeroId = 103;
@@ -2266,8 +2299,16 @@ internal static partial class Program
             Require(f.Game.Room.Monsters.Count == monsterCountBefore + 4, "Event 32123 must spawn 4 monsters.");
 
             // 验证紧接着不会卡在 Round 4：队列消费完毕后应能顺利进入 Round 5 且下发行动通知
-            await Until(() => !Get<bool>(f.Game, "_inMonsterPhase") && f.Game.Room.Round >= 5,
-                "Monster phase / Round 5 progression stalled after death-triggered spawn event 32123.");
+            // Verify that the late group actually acts, not just that the board refreshed.
+            var arrivals = f.Game.Room.Monsters.Skip(monsterCountBefore).ToArray();
+            var expectedTurns = new[] { 1068, 1076, 1070, 1022 }
+                .Select(kind => arrivals.Single(m => m.Hero.HeroId == kind).Id).ToArray();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            while (Get<bool>(f.Game, "_inMonsterPhase") || f.Game.Room.Round < 5)
+                await Task.Delay(20, deadline.Token);
+            var acted = f.Sink.Pushes.OfType<ActionStartNotifyS2C>()
+                .Where(a => expectedTurns.Contains(a.PlayerId)).Select(a => a.PlayerId).ToArray();
+            Require(acted.SequenceEqual(expectedTurns), "Event 32123 must act once each in order before Round 5.");
             await Until(() => f.Sink.Pushes.OfType<RoundStartS2C>().Any(r => r.Round == 5),
                 "RoundStartS2C(5) was not pushed after event 32123.");
         }

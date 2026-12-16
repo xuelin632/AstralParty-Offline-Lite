@@ -11,7 +11,7 @@ using System.Text;
 sealed class Bridge
 {
     const int Port = 38842;
-    static readonly byte[] Magic = "APL-LAN/1.1.13"u8.ToArray();
+    static readonly byte[] Magic = "APL-LAN/1.1.14"u8.ToArray();
     readonly IPAddress address, broadcast;
     readonly int prefix, index, parentPort;
     readonly System.Net.IPNetwork network;

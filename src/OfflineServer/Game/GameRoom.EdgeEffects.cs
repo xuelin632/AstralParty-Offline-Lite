@@ -57,8 +57,9 @@ public sealed partial class GameRoom
     private CardInfo DealCombatCard(Player p, List<HeroAttrEffect> effects)
     {
         var pool = _configs.GetPublicBattleCards(Room.MapId, Room.MapType, null);
-        if (pool.Count == 0) return null;
-        var c = CreateCardInfo(pool[Random.Shared.Next(pool.Count)].Id);
+        int index = PickPublicIndex(pool, entry => entry.Id, p.Hero);
+        if (index < 0) return null;
+        var c = CreateCardInfo(pool[index].Id);
         p.Hero.Cards.Add(c);
         effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
         return c;
@@ -160,8 +161,20 @@ public sealed partial class GameRoom
     // Map 82017 uses independent building slots. The final two slots are in reverse node order.
     private static readonly int[] GardenNodes = { 0, 0, 3, 4, 5, 14, 15, 16, 22, 23, 24, 30, 31, 32, 41, 42, 49, 48 };
 
+    private static bool CanReceiveCrimeSuspect(Hero sender, Player recipient)
+        => sender != null && recipient?.Hero?.Hp > 0 && recipient.Id != sender.PlayerId &&
+           !ReferenceEquals(recipient.Hero, sender) && recipient.Hero.TeamId == sender.TeamId;
+
     private bool ValidateSpecialCardTarget(Player p, UseEffectCardC2S req)
     {
+        if (req.CardId == Lib82016CardCrimeSuspect)
+        {
+            if (!IsPveRoom || !IsLibrary82016Room || p?.Hero?.Hp is not > 0 ||
+                req.UseSkill || req.TargetIds.Count != 1 || req.TargetNodeIds.Count != 0 ||
+                req.TargetBuildingGuids.Count != 0 || req.TargetIds[0] == p.Id)
+                return false;
+            return CanReceiveCrimeSuspect(p.Hero, GetPlayer(req.TargetIds[0]));
+        }
         if (!IsPveRoom) return true;
         if (req.CardId is 21017 or 21018 or 21019)
         {

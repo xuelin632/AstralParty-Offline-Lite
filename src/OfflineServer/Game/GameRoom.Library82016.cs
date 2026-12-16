@@ -601,6 +601,7 @@ public sealed partial class GameRoom
         }
 
         await _sink.SendPushAsync(CmdIds.DelayProgressMapEventS2C, new DelayProgressMapEventS2C());
+        RegisterKnockoutWave(spawnedNow);
         return spawnedNow.Count;
     }
 
@@ -1407,8 +1408,7 @@ public sealed partial class GameRoom
     {
         return Room.Monsters
             .Where(m => m.Hero != null && m.Hero.Hp > 0)
-            .OrderBy(m => m.Hero.ActionWeight)
-            .ThenBy(m => m.Hero.MonsterIndex)
+            .OrderBy(PveOrderKey)
             .ToList();
     }
 
@@ -1978,13 +1978,22 @@ public sealed partial class GameRoom
         if (_libPendingDeathProgressDelta <= 0) return 0;
         int delta = _libPendingDeathProgressDelta;
         _libPendingDeathProgressDelta = 0;
-        if (!IsLibrary82016Room)
+        bool previous = _collectingKnockoutWave;
+        _collectingKnockoutWave = true;
+        try
         {
-            int before = Room.Monsters.Count;
-            await AdvancePveProgressLockedAsync(delta);
-            return Room.Monsters.Count - before;
+            if (!IsLibrary82016Room)
+            {
+                int before = Room.Monsters.Count;
+                await AdvancePveProgressLockedAsync(delta);
+                return Room.Monsters.Count - before;
+            }
+            return await AdvanceLibrary82016ProgressLockedAsync(delta, "玩家阵亡推进进度");
         }
-        return await AdvanceLibrary82016ProgressLockedAsync(delta, "玩家阵亡推进进度");
+        finally
+        {
+            _collectingKnockoutWave = previous;
+        }
     }
 
     /// <summary>

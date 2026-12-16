@@ -27,14 +27,9 @@ public sealed partial class GameRoom
 
         _movementEncounterPlayerId = player.Id;
         _movementEncounterNodeId = player.Hero.NodeId;
-        foreach (var monster in Room.Monsters)
-        {
-            if (monster.Id != firstEnemy.Id && monster.Hero != null && monster.Hero.Hp > 0 && !SkipBranchEncounter(monster)
-                && monster.Hero.NodeId == _movementEncounterNodeId && !IsAlanaIronMaidenActiveLocked(monster))
-            {
+        foreach (var monster in EncounterOrderAt(_movementEncounterNodeId))
+            if (monster.Id != firstEnemy.Id)
                 _movementEncounterQueue.Enqueue(monster.Id);
-            }
-        }
     }
 
     private async Task<bool> TryContinueMovementEncountersLockedAsync(Player player)

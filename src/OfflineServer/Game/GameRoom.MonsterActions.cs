@@ -35,7 +35,7 @@ public sealed partial class GameRoom
         foreach (var m in old) ChangeMonsterHp(m,0,fx);
         await PushHeroAttrsLockedAsync(old[0].Id,CauseOrigin.Types.source.Skill,0,fx);
         Room.Monsters.Add(next);
-        if (_inMonsterPhase) _monsterTurnQueue.Enqueue(next.Id);
+        RegisterLateMonster(next);
         await PublishMonsterSpawnLockedAsync(next);
     }
 
@@ -44,7 +44,7 @@ public sealed partial class GameRoom
         var next = CreateMonsterActor(id,tile);
         if (next == null) return null;
         Room.Monsters.Add(next);
-        if (_inMonsterPhase) _monsterTurnQueue.Enqueue(next.Id);
+        RegisterLateMonster(next);
         await PublishMonsterSpawnLockedAsync(next);
         return next;
     }

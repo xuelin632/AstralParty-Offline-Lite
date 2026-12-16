@@ -739,6 +739,8 @@ public sealed class ConfigStore
     /// </summary>
     public List<CardInfoConfigure> GetPublicBattleCards(int mapId, int mapType, CardType? filterType = null)
     {
+        // 合作模式允许先买下高费牌，能否打出由战斗剩余费用决定。
+        int maxModeCost = IsPveMode(mapType) ? int.MaxValue : GetBattleCost(mapType);
         if (Card == null) return new List<CardInfoConfigure>();
         CardBattlePoolConfigure pool = null;
         if (Map != null && mapId > 0 && Map.MapPoolDict.TryGetValue(mapId * 1000 + mapType, out var mapPool))
@@ -764,8 +766,6 @@ public sealed class ConfigStore
                 if (Card.BattlePoolDict.TryGetValue(fid, out pool)) break;
             }
         }
-
-        int maxModeCost = GetBattleCost(mapType);
 
         if (pool != null && pool.CardBattlePoolConfigureItems.Count > 0)
         {

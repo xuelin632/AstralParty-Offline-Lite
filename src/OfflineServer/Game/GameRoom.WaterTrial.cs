@@ -124,7 +124,7 @@ public sealed partial class GameRoom
         var frog = CreateMonsterActor(1016, pad.Hero.NodeId);
         if (frog == null) return false;
         Room.Monsters.Add(frog);
-        if (_inMonsterPhase) _monsterTurnQueue.Enqueue(frog.Id);
+        RegisterLateMonster(frog);
         await _sink.SendPushAsync(OfflineServer.Protocol.CmdIds.UseEffectCardS2C,
             new UseEffectCardS2C { PlayerId = pad.Id, UseSkill = true, SkillId = 101401 });
         await PublishMonsterSpawnLockedAsync(frog);

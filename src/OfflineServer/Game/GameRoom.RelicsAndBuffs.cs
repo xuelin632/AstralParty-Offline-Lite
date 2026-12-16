@@ -45,6 +45,7 @@ public sealed partial class GameRoom
         _actorSuperEnergyStacks.Clear();
         _relicTotalMoveAccum.Clear();
         _knownHands.Clear();
+        _generatedCardUids.Clear();
         _loopReady.Clear();
         _loopSelection = null;
         _roundChipStats.Clear();
@@ -563,7 +564,7 @@ public sealed partial class GameRoom
         // 50029 魔法秘典：每使用 3 张效果牌复制最后 1 张加入手牌
         if (AdvanceCardCounter(caster, 50029, 3, effects) && hero.Cards.Count < limit)
         {
-            hero.Cards.Add(CreateCardInfo(cardId));
+            hero.Cards.Add(TakeNamedPublicCard(hero, cardId));
             effects.Add(BuildCardChangeEffect(caster.Id, hero));
         }
 
@@ -590,7 +591,7 @@ public sealed partial class GameRoom
         // 50047 魔法箭袋后置回手：+1 标记已于效果牌结算前叠加，此处仅复制回手
         if (quiverTriggered && hero.Cards.Count < limit)
         {
-            hero.Cards.Add(CreateCardInfo(cardId));
+            hero.Cards.Add(CreateGeneratedCard(cardId));
             effects.Add(BuildCardChangeEffect(caster.Id, hero));
         }
 

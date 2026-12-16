@@ -240,11 +240,7 @@ public sealed partial class GameRoom
         if (pool.Count == 0) pool = _configs.GetPublicDeckCards(mapId, mapType, null);
         if (pool.Count == 0) return;
 
-        for (int i = 0; i < count; i++)
-        {
-            var card = pool[Random.Shared.Next(pool.Count)];
-            player.Hero.Cards.Add(CreateCardInfo(card.Id));
-        }
+        DealFromPublicPool(player.Hero, pool, count, int.MaxValue);
     }
 
     private void DiscardRandomCard(Player p, List<HeroAttrEffect> effects)
@@ -263,6 +259,7 @@ public sealed partial class GameRoom
         if (player?.Hero == null || Room == null || Room.State != Room.Types.State.Running)
             return false;
         int limit = _configs.GetHandCardLimit(Room.MapType);
+        if (_shopOverflowUntilTurnEnd.Contains(player.Id)) return false;
         int overflow = player.Hero.Cards.Count(c => !c.IsTemp) - limit;
         if (overflow <= 0) return false;
 

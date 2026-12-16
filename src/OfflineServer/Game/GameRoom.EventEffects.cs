@@ -403,7 +403,16 @@ public sealed partial class GameRoom
         var effects = new List<HeroAttrEffect>();
         if (killer?.Id == bonnie.Id && monster.Hero.MarkNum > 0)
         {
-            GrantInvestigationCard(bonnie, effects);
+            // 12712 kill reward creates a separate copy. 12703-12705 events
+            // still use GrantInvestigationCard and consume public stock.
+            int before = bonnie.Hero.Cards.Count;
+            DealFromPublicPool(bonnie.Hero, _configs.GetPublicBattleCards(Room.MapId, Room.MapType),
+                1, _configs.GetHandCardLimit(Room.MapType), generated: true);
+            if (bonnie.Hero.Cards.Count > before)
+            {
+                NormalizeHeroCards(bonnie.Hero);
+                effects.Add(BuildCardChangeEffect(bonnie.Id, bonnie.Hero));
+            }
             if (effects.Count > 0)
                 await PushHeroAttrsLockedAsync(bonnie.Id, CauseOrigin.Types.source.Skill, 12712, effects);
             effects = new List<HeroAttrEffect>();

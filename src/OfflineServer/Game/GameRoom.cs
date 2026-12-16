@@ -85,6 +85,8 @@ public sealed partial class GameRoom
     private readonly Dictionary<long, int> _playerDeaths = new();
     private readonly Dictionary<long, int> _playerDamage = new();
     private readonly Dictionary<long, int> _playerShopCardPrices = new();
+    // Only a paid PvE overflow is deferred. Leave other hand-limit prompts intact.
+    private readonly HashSet<long> _shopOverflowUntilTurnEnd = new();
     private List<int> _currentShopOffers = new();
     private readonly HashSet<int> _currentShopBought = new();
     private long _currentShopAssistPlayer;
@@ -1068,6 +1070,11 @@ public sealed partial class GameRoom
         var effects = new List<HeroAttrEffect>();
         // 同时拦截跳过普通出牌提示的内部调用，禁止打出持有生效牌
         if (IsHeldOnlyCard(req.CardId)) return false;
+        // An invalid transfer must not consume a card or fall back to the caster.
+        if (req.CardId == Lib82016CardCrimeSuspect &&
+            (!ValidateSpecialCardTarget(caster, req) ||
+             (!skipQuickCardCheck && !hero.Cards.Any(c => c.CardId == req.CardId))))
+            return false;
         var priorHands = RememberHands(caster);
         if (!skipQuickCardCheck)
         {
@@ -1591,7 +1598,7 @@ public sealed partial class GameRoom
             {
                 if (hero.Cards.Count < handLimit)
                 {
-                    hero.Cards.Add(CreateCardInfo(req.CardId));
+                    hero.Cards.Add(CreateGeneratedCard(req.CardId));
                     effects.Add(BuildCardChangeEffect(caster.Id, hero));
                 }
                 if (HasHeroBreak(caster, 10401))
@@ -1614,7 +1621,7 @@ public sealed partial class GameRoom
             await PlaceLandTrapLockedAsync(hero.NodeId, 2005, caster.Id);
         ApplySupportHealing(caster, effects);
         int priorRelics = hero.SelectRelics.Count;
-        if (req.CardId != 21010) OnRelicAfterEffectCardLocked(caster, req.CardId, cfg, targetPlayer, effects, quiverTriggered);
+        if (req.CardId != 21010 && req.CardId != Lib82016CardCrimeSuspect) OnRelicAfterEffectCardLocked(caster, req.CardId, cfg, targetPlayer, effects, quiverTriggered);
         if (HasRelic(caster, 50032))
         {
             foreach (var id in effects.Where(e => e.Hp?.CurrHp < e.Hp?.OriHp).Select(e => e.PlayerId).Distinct().ToArray())
@@ -2003,7 +2010,7 @@ public sealed partial class GameRoom
             Player enemy;
             if (IsPveRoom)
             {
-                enemy = Room.Monsters.FirstOrDefault(m => m.Hero != null && m.Hero.Hp > 0 && !SkipBranchEncounter(m) && m.Hero.NodeId == hero.NodeId);
+                enemy = EncounterOrderAt(hero.NodeId).FirstOrDefault();
             }
             else
             {
@@ -2315,7 +2322,18 @@ public sealed partial class GameRoom
         var ah = attacker.Hero;
         var dh = defender.Hero;
         long bid = Interlocked.Increment(ref _nextBattleId);
-        int battleCost = _configs.GetBattleCost(Room.MapType);
+        int Budget(Player owner)
+        {
+            int basic = _configs.GetBattleCost(Room.MapType);
+            if (!IsPveRoom || IsMonsterActor(owner) || owner.Hero.Lv <= 0 || _configs.Upgrade == null)
+                return basic;
+            int planId = Room.UpgradePlan > 0 ? Room.UpgradePlan : _configs.GetDefaultUpgradePlan(Room.MapType);
+            if (!_configs.Upgrade.DataDict.TryGetValue(planId, out var plan)) return basic;
+            var level = plan.UpgradeDataConfigureItems.FirstOrDefault(entry => entry.Star == owner.Hero.Lv);
+            return basic + Math.Max(0, level?.CostEnhance ?? 0);
+        }
+        int attackerBudget = Budget(attacker);
+        int defenderBudget = Budget(defender);
 
         // 战斗期全量筹码属性加成与战前特效（包含全部 93 筹码开战加成、标记/充能/薪资/反击等层数）
         var preEffects = new List<HeroAttrEffect>();
@@ -2379,8 +2397,8 @@ public sealed partial class GameRoom
                 MaxDef = ah.Defense,
                 MinAtk = initAtk,
                 MinDef = ah.Defense,
-                Cost = battleCost,
-                MaxCost = battleCost
+                Cost = attackerBudget,
+                MaxCost = attackerBudget
             },
             Defender = new BattleRole
             {
@@ -2394,8 +2412,8 @@ public sealed partial class GameRoom
                 MaxDef = initDef,
                 MinAtk = dh.Attack,
                 MinDef = initDef,
-                Cost = battleCost,
-                MaxCost = battleCost
+                Cost = defenderBudget,
+                MaxCost = defenderBudget
             }
         };
 
@@ -2413,7 +2431,7 @@ public sealed partial class GameRoom
         };
         _currentMoveRemaining = 0;
 
-        Console.WriteLine($"[Fight] {(isFightBack ? "反击开始" : "战斗开始")}: {attacker.Nick}(HP {ah.Hp}, ATK {initAtk}) vs {defender.Nick}(HP {dh.Hp}, DEF {initDef}), BattleCost={battleCost}");
+        Console.WriteLine($"[Fight] {(isFightBack ? "反击开始" : "战斗开始")}: {attacker.Nick}(HP {ah.Hp}, ATK {initAtk}) vs {defender.Nick}(HP {dh.Hp}, DEF {initDef}), BattleCost={attackerBudget}/{defenderBudget}");
 
         await _sink.SendPushAsync(CmdIds.BattleS2C, new BattleS2C { Battle = proto });
 
@@ -3878,7 +3896,7 @@ public sealed partial class GameRoom
     private async Task OpenShopForPlayerLockedAsync(Player player)
     {
         var effectPool = _configs.GetPublicEffectCards(Room?.MapId ?? 0, Room?.MapType ?? 1);
-        var battlePool = _configs.GetPublicBattleCards(Room?.MapId ?? 0, Room?.MapType ?? 1, null);
+        var battlePool = _configs.GetPublicBattleCards(Room?.MapId ?? 0, Room?.MapType ?? 1);
         _currentShopOffers = new List<int>();
         _currentShopBought.Clear();
         _playerShopCardPrices.Clear();
@@ -3897,8 +3915,9 @@ public sealed partial class GameRoom
         void AddOfferFrom(List<CardInfoConfigure> src)
         {
             if (src.Count == 0) return;
-            var c = src[Random.Shared.Next(src.Count)];
-            _currentShopOffers.Add(c.Id);
+            int selected = PickPublicIndex(src, c => c.Id, reserveShelf: true);
+            if (selected < 0) return;
+            _currentShopOffers.Add(src[selected].Id);
             _playerShopCardPrices[_currentShopOffers.Count - 1] = saleTalent && Random.Shared.Next(10) == 0 ? 1 : unitPrice;
         }
 
@@ -4109,14 +4128,19 @@ public sealed partial class GameRoom
                 int idx = ResolveShopOfferIndex(raw);
                 if (idx < 0 || _currentShopBought.Contains(idx)) continue;
                 int cardId = _currentShopOffers[idx];
+                if (!PublicCardAvailable(cardId, hero, false, false)) continue;
                 int price = _playerShopCardPrices.GetValueOrDefault(idx, unitPrice) == 1
                     ? Math.Max(0, 1 - (_configs.ShopCardPrice - unitPrice)) : unitPrice;
-                if (hero.Gold >= price && hero.Cards.Count < handLimit)
+                bool openPveShop = IsPveRoom && _pending?.CmdId == CmdIds.PVEShopBuyC2S
+                    && _pending.PlayerId == player.Id;
+                if (hero.Gold >= price && (openPveShop || hero.Cards.Count < handLimit))
                 {
                     int ori = hero.Gold;
                     hero.Gold -= price;
                     hero.Cards.Add(CreateCardInfo(cardId));
                     NormalizeHeroCards(hero);
+                    if (openPveShop && hero.Cards.Count(c => !c.IsTemp) > handLimit)
+                        _shopOverflowUntilTurnEnd.Add(player.Id);
                     _currentShopBought.Add(idx);
                     boughtIndices.Add(idx);
                     effects.Add(new HeroAttrEffect
@@ -4270,7 +4294,10 @@ public sealed partial class GameRoom
                 if (!await CheckVictoryLockedAsync()) await TriggerEventLandLockedAsync(curPlayer);
                 return;
             }
-            if (curPlayer.Hero?.Hp > 0 && HasRelic(curPlayer, 50094) &&
+            // Resolve after extra moves/events and before end-of-turn curse effects.
+            // The player may already have spent the excess in battle.
+            bool purchasedExcess = _shopOverflowUntilTurnEnd.Remove(curPlayer.Id);
+            if ((purchasedExcess || (curPlayer.Hero?.Hp > 0 && HasRelic(curPlayer, 50094))) &&
                 await TryPromptAbandonCardIfOverflowLockedAsync(curPlayer, EndCurrentTurnLockedAsync)) return;
             if (curPlayer.Hero?.HeroId == 129 && curPlayer.Hero.Hp > 0)
             {
@@ -4532,11 +4559,7 @@ public sealed partial class GameRoom
         if (pool.Count == 0) pool = _configs.GetPublicDeckCards(mapId, mapType, null);
         if (pool.Count == 0) return;
 
-        for (int i = 0; i < count && hero.Cards.Count < limit; i++)
-        {
-            var card = pool[Random.Shared.Next(pool.Count)];
-            hero.Cards.Add(CreateCardInfo(card.Id));
-        }
+        DealFromPublicPool(hero, pool, count, limit);
         if (IsPveRoom) NormalizeHeroCards(hero);
     }
 
@@ -4548,11 +4571,7 @@ public sealed partial class GameRoom
         var pool = _configs.GetPublicBattleCards(mapId, mapType, null);
         if (pool.Count == 0) return;
 
-        for (int i = 0; i < count && hero.Cards.Count < limit; i++)
-        {
-            var card = pool[Random.Shared.Next(pool.Count)];
-            hero.Cards.Add(CreateCardInfo(card.Id));
-        }
+        DealFromPublicPool(hero, pool, count, limit);
         if (IsPveRoom) NormalizeHeroCards(hero);
     }
 
@@ -4564,6 +4583,15 @@ public sealed partial class GameRoom
         if (_configs.Card == null) return result;
         foreach (var c in hero.Cards)
         {
+            if (c.CardId == Lib82016CardCrimeSuspect)
+            {
+                // Playable curse in Library. Keep its original config type and
+                // do not show an unusable prompt when no living teammate exists.
+                if (IsPveRoom && IsLibrary82016Room && hero.Hp > 0 &&
+                    Room.Players.Any(a => CanReceiveCrimeSuspect(hero, a)))
+                    result.Add(c.CardId);
+                continue;
+            }
             if (IsHeldOnlyCard(c.CardId)) continue; // 灰烬之羽为持有生效的诅咒牌
             if (_configs.Card.InfoDict.TryGetValue(c.CardId, out var cfg) &&
                 (cfg.CardType == CardType.Effect || (IsPveRoom && (cfg.CardType == CardType.Build ||

@@ -302,6 +302,7 @@ public sealed partial class GameRoom
         if (next == null) return;
         _nextCreation = 0;
         Room.Monsters.Add(next);
+        RegisterLateMonster(next);
         await PublishMonsterSpawnLockedAsync(next);
     }
 
@@ -523,6 +524,7 @@ public sealed partial class GameRoom
         if (deputy == null) return;
         _deputySummoned = true;
         Room.Monsters.Add(deputy);
+        RegisterLateMonster(deputy);
         await PublishMonsterSpawnLockedAsync(deputy);
     }
 
@@ -599,6 +601,7 @@ public sealed partial class GameRoom
                 PutHeroStatus(boss, 10111202, 101112, 0, 0, effects);
                 await PushHeroAttrsLockedAsync(boss.Id, CauseOrigin.Types.source.Skill, 101112, effects);
                 Room.Monsters.Add(summon);
+                RegisterLateMonster(summon);
                 await PublishMonsterSpawnLockedAsync(summon);
             }
         }
@@ -856,7 +859,9 @@ public sealed partial class GameRoom
         _waveStart[eventId] = Room.GameProgress;
         await _sink.SendPushAsync(CmdIds.MapEventS2C, new MapEventS2C { EventId = eventId });
         if (eventId is 32004 or 32009 or 32022 or 32068) _bossAwakened = true;
-        foreach (var mon in AddProgressWaveLocked(eventId))
+        var newWave = AddProgressWaveLocked(eventId);
+        RegisterKnockoutWave(newWave);
+        foreach (var mon in newWave)
             await PublishMonsterSpawnLockedAsync(mon);
 
         var effects = new List<HeroAttrEffect>();
@@ -946,7 +951,7 @@ public sealed partial class GameRoom
         cast.SkillCds[skillId] = cooldown;
         await _sink.SendPushAsync(CmdIds.UseEffectCardS2C, cast);
         Room.Monsters.Add(summoned);
-        if (_inMonsterPhase) _monsterTurnQueue.Enqueue(summoned.Id);
+        RegisterLateMonster(summoned);
         await PublishMonsterSpawnLockedAsync(summoned);
     }
 }

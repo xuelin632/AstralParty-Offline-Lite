@@ -1,0 +1,122 @@
+using party.model;
+
+namespace OfflineServer.Game;
+
+public sealed partial class GameRoom
+{
+    // The normal queue is a snapshot. Only entities which joined later receive
+    // temporary entries; a new round drops these without rewriting Hero fields.
+    private readonly Dictionary<long, (int Group, int Batch, int Position)> _lateMonsterOrder = new();
+    private int _lateOrderRound = -1;
+    private int _knockoutBatch;
+    private bool _collectingKnockoutWave;
+
+    private void ResetLateMonsterOrder()
+    {
+        _lateMonsterOrder.Clear();
+        _lateOrderRound = -1;
+        _knockoutBatch = 0;
+        _collectingKnockoutWave = false;
+    }
+
+    // 仅调整常规序列。倒地进度事件按该批实际生成顺序入队。
+    private int PveTypeRank(Hero h)
+    {
+        int id = h.HeroId;
+        if (Room.MapId == 82013 && id is 2026 or 2027) return -2;
+        if (id == 1001) return -1;
+        return (Room.MapId, id) switch
+        {
+            // 海盗精锐、海盗鲨鱼、海盗王使用已有权重 40、50、90。
+            (82007, 1052) => 50,
+            (82007, 1006) => 40,
+            (82007, 1025) => 60,
+            (82007, 1051 or 1060) => 90,
+            (82008, 1012) => 40,
+            (82010, 1014) => 10,
+            (82010, 1013) => 20,
+            (82010, 1016) => 30,
+            (82010, 1015) => 40,
+            (82010, 1017) => 50,
+            (82012, 1022) => 10,
+            (82012, 1019) => 20,
+            (82012, 1018) => 30,
+            (82012, 1023 or 1024) => 40,
+            (82012, 1020) => 50,
+            (82012, 1021) => 60,
+            // 2026-12-16 龙宫，练家子 20、大嗓门 30、蟹布罗 50。
+            (82013, 1032) => 20,
+            (82013, 1031) => 30,
+            (82013, 1028 or 1002) => 50,
+            (82014, 1040) => 10,
+            (82014, 1035) => 20,
+            (82014, 1034) => 30,
+            (82014, 1036) => 40,
+            (82014, 1033) => 50,
+            (82014, 1037) => 60,
+            (82014, 1038) => 70,
+            (82014, 1039) => 80,
+            (82015, 1048 or 1049) => 10,
+            (82015, 1044) => 20,
+            (82015, 1043) => 30,
+            (82015, 1047 or 1046) => 40,
+            (82015, 1045) => 50,
+            _ => h.ActionWeight
+        };
+    }
+
+    private (int Group, int Batch, int Rank, int Index, long Id) PveOrderKey(Player monster)
+    {
+        var late = _lateOrderRound == Room.Round ? _lateMonsterOrder.GetValueOrDefault(monster.Id) : default;
+        return (late.Group, late.Batch, late.Group == 2 ? late.Position : PveTypeRank(monster.Hero), monster.Hero.MonsterIndex, monster.Id);
+    }
+
+    private IEnumerable<Player> EncounterOrderAt(int nodeId) =>
+        Room.Monsters.Where(m => m.Hero?.Hp > 0 && m.Hero.NodeId == nodeId &&
+            !SkipBranchEncounter(m) && !IsAlanaIronMaidenActiveLocked(m))
+            .OrderBy(PveOrderKey);
+
+    private bool EligibleForMonsterPhase(Player monster) =>
+        monster?.Hero?.Hp > 0 && (IsLibrary82016Room || _bossAwakened ||
+            monster.Hero.MonsterType != Hero.Types.MonsterType.PveBoss);
+
+    private void RegisterLateMonster(Player monster, int batch = 0, int position = 0)
+    {
+        if (!IsPveRoom || monster?.Hero == null) return;
+        if (_lateOrderRound != Room.Round)
+        {
+            _lateMonsterOrder.Clear();
+            _lateOrderRound = Room.Round;
+        }
+        int group = batch == 0 ? 1 : 2;
+        if (!_lateMonsterOrder.TryAdd(monster.Id, (group, batch, position))) return;
+        if (!_inMonsterPhase || !EligibleForMonsterPhase(monster) || monster.Id == _actingMonsterId ||
+            _monsterTurnQueue.Contains(monster.Id)) return;
+
+        // Never rebuild from Room.Monsters: an actor that has already acted or
+        // is resuming after a battle must not receive a second turn.
+        var pending = _monsterTurnQueue.ToArray();
+        _monsterTurnQueue.Clear();
+        bool placed = false;
+        var key = PveOrderKey(monster);
+        foreach (long id in pending)
+        {
+            var next = GetActor(id);
+            if (!placed && next?.Hero != null && key.CompareTo(PveOrderKey(next)) < 0)
+            {
+                _monsterTurnQueue.Enqueue(monster.Id);
+                placed = true;
+            }
+            _monsterTurnQueue.Enqueue(id);
+        }
+        if (!placed) _monsterTurnQueue.Enqueue(monster.Id);
+    }
+
+    private void RegisterKnockoutWave(List<Player> spawned)
+    {
+        if (!_collectingKnockoutWave || spawned.Count == 0) return;
+        int batch = ++_knockoutBatch;
+        // 图书馆 32123 实测为看守、潮流巫师、大盗、果冻巫师。不能按常规权重重排。
+        for (int i = 0; i < spawned.Count; i++) RegisterLateMonster(spawned[i], batch, i);
+    }
+}

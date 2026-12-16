@@ -970,6 +970,7 @@ public sealed partial class GameRoom
             if (fallback != null) pool.AddRange(fallback.Select(c => c.Id));
         }
 
+        if (IsPveRoom) pool.RemoveAll(id => !PublicCardAvailable(id, null, false, false));
         var result = new List<int>(count);
         if (pool.Count == 0) return result;
 
@@ -989,7 +990,8 @@ public sealed partial class GameRoom
         {
             for (int i = 0; i < count; i++)
             {
-                result.Add(pool[Random.Shared.Next(pool.Count)]);
+                int pickIdx = Random.Shared.Next(pool.Count);
+                result.Add(pool[pickIdx]);
             }
         }
         return result;
@@ -1213,7 +1215,7 @@ public sealed partial class GameRoom
         var passiveBuff = granter.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == BuffEmaPveGrowthPassive);
         if (passiveBuff == null) return 0;
 
-        granter.Hero.Cards.Add(CreateCardInfo(cardId));
+        granter.Hero.Cards.Add(CreateGeneratedCard(cardId));
         passiveBuff.UseTime += 1;
         effects.Add(BuildCardChangeEffect(granter.Id, granter.Hero));
         Console.WriteLine($"[Passive/30812] {granter.Nick} 使 {receiver.Nick} 获得卡牌 {cardId}，触发【成长】复制 1 张入手(当前手牌={granter.Hero.Cards.Count})");

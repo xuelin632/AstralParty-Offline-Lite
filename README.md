@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.13-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.13-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.14-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.14-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -40,7 +40,20 @@
 
 ---
 
-## 1.1.13-lan.1 · 合作筹码、弃牌与调查隐匿修复
+## 1.1.14-lan.1 · 合作挑战升星费用、商店与怪物行动修复
+
+特别感谢 **[@YouBaoWW](https://github.com/YouBaoWW)** 在 [Issue #6](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/6) 提供详细复现步骤、专项测试、源码补丁和机制整理。本版采用了其中的转交、战斗费用、商店、怪物队列和公共牌库改动，并依据官服对局记录校正了部分规则。
+
+- **升星费用**　合作模式中，玩家 0 到 3 星的进战费用依次为 3、4、5、6。进攻和防守分别按自身星级计算，怪物仍为 3 费。
+- **购牌和弃牌**　零星也可以买嘎呜切，出战时仍要满足实际费用。满手可以继续买牌，行动结束时重新计算超出的张数。途中用掉多余的牌就不用弃牌。
+- **图书馆**　罪证嫌疑可以消耗一次出牌机会，转交给一名存活队友。已有罪证层数留在原角色身上。持有人行动结束时才结算留在手里的罪证嫌疑。
+- **怪物行动**　同格挑战与怪物阶段采用一致的优先级。倒地推动进度刷出的新怪会加入当轮队列，已行动的怪不会因此重新排队。修正图书馆恐怖监视、龙宫大嗓门和蟹布罗、海盗精锐与鲨鱼的出场行动顺序。
+- **公共牌库**　合作摸牌和商店共用库存。普通牌暂按每种 30 张，嘎呜切、暗影突袭、蓄力分别按 4、4、3 张处理。蓄力在本局最高进度达到 5 后开放。保留原有候选条目抽取方式和筹码刷新规则。
+- **联机**　请房主和其他玩家一起更新到 1.1.14，并完整解压至新目录。
+
+公共库存回补、进度回退后蓄力保持开放，以及缺少完整回放的地图排序，仍需更多实战记录验证。
+
+## 历史更新（1.1.13-lan.1 · 合作筹码、弃牌与调查隐匿修复）
 
 特别感谢 **[@YouBaoWW](https://github.com/YouBaoWW)** 在 [Issue #5](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/5) 中提供详细复现步骤、实战数值、测试用例和候选补丁，帮助定位本次问题。
 

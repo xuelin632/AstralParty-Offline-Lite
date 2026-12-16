@@ -429,6 +429,7 @@ public sealed partial class GameRoom
         _triggeredProgressEvents.Clear();
         _nextMonsterEntityId = 200001;
         _monsterIndexSeq = 1;
+        ResetLateMonsterOrder();
         _bossSpawned = false;
         _bossAwakened = true;
         _bossDefeated = false;
@@ -910,6 +911,7 @@ public sealed partial class GameRoom
                 {
                     if (IsLibrary82016Room) InitLibrary82016MonsterSpawnStateLocked(mon);
                     Room.Monsters.Add(mon);
+                    if (reasonTag == "101811") RegisterLateMonster(mon);
                     if (isBoss) _bossSpawned = true;
                     Console.WriteLine($"[PVE/{reasonTag}] 刷新怪物: {mon.Nick}(Cfg={mon.Hero.HeroId}, Type={mon.Hero.MonsterType}, HP={mon.Hero.Hp}, ATK={mon.Hero.Attack}, DEF={mon.Hero.Defense}) @ 格子 {nodes[i]}");
                     await _sink.SendPushAsync(CmdIds.MonsterRefreshS2C, new MonsterRefreshS2C { Monster = mon });
@@ -1186,10 +1188,8 @@ public sealed partial class GameRoom
         var aliveMonsters = IsLibrary82016Room
             ? GetLibrary82016MonsterTurnOrderLocked()
             : Room.Monsters
-                .Where(m => m.Hero != null && m.Hero.Hp > 0)
-                .Where(m => _bossAwakened || m.Hero.MonsterType != Hero.Types.MonsterType.PveBoss)
-                .OrderBy(m => m.Hero.ActionWeight)
-                .ThenBy(m => m.Hero.MonsterIndex)
+                .Where(EligibleForMonsterPhase)
+                .OrderBy(PveOrderKey)
                 .ToList();
 
         if (aliveMonsters.Count == 0)
@@ -1960,7 +1960,7 @@ public sealed partial class GameRoom
                 {
                     // PVE 突破 11503：满 3 层时改为消耗 2 层剑气（剩余 1 层），获得 1 张名刀：嘎呜切 (10007)
                     SetMisakiSwordQiLocked(caster, curQi - 2, effects);
-                    var bladeCard = CreateCardInfo(10007);
+                    var bladeCard = CreateGeneratedCard(10007);
                     bladeCard.BattleCost = Math.Max(0, bladeCard.BattleCost - 1); // 突破被动 11512：名刀减费 1 点
                     hero.Cards.Add(bladeCard);
                     effects.Add(BuildCardChangeEffect(caster.Id, hero));
@@ -3125,6 +3125,7 @@ public sealed partial class GameRoom
         _actingMonsterId = 0;
         _investigationOwners.Clear();
         _pendingHandLimits.Clear();
+        _shopOverflowUntilTurnEnd.Clear();
         _actionStats.Clear();
         _erosion.Clear();
         _investigationEvent = 12702;
@@ -3135,6 +3136,7 @@ public sealed partial class GameRoom
         _pendingMissionIds.Clear();
         _roundRelicRewards.Clear();
         _roundMissionRelicTier = 0;
+        ResetLateMonsterOrder();
         _turnMoveBonus.Clear();
         _turnDoubleDice.Clear();
         _lukaDice.Clear();
@@ -3495,7 +3497,7 @@ public sealed partial class GameRoom
                     {
                         if (p.Hero.Cards.Count < handLimit)
                         {
-                            p.Hero.Cards.Add(CreateCardInfo(10005));
+                            p.Hero.Cards.Add(TakeNamedPublicCard(p.Hero, 10005));
                             effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
                         }
                     }
