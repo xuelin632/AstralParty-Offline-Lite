@@ -8,11 +8,12 @@ namespace OfflineServer.Game;
 public sealed partial class GameRoom
 {
     private readonly HashSet<long> _shells = new(), _sharkBuff = new(), _drankTea = new(),
-        _hurtJelly = new(), _silenced = new(), _joinedBattle = new(), _partnerLost = new(), _ruleDeaths = new();
+        _hurtJelly = new(), _silenced = new(), _joinedBattle = new(), _ruleDeaths = new();
     private readonly Dictionary<long,int> _swiftUntil = new(), _pirateGrowth = new(), _phoenixDamage = new();
     private readonly HashSet<long> _lowPhoenix = new();
     private readonly Dictionary<(long,int),(int Attack,int Defense,int Until)> _timedStats = new();
     private readonly Queue<(long Source,long Target)> _monsterChallenges = new();
+    private readonly Dictionary<long, int> _partnerLostRound = new();
     private int _mindLost;
     private bool _resumeMonsterMove;
 
@@ -25,7 +26,7 @@ public sealed partial class GameRoom
         _hurtJelly.Clear();
         _silenced.Clear();
         _joinedBattle.Clear();
-        _partnerLost.Clear();
+        _partnerLostRound.Clear();
         _ruleDeaths.Clear();
         _swiftUntil.Clear();
         _pirateGrowth.Clear();
@@ -239,8 +240,9 @@ public sealed partial class GameRoom
         if(!_ruleDeaths.Add(unit.Id)) return;
         foreach(var other in LivingMonsters(1031,1032))
         {
-            if(other.Hero.HeroId+unit.Hero.HeroId!=2063 || !_partnerLost.Add(other.Id)) continue;
+            if(other.Hero.HeroId+unit.Hero.HeroId!=2063 || !_partnerLostRound.TryAdd(other.Id, Room.Round)) continue;
             bool speaker=other.Hero.HeroId==1031;
+            if (speaker) PutHeroStatus(other,10311102,103111,1,0,fx);
             AdjustHeroStats(other,speaker?2:3,speaker?2:0,fx);
             if(speaker)
             {

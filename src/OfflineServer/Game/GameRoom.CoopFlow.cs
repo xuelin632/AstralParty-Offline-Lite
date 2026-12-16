@@ -9,9 +9,10 @@ public sealed partial class GameRoom
     // Separate from monster skills which can challenge players outside the landing tile.
     private readonly Queue<(long Monster, long Target, int Tile)> _contactFights = new();
 
-    private void QueueContactFights(Player monster, IEnumerable<Player> eligible)
+    private void QueueContactFights(Player monster, IEnumerable<Player> eligible, int remaining)
     {
         int tile = monster.Hero.NodeId;
+        if (remaining > 0) _contactRemainder = (monster.Id, Room.Round, tile, remaining);
         foreach (var p in eligible.Where(p => p.Hero?.Hp > 0 && p.Hero.NodeId == tile && !IsFloating(p))
                                   .OrderBy(p => p.Slot).ThenBy(p => p.Id).DistinctBy(p => p.Id))
             _contactFights.Enqueue((monster.Id, p.Id, tile));
@@ -27,10 +28,7 @@ public sealed partial class GameRoom
                 m.Id != _actingMonsterId || m.Hero.NodeId != hit.Tile || p.Hero.NodeId != hit.Tile ||
                 IsFloating(p) || IsAlanaIronMaidenActiveLocked(p) ||
                 p.Hero.Buffs.Values.Any(b => b.BuffId == 1270202)) continue;
-            if (IsLibrary82016Room && GetActorCrimeStacksLocked(p) == 0 &&
-                ((m.Hero.HeroId == Lib82016MonsterWarden && !_libCulpritRevealed) ||
-                 (m.Hero.HeroId == Lib82016MonsterGuard &&
-                  !m.Hero.Buffs.Values.Any(b => b.BuffId == Lib82016BuffGuardUnrestricted)))) continue;
+            if (RequiresCrime(m) && GetActorCrimeStacksLocked(p) == 0) continue;
             await StartFightLockedAsync(m, p, allowCounter: HasMosesWeakness(m, p));
             return true;
         }

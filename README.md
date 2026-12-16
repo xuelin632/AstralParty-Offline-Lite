@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.14-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.14-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.15-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.15-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -40,7 +40,19 @@
 
 ---
 
-## 1.1.14-lan.1 · 合作挑战升星费用、商店与怪物行动修复
+## 1.1.15-lan.1 · 合作挑战怪物走位与龙宫联动修复
+
+感谢 [@YouBaoWW](https://github.com/YouBaoWW) 在 [Issue #6](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/6) 中提供走位观察、岔口方向表和行动顺序参考。
+
+- **战后续走**　怪物在移动中遇到玩家，会先按席位处理同格挑战。战后仍存活且留在原格的怪物会继续走完余步，沿用原来的骰点，途中不会再拦第二格的玩家。
+- **出生与岔路**　怪物优先按出生朝向迈出第一步。停在岔口后重新起步会排除来路，优先红路，其次蓝路。经过岔口时重新比较前方目标的距离，等距时优先较小席位。保留嘲讽、连理、罪证等特殊规则。
+- **龙宫游乐园**　大嗓门在公共点施放尖刺风暴，练家子倒下后提升攻防并获得反击。大嗓门倒下后，练家子加攻，从下一轮开始移动。友方角色可移动，经过玩家时不触发挑战。
+- **异变图书馆**　看守从墓碑复活时单独决定朝向。修正大盗与小偷的先后顺序，同权重的不同种类按出场先后行动。怪物显示编号按种类独立计数。
+- **联机**　房主与所有玩家请一起更新到 1.1.15，解压到新目录。继续使用原有的技能通知顺序。
+
+用疯狂难度的对局记录复核，254 组可比行动顺序、136 次岔口重新起步均吻合。途中岔口有 503/546 次选路一致，仍有 43 次差异，主要集中在图书馆。练家子延至下一轮移动依据玩家反馈，极限模式和其余未覆盖地图仍需实战核对。
+
+## 历史更新（1.1.14-lan.1 · 合作挑战升星费用、商店与怪物行动修复）
 
 特别感谢 **[@YouBaoWW](https://github.com/YouBaoWW)** 在 [Issue #6](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/6) 提供详细复现步骤、专项测试、源码补丁和机制整理。本版采用了其中的转交、战斗费用、商店、怪物队列和公共牌库改动，并依据官服对局记录校正了部分规则。
 

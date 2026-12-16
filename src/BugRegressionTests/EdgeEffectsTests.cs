@@ -116,10 +116,12 @@ internal static partial class Program
                 Require(m.Hero.Hp == 10 && n.Hero.Hp == 10, "Bombarded with one card");
                 break;
             case "PrecisionStrike":
+                // The marked target must survive both hits, including a random 4+ cost card.
+                m.Hero.Hp = m.Hero.MaxHp = 30;
                 h.HeroId = 122;
                 h.PveHeroStrengthen = new PveHeroStrengthen { Level = 6, Talent = { 12201 } };
                 await PlayChipCard(f, 21001, m);
-                Require(h.Cards.Count == 1 && n.Hero.Hp == 10 - h.Cards[0].BattleCost &&
+                Require(h.Cards.Count == 1 && m.Hero.Hp == 24 - h.Cards[0].BattleCost && n.Hero.Hp == 10 - h.Cards[0].BattleCost &&
                     Status(n, 1221202) != null && Status(m, 1221202) != null, "Missing precision strike or splash");
                 break;
             case "Abyss":

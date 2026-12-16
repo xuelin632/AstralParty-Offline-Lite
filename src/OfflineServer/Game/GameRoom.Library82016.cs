@@ -1636,8 +1636,7 @@ public sealed partial class GameRoom
         var mh = monster.Hero;
 
         // 1. 决定可被该怪物主动挑战的合法目标集
-        bool crimeOnly = (cfgId == Lib82016MonsterWarden && !_libCulpritRevealed)
-            || (cfgId == Lib82016MonsterGuard && !mh.Buffs.Values.Any(b => b.BuffId == Lib82016BuffGuardUnrestricted));
+        bool crimeOnly = RequiresCrime(monster);
         bool neverFight = cfgId == Lib82016MonsterThief || cfgId == Lib82016MonsterBandit;
 
         List<Player> challengeTargets;
@@ -1656,10 +1655,6 @@ public sealed partial class GameRoom
 
         // 追击方向目标：若有可挑战目标则朝最近可挑战目标前进；否则朝最近存活玩家巡逻（不会触发主动战斗）
         var chasePool = challengeTargets.Count > 0 ? challengeTargets : alivePlayers;
-        var targetPlayer = chasePool
-            .OrderBy(p => _board.GetDistance(mh.NodeId, p.Hero.NodeId))
-            .First();
-
         // 2. 投掷 10 面移动骰 + 移速修正（含典狱长揭露加速 / 大盗赃款加速 / 小偷 6 格无人加速 / 临时修正）
         int baseSteps = Random.Shared.Next(1, 11);
         await ConsumeAbyssSlowAsync(monster);
@@ -1675,17 +1670,7 @@ public sealed partial class GameRoom
 
         for (int s = 0; s < steps; s++)
         {
-            int nextNode = _board.PickStepToward(mh.NodeId, mh.BackNodeId, targetPlayer.Hero.NodeId);
-            if (nextNode == mh.NodeId) break;
-
-            mh.BackNodeId = mh.NodeId;
-            mh.NodeId = nextNode;
-            await EnterAbyssAsync(monster);
-            path.Add(nextNode);
-
-            var cands = _board.GetForwardCandidates(mh.NodeId, mh.BackNodeId);
-            mh.FrontNodeIds.Clear();
-            mh.FrontNodeIds.AddRange(cands);
+            if (!await WalkMonsterStepAsync(monster, chasePool, path)) break;
 
             // 大盗(1070) / 小偷(1001) 移动经过角色时触发偷 4 星币（每个角色本轮移动最多偷一次）
             if (cfgId == Lib82016MonsterBandit || cfgId == Lib82016MonsterThief)
@@ -1769,19 +1754,14 @@ public sealed partial class GameRoom
             await _sink.SendPushAsync(CmdIds.HeroSkillMoveEffectS2C, moveEffMsg);
         }
 
-        if (path.Count > 0)
-        {
-            var moveBroadcast = new MoveS2C { PlayerId = monster.Id, End = true };
-            moveBroadcast.NodeIds.AddRange(path);
-            await _sink.SendPushAsync(CmdIds.MoveS2C, moveBroadcast);
-        }
+        await PushMonsterPathAsync(monster, path);
         await FinishSlimeSlowAsync(monster);
 
         Console.WriteLine($"[Lib82016/怪物移动] {monster.Nick}(Cfg={cfgId}) 骰={baseSteps}+加成({turnMod + passiveMod})={steps} 步, 仅罪证={crimeOnly}, 遭遇={collidedPlayer?.Nick ?? "无"}");
 
         if (await ResolveShadowStopLockedAsync(monster)) return true;
         int waitMs = Math.Max(600, path.Count * 360 + 350);
-        if (collidedPlayer != null) QueueContactFights(monster, challengeTargets);
+        if (collidedPlayer != null) QueueContactFights(monster, challengeTargets, steps - path.Count);
         _ = RunDelayedAsync(waitMs, ExecuteNextMonsterTurnAsync);
         return true;
     }
@@ -2253,6 +2233,13 @@ public sealed partial class GameRoom
             var revived = CreateMonsterActor(Lib82016MonsterGuard, g.NodeId);
             if (revived != null)
             {
+                // Grave revivals are independent of the event-specific facing on tiles 9 and 26.
+                var exits = _board.GetForwardCandidates(g.NodeId, -1);
+                if (exits.Count > 0)
+                {
+                    revived.Hero.FrontNodeIds.Clear();
+                    revived.Hero.FrontNodeIds.Add(exits[Random.Shared.Next(exits.Count)]);
+                }
                 _libGuardReviveCounts[revived.Id] = g.ReviveCount;
                 InitLibrary82016MonsterSpawnStateLocked(revived, applyGlobalBonus: false);
                 Room.Monsters.Add(revived);

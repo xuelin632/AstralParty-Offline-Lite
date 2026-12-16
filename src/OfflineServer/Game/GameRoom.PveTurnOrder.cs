@@ -19,11 +19,21 @@ public sealed partial class GameRoom
         _collectingKnockoutWave = false;
     }
 
+    private static int DragonWeight(int id, bool boss) => id switch
+    {
+        2026 or 2027 => 10,
+        1026 or 1027 or 1032 => 20,
+        1031 => 30,
+        1030 => 60,
+        _ => SpawnActionWeight(id, boss)
+    };
+
     // 仅调整常规序列。倒地进度事件按该批实际生成顺序入队。
     private int PveTypeRank(Hero h)
     {
         int id = h.HeroId;
-        if (Room.MapId == 82013 && id is 2026 or 2027) return -2;
+        if (Room.MapId == 82013) return DragonWeight(id, h.MonsterType == Hero.Types.MonsterType.PveBoss);
+        if (Room.MapId == 82016) return h.ActionWeight;
         if (id == 1001) return -1;
         return (Room.MapId, id) switch
         {
@@ -44,10 +54,6 @@ public sealed partial class GameRoom
             (82012, 1023 or 1024) => 40,
             (82012, 1020) => 50,
             (82012, 1021) => 60,
-            // 2026-12-16 龙宫，练家子 20、大嗓门 30、蟹布罗 50。
-            (82013, 1032) => 20,
-            (82013, 1031) => 30,
-            (82013, 1028 or 1002) => 50,
             (82014, 1040) => 10,
             (82014, 1035) => 20,
             (82014, 1034) => 30,
@@ -65,10 +71,14 @@ public sealed partial class GameRoom
         };
     }
 
-    private (int Group, int Batch, int Rank, int Index, long Id) PveOrderKey(Player monster)
+    private (int Group, int Batch, int Rank, long Index, long Id) PveOrderKey(Player monster)
     {
         var late = _lateOrderRound == Room.Round ? _lateMonsterOrder.GetValueOrDefault(monster.Id) : default;
-        return (late.Group, late.Batch, late.Group == 2 ? late.Position : PveTypeRank(monster.Hero), monster.Hero.MonsterIndex, monster.Id);
+        // MonsterIndex counts within a species. Mixed ranks use the room's monotonic entity ID.
+        int rank = late.Group == 2 ? late.Position : PveTypeRank(monster.Hero);
+        bool mixed = (Room.MapId,rank) is (82012,40) or (82013,10 or 20 or 50) or
+            (82015,10 or 40) or (82016,10 or 20 or 50) or (82017,20);
+        return (late.Group, late.Batch, rank, mixed ? monster.Id : monster.Hero.MonsterIndex, monster.Id);
     }
 
     private IEnumerable<Player> EncounterOrderAt(int nodeId) =>

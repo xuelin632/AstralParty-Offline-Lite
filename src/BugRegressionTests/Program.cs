@@ -238,6 +238,19 @@ internal static partial class Program
             ("PVE AcademySafety", () => MonsterWaveTest("AcademySafety")),
             ("PVE LobsterWave", () => MonsterWaveTest("LobsterWave")),
             ("PVE SportsBoss", () => MonsterWaveTest("SportsBoss")),
+            ("PvE order route guard revival", LibraryGuardDirection),
+            ("PvE order route taunt", MonsterTauntDirection),
+            ("PvE order route directions", MonsterJunctions),
+            ("PvE order route shark spawn", () => SpawnDirection(82007,1002,16,17,14)),
+            ("PvE order route teapot spawn", () => SpawnDirection(82016,1069,39,27,40)),
+            ("PvE order route remainder", () => MonsterContactPath(82007,false)),
+            ("PvE order route library remainder", () => MonsterContactPath(82016,false)),
+            ("PvE order route dead actor", () => MonsterContactPath(82007,true)),
+            ("PvE order route speaker", () => DragonPartner(1031)),
+            ("PvE order route guardian", () => DragonPartner(1032)),
+            ("PvE order route dragon ally", () => DragonFriendlyWalk(2026)),
+            ("PvE order route carp ally", () => DragonFriendlyWalk(2027)),
+            ("PvE order route equal ranks", MonsterWeightPairs),
             ("PvE order dragon palace live rounds", PveDragonLiveOrder),
             ("PvE order pirate summons and next round", PvePirateLiveOrder),
             ("PvE deck real shop unlock and exhaustion", PveShopStock),
@@ -1147,7 +1160,7 @@ internal static partial class Program
             Require(turn.Move == null, "Zero-step action must not send an empty movement broadcast.");
         else
         {
-            Require(turn.Move != null && turn.Move.End, "Monster movement broadcast is missing or incomplete.");
+            Require(turn.Move != null && !turn.Move.End, "Monster segment must use the online End=false flag.");
             Require(turn.Move.NodeIds.SequenceEqual(Enumerable.Range(2, expectedPathLength)), "Monster path does not match its allowed movement or encounter stop.");
             Require(Array.FindIndex(turn.Pushes, x => ReferenceEquals(x, turn.Move)) > diceIndex, "Monster movement was published before its roll.");
         }

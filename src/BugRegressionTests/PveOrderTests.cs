@@ -98,8 +98,11 @@ internal static partial class Program
         {
             using var f = OrderRoom(map);
             var g = f.Game;
-            AddForOrder(g,later,9);
-            AddForOrder(g,earlier,2);
+            // A later species can have a lower display number. Storage order may also change.
+            var first = AddForOrder(g,earlier,2);
+            AddForOrder(g,later,1);
+            g.Room.Monsters.Remove(first);
+            g.Room.Monsters.Add(first);
             await Call(g, "StartMonsterPhaseLockedAsync");
             Require(OrderKinds(g).SequenceEqual(new[]{earlier,later}), "Family priority on " + map);
         }

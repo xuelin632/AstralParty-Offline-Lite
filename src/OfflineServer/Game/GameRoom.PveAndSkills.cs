@@ -19,7 +19,7 @@ public sealed partial class GameRoom
 {
     private long _nextMonsterEntityId = 200001;
     private long _nextBuffUid = 1;
-    private int _monsterIndexSeq = 1;
+    private readonly Dictionary<int, int> _monsterCounts = new();
     private bool _bossSpawned;
     private bool _bossAwakened = true;
     private bool _bossDefeated;
@@ -419,6 +419,7 @@ public sealed partial class GameRoom
         _pendingMissionIds.Clear();
         _monsterTurnQueue.Clear();
         _contactFights.Clear();
+        _contactRemainder = null;
         Room.MonsterAtkAdd = 0;
         Room.MonsterDefAdd = 0;
         _libPendingDeathProgressDelta = 0;
@@ -428,7 +429,7 @@ public sealed partial class GameRoom
         _waterSuppressed.Clear();
         _triggeredProgressEvents.Clear();
         _nextMonsterEntityId = 200001;
-        _monsterIndexSeq = 1;
+        _monsterCounts.Clear();
         ResetLateMonsterOrder();
         _bossSpawned = false;
         _bossAwakened = true;
@@ -837,7 +838,7 @@ public sealed partial class GameRoom
             BackNodeId = -1,
             Round = Room?.Round ?? 1,
             Gold = Math.Max(0, mon.Gold),
-            ActionWeight = SpawnActionWeight(mon.Id, mon.MonsterType == MonsterType.Boss),
+            ActionWeight = Room.MapId == 82013 ? DragonWeight(mon.Id, mon.MonsterType == MonsterType.Boss) : SpawnActionWeight(mon.Id, mon.MonsterType == MonsterType.Boss),
             Hp = hp,
             MaxHp = hp,
             Attack = atk,
@@ -849,11 +850,13 @@ public sealed partial class GameRoom
             CardDistance = 0,
             CanCounter = mon.CanCounter,
             MonsterType = protoMonsterType,
-            MonsterIndex = _monsterIndexSeq++
+            MonsterIndex = _monsterCounts[mon.Id] = _monsterCounts.GetValueOrDefault(mon.Id) + 1
         };
         if (Room.MapId == 82008) InitFestivalSpirit(hero);
         int[] scripted = (Room.MapId, mon.Id, nodeId) switch
         {
+            (82013,2026,27) => new[] { 26 },
+            (82013,1027,47) => new[] { 48 },
             (82014,1037,22) => new[] { 23,21 },
             (82015,1043,20) => new[] { 32 },
             (82015,1043,19) => new[] { 31 },
@@ -1177,6 +1180,7 @@ public sealed partial class GameRoom
     {
         _monsterTurnQueue.Clear();
         _contactFights.Clear();
+        _contactRemainder = null;
         if (_timeWatchFreezeMonstersThisRound)
         {
             _timeWatchFreezeMonstersThisRound = false;
@@ -1216,6 +1220,7 @@ public sealed partial class GameRoom
 
             // Finish contacts before expiring the monster's turn or starting another action.
             if (_contactFights.Count != 0 && await ContinueContactFightsLockedAsync()) return;
+            if (await ResumeContactWalkAsync()) return;
             List<Player> alivePlayers;
             while (true)
             {
@@ -1260,10 +1265,7 @@ public sealed partial class GameRoom
                     return;
                 }
 
-                // 找距离最近的存活且未开启铁处女（不可被挑战）的玩家作为追击目标
-                alivePlayers = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0 && !IsAlanaIronMaidenActiveLocked(p)
-                    && !p.Hero.Buffs.Values.Any(b => b.BuffId == 1270202)).ToList();
-                FilterTauntedTargetsLocked(monster, alivePlayers);
+                alivePlayers = MonsterTargets(monster);
                 if (alivePlayers.Count > 0) break;
 
                 // 无人可追击时仍按队列逐只结算行动结束、胜负和地图任务。
@@ -1275,17 +1277,13 @@ public sealed partial class GameRoom
                 }
             }
 
-            if (monster.Hero.Hp<=0 || IsBranchAlly(monster) || monster.Hero.HeroId==1032 && !_partnerLost.Contains(monster.Id))
+            if (monster.Hero.Hp <= 0 || monster.Hero.HeroId == 1032 &&
+                (!_partnerLostRound.TryGetValue(monster.Id, out int lostRound) || Room.Round <= lostRound))
             {
                 _ = RunDelayedAsync(450, ExecuteNextMonsterTurnAsync);
                 return;
             }
             if (await TryExecuteLibrary82016MonsterMoveLockedAsync(monster, alivePlayers)) return;
-
-            var targetPlayer = alivePlayers
-                .OrderByDescending(p => HasMonsterPassive(monster,104711) && Layers(p,10470101)>0)
-                .ThenBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId))
-                .First();
 
             // 怪物使用十面移动骰，技能移速修正在骰点之后计算；指挥平台(1014)与 1008 最终固定移动 3 格，不受加减速影响。
             bool fixedPlatformMove = IsWaterTrial && monster.Hero.HeroId == 1014;
@@ -1299,31 +1297,20 @@ public sealed partial class GameRoom
                 : Math.Max(0, baseSteps + moveMod - RoarPenalty(monster));
             if (HasMonsterPassive(monster,104011)) steps=4;
             if (HasMonsterPassive(monster,106111)) steps=_joinedBattle.Contains(monster.Id)?6:2;
-            Console.WriteLine($"[Monster] {monster.Nick} 移动骰={baseSteps} + 移速修正({moveMod}) = {steps} 步");
 
+            // 大嗓门每轮仍施法并投骰。搭档倒下只解锁反击，不解锁移动。
+            if (monster.Hero.HeroId == 1031) steps = 0;
             var path = new List<int>();
             Player collidedPlayer = null;
             var mh = monster.Hero;
             mh.MovePoint = steps;
 
-            // 仅 1070 大盗永不主动发起战斗；保留 1001 供传统模式/回归夹具测试怪物追击停格遭遇
+            // 友方、偷窃和路过伤害单位能移动，但不主动接战。
             bool skipActiveFight = mh.HeroId is 1070 or 1040 or 1001 || SkipBranchEncounter(monster)
                 || HasMonsterPassive(monster,106111) && !_joinedBattle.Contains(monster.Id);
             for (int s = 0; s < steps; s++)
             {
-                bool linked = HasMonsterPassive(monster, 104711) && Layers(targetPlayer, 10470101) > 0;
-                int nextNode = _board.PickStepToward(mh.NodeId, linked ? -1 : mh.BackNodeId, targetPlayer.Hero.NodeId);
-                if (nextNode == mh.NodeId) break;
-
-                mh.BackNodeId = mh.NodeId;
-                mh.NodeId = nextNode;
-                path.Add(nextNode);
-
-                await EnterAbyssAsync(monster);
-                var cands = _board.GetForwardCandidates(mh.NodeId, mh.BackNodeId);
-                mh.FrontNodeIds.Clear();
-                mh.FrontNodeIds.AddRange(cands);
-
+                if (!await WalkMonsterStepAsync(monster, alivePlayers, path)) break;
                 if (mh.HeroId is 1001 or 1040)
                     await MonsterPassingAsync(monster,alivePlayers);
                 if (!skipActiveFight)
@@ -1353,17 +1340,7 @@ public sealed partial class GameRoom
             dicePush.Vals.Add(baseSteps);
             await _sink.SendPushAsync(CmdIds.ThrowDiceS2C, dicePush);
 
-            if (path.Count > 0)
-            {
-                var moveBroadcast = new MoveS2C
-                {
-                    PlayerId = monster.Id,
-                    End = true
-                };
-                moveBroadcast.NodeIds.AddRange(path);
-                Console.WriteLine($"[Monster] {monster.Nick} 追击移动: [{string.Join(" -> ", path)}] (目标={targetPlayer.Nick}, 遭遇={collidedPlayer?.Nick ?? "无"})");
-                await _sink.SendPushAsync(CmdIds.MoveS2C, moveBroadcast);
-            }
+            await PushMonsterPathAsync(monster, path);
             await FinishSlimeSlowAsync(monster);
 
             if (mh.HeroId == 1008 && collidedPlayer != null)
@@ -1374,7 +1351,7 @@ public sealed partial class GameRoom
             }
             if (await ResolveShadowStopLockedAsync(monster)) return;
             int waitMs = Math.Max(600, path.Count * 360 + 350);
-            if (collidedPlayer != null) QueueContactFights(monster, alivePlayers);
+            if (collidedPlayer != null) QueueContactFights(monster, alivePlayers, steps - path.Count);
             _ = RunDelayedAsync(waitMs, ExecuteNextMonsterTurnAsync);
         }
         finally { _gate.Release(); }
@@ -3133,6 +3110,7 @@ public sealed partial class GameRoom
         _saleDiscount.Clear();
         _monsterTurnQueue.Clear();
         _contactFights.Clear();
+        _contactRemainder = null;
         _pendingMissionIds.Clear();
         _roundRelicRewards.Clear();
         _roundMissionRelicTier = 0;
