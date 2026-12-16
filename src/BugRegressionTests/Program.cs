@@ -248,6 +248,7 @@ internal static partial class Program
             ("PvE order route dead actor", () => MonsterContactPath(82007,true)),
             ("PvE order route speaker", () => DragonPartner(1031)),
             ("PvE order route guardian", () => DragonPartner(1032)),
+            ("PvE order route guardian queue", DragonGuardQueue),
             ("PvE order route dragon ally", () => DragonFriendlyWalk(2026)),
             ("PvE order route carp ally", () => DragonFriendlyWalk(2027)),
             ("PvE order route equal ranks", MonsterWeightPairs),

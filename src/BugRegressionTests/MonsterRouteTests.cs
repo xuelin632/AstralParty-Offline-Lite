@@ -157,16 +157,49 @@ internal static partial class Program
             Require(h.Attack==atk+(survivor==1031?2:3) && h.Defense==def+(survivor==1031?2:0) &&
                 h.CanCounter,"Missing partner stats");
             await RunQueuedMonster(g,m);
-            Require(!f.Sink.Pushes.OfType<MoveS2C>().Any(),"Moved on partner death round");
+            if(survivor==1032)
+            {
+                Require(f.Sink.Pushes.OfType<MoveS2C>().Count(x=>x.PlayerId==guard.Id)==1 &&
+                    f.Sink.Pushes.OfType<ThrowDiceS2C>().Count(x=>x.PlayerId==guard.Id)==1,
+                    "Guard should move on the death round, difficulty " + diff);
+                continue;
+            }
+            Require(!f.Sink.Pushes.OfType<MoveS2C>().Any(),"Speaker moved on partner death round");
             g.Room.Round++;
             await RunQueuedMonster(g,m);
-            if(survivor==1031)
-                Require(Status(m,10311102)!=null && h.NodeId==19 &&
-                    !f.Sink.Pushes.OfType<MoveS2C>().Any() &&
-                    f.Sink.Pushes.OfType<UseEffectCardS2C>().Any(x=>x.SkillId==103101),
-                    "Speaker must keep casting without walking");
-            else
-                Require(f.Sink.Pushes.OfType<MoveS2C>().Count(x=>x.PlayerId==m.Id)==1,"Guard failed to awaken");
+            Require(Status(m,10311102)!=null && h.NodeId==19 &&
+                !f.Sink.Pushes.OfType<MoveS2C>().Any() &&
+                f.Sink.Pushes.OfType<UseEffectCardS2C>().Any(x=>x.SkillId==103101),
+                "Speaker must keep casting without walking");
+        }
+    }
+
+    private static async Task DragonGuardQueue()
+    {
+        foreach(bool acted in new[]{false,true})
+        {
+            using var f=OrderRoom(82013);
+            var g=f.Game;
+            var guard=AddForOrder(g,1032,1);
+            var speaker=AddForOrder(g,1031,1);
+            await Call(g,"StartMonsterPhaseLockedAsync");
+            var queue=Get<Queue<long>>(g,"_monsterTurnQueue");
+            Require(queue.Peek()==guard.Id,"Missing guard turn");
+            if(acted) await Call(g,"ExecuteNextMonsterTurnAsync");
+            speaker.Hero.Hp=0;
+            await Call(g,"OnMonsterKilledInPveLockedAsync",f.Player,speaker);
+            Require(queue.Count(id=>id==guard.Id)==(acted?0:1) &&
+                !f.Sink.Pushes.OfType<MoveS2C>().Any(),"Death must not grant a bonus action");
+            if(acted)
+            {
+                g.Room.Round++;
+                await Call(g,"StartMonsterPhaseLockedAsync");
+            }
+            await Call(g,"ExecuteNextMonsterTurnAsync");
+            Require(!queue.Contains(guard.Id) &&
+                f.Sink.Pushes.OfType<MoveS2C>().Count(x=>x.PlayerId==guard.Id)==1 &&
+                f.Sink.Pushes.OfType<ThrowDiceS2C>().Count(x=>x.PlayerId==guard.Id)==1,
+                "Guard must move exactly once on its next scheduled turn");
         }
     }
 

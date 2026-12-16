@@ -1277,8 +1277,8 @@ public sealed partial class GameRoom
                 }
             }
 
-            if (monster.Hero.Hp <= 0 || monster.Hero.HeroId == 1032 &&
-                (!_partnerLostRound.TryGetValue(monster.Id, out int lostRound) || Room.Round <= lostRound))
+            // 大嗓门倒下后，练家子当轮尚未结算的行动即可移动，不额外入队。
+            if (monster.Hero.Hp <= 0 || (monster.Hero.HeroId == 1032 && !_partnerLost.Contains(monster.Id)))
             {
                 _ = RunDelayedAsync(450, ExecuteNextMonsterTurnAsync);
                 return;
