@@ -60,12 +60,31 @@ public sealed partial class GameRoom
             _relicPanel[p.Id] = (atk, def);
         }
         // 仅同步客户端配置表中存在对应条目的筹码状态图标
-        if (Has(50082) || h.Buffs.Values.Any(b => b.BuffId == 5008201))
-            SyncPanelStatus(p, 5008201, 50082, half && Has(50082) ? 1 : 0, fx);
-        if (Has(50075) || h.Buffs.Values.Any(b => b.BuffId is 5007501 or 5007502))
+        if (Has(50082) || h.Buffs.Values.Any(b => b.BuffId is 5008201 or 5008202))
+        {
+            // The relic tracker keeps its UID across HP transitions. The client
+            // draws the separate skill status only while the bonus is active.
+            var tracker = h.Buffs.Values.FirstOrDefault(b => b.BuffId == 5008201);
+            bool active = half && Has(50082);
+            if (!Has(50082)) RemoveBuffByIdLocked(p, 5008201, fx);
+            else if (tracker == null)
+                tracker = PutHeroStatus(p, 5008201, 50082, 0, 0, fx, buff_source.Types.source.Relic);
+            if (active != HasStatus(p,5008202))
+            {
+                if (active) PutHeroStatus(p,5008202,50082,0,0,fx);
+                else RemoveBuffByIdLocked(p,5008202,fx);
+                if (Has(50082))
+                {
+                    tracker.UseTime = Math.Max(1,tracker.UseTime) + 1;
+                    PublishStatus(p,tracker,false,fx);
+                }
+            }
+        }
+        if (Has(50075) || h.Buffs.Values.Any(b => b.BuffId is 5007501 or 5007502 or 5007503))
         {
             SyncPanelStatus(p, 5007501, 50075, Has(50075) && mind <= 3 ? 1 : 0, fx);
-            SyncPanelStatus(p, 5007502, 50075, Has(50075) && mind >= 3 ? 1 : 0, fx);
+            SyncPanelStatus(p, 5007502, 50075, Has(50075) && mind <= 3 ? 1 : 0, fx);
+            SyncPanelStatus(p, 5007503, 50075, Has(50075) && mind >= 3 ? 1 : 0, fx);
         }
         if (Has(50096) || h.Buffs.Values.Any(b => b.BuffId == 5009602))
             SyncPanelStatus(p, 5009602, 50096, stacks, fx);
@@ -78,7 +97,8 @@ public sealed partial class GameRoom
         {
             SyncRelicPanel(p, effects);
             if (p.Hero == null) continue;
-            if (HasRelic(p, 50068) && effects.Any(e => e?.PlayerId == p.Id && e.Buff?.Buff?.BuffId == 10470101))
+            if (effects.Any(e => e?.PlayerId == p.Id && (e.Buff?.Buff?.BuffId == 5007102 ||
+                (e.Buff?.Buff?.BuffId == 10470101 && HasRelic(p, 50068)))))
                 AppendAddMoveSyncEffectLocked(p, effects);
             foreach (var e in effects)
             {

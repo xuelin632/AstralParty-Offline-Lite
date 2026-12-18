@@ -17,6 +17,7 @@ public sealed partial class GameRoom
     {
         if (amount <= 0 || !IsMonsterActor(target)) return amount;
         int id = target.Hero.HeroId;
+        if (id == 1059) return Math.Min(amount, 1);
         if (id == 1014 && IsWaterTrial) amount += RoundHits(target);
         if (id == 1055) amount -= RoundHits(target);
         if (id == 1053) amount -= Layers(target, 10531201);
@@ -64,6 +65,8 @@ public sealed partial class GameRoom
 
     private void RestoreWaterCounters(List<HeroAttrEffect> fx)
     {
+        foreach (var actor in Room.Players.Concat(Room.Monsters))
+            RemoveBuffByIdLocked(actor, 2100901, fx);
         foreach (long id in _waterSuppressed)
         {
             var m = GetActor(id);
@@ -94,9 +97,13 @@ public sealed partial class GameRoom
         if (!previewed) amount = PreviewMonsterDamage(target, amount);
         if (amount <= 0) return 0;
         var id = target.Hero.HeroId;
-        if (id == 1055) AddRoundHit(target);
+        if (id == 1055 || (id == 1014 && IsWaterTrial))
+        {
+            AddRoundHit(target);
+            int skill = id == 1014 ? 101411 : 105511;
+            PutHeroStatus(target, skill*100+1, skill, RoundHits(target), 0, effects);
+        }
         if (!IsWaterTrial || id is not (1013 or 1014)) return amount;
-        if (id == 1014) AddRoundHit(target);
         var other = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId == (id == 1014 ? 1013 : 1014));
         if (other?.Hero == null || other.Hero.Hp <= 0) return amount;
         var h = other.Hero;

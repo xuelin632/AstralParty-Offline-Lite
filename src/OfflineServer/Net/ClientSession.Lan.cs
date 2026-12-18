@@ -10,7 +10,7 @@ namespace OfflineServer.Net;
 
 internal record SeatRequest(long RoomId, string Password, long Id, string Nick, byte[] Fashion, string Build)
 {
-    public const string CurrentBuild = "1.1.17";
+    public const string CurrentBuild = "1.1.18";
 }
 
 public sealed partial class ClientSession

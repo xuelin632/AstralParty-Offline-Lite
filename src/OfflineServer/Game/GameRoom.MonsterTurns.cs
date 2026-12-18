@@ -90,6 +90,8 @@ private int collected, dragonMilestone;
         _silenced.Clear();
         _hurtJelly.Clear();
         var fx = new List<HeroAttrEffect>();
+        RefreshMonsterStatuses(fx);
+        bool hadBarrelTerm = Room.RoomTerms.Contains(60008);
         foreach(var pair in _timedStats.Where(x=>x.Value.Until<=Room.Round).ToArray())
         {
             var (actor,source)=pair.Key;
@@ -101,6 +103,7 @@ private int collected, dragonMilestone;
                 {
                     AdjustHeroStats(p,-pair.Value.Attack,-pair.Value.Defense,fx);
                     if (source==107501) RemoveBuffByIdLocked(p,10750101,fx);
+                    if (source==106401) RemoveBuffByIdLocked(p,10640101,fx);
                 }
             }
             _timedStats.Remove(pair.Key);
@@ -121,6 +124,7 @@ private int collected, dragonMilestone;
                 }
             }
         }
+        await ProcessTermRoundAsync(hadBarrelTerm, fx);
         if(fx.Count>0) await PushHeroAttrsLockedAsync(fx[0].PlayerId,CauseOrigin.Types.source.Unknown,0,fx);
     }
 
@@ -168,10 +172,10 @@ private int collected, dragonMilestone;
                 if(marked) ConsumeTag(p,fx);
             }
         }
-        if(Has(107411) && h.Hp*2<=h.MaxHp) AdjustHeroStats(m,1,0,fx);
+        if(Has(107411) && h.Hp*2<=h.MaxHp) GrowForestMonster(m,107411,fx);
         if(Has(104811) && !players.Any(p=>Distance(m,p)<=4))
         {
-            _swiftUntil[m.Id]=Room.Round;
+            _swiftUntil[m.Id]=Math.Max(Room.Round,_swiftUntil.GetValueOrDefault(m.Id));
             TimedStats(m,104811,0,2,1,fx);
         }
         if(Has(105311))

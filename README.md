@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.17-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.17-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.18-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.18-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -39,6 +39,16 @@
 </details>
 
 ---
+
+## 1.1.18-lan.1 · 状态同步与地图机制修复
+
+- 修复疾走、加急加快、丧心病狂等效果消耗后图标残留或提前消失。连续使用加急加快只获得一次双骰，岿然不动保留叠防。
+- 修正自适应核心的心智阈值显示、磨刀石的半血图标，以及多件筹码的计数和重置。同步小町与书签的效果牌总加成、充能、改造和强化路障。
+- 补齐水乡锁血与受击计数、魔法学院举报、金小鱼闪身、森秋怪物成长等状态。补充森秋的石中剑任务、招财树、开花仙人球和疾行菇结算。
+- 修正传递炸弹的人机与真人判定、雪球减速、好运与霉运的消耗、特殊团子拾取、园林中庭剧情分支和运动会词缀。
+- 部分只有配表、没有官服对局样本的触发时机仍需实战核对。没有把未在当前事件池中出现的事件加入随机池。
+
+请解压到新目录。联机时房主和队友都要更新到 1.1.18 并用 Lan.cmd 启动，单机使用 Play.cmd。免编译包读取本机 Steam 国服资源，不含游戏美术和个人数据。
 
 ## 1.1.17-lan.1 · 合作挑战多地图结算修复
 

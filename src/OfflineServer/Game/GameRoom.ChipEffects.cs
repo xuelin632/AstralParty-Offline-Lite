@@ -33,7 +33,7 @@ public sealed partial class GameRoom
 
     private async Task PromptAfterTurnEffectsAsync(Player p)
     {
-        if (_bombHolderPlayerId == p.Id)
+        if (HasBomb(p))
         {
             long sn = NextSn();
             _pending = new PendingAction { Sn = sn, CmdId = CmdIds.BombThrowDiceC2S, PlayerId = p.Id };
@@ -117,10 +117,14 @@ public sealed partial class GameRoom
         if (HasRelic(p, 50053))
         {
             _relicAnchorTempAtk[p.Id] = _relicAnchorTempAtk.GetValueOrDefault(p.Id) + 1;
+            ChipProgress(p, 50053, effects, _relicAnchorTempAtk[p.Id]);
             AdjustHeroStats(p, 1, 0, effects);
         }
         if (HasRelic(p, 50060) && _relicSnakeReduction.TryAdd(p.Id, 2))
+        {
             AdjustHeroStats(p, 2, 0, effects);
+            ChipProgress(p, 50060, effects, 1);
+        }
         if (HasRelic(p, 50086)) AddEnergyStacksLocked(p, 1, effects);
     }
 
@@ -129,7 +133,11 @@ public sealed partial class GameRoom
         if (IsMonsterActor(victim))
         {
             if (killer?.Hero == null || IsMonsterActor(killer)) return;
-            if (HasRelic(killer, 50037)) AdjustHeroStats(killer, 1, 0, effects);
+            if (HasRelic(killer, 50037))
+            {
+                AdjustHeroStats(killer, 1, 0, effects);
+                ChipProgress(killer, 50037, effects);
+            }
             if (HasRelic(killer, 50072) && victim.Hero.MonsterType == Hero.Types.MonsterType.PveEliteMonster)
                 ChangeMindStacksLocked(killer, 1, effects);
             return;
@@ -139,6 +147,7 @@ public sealed partial class GameRoom
         foreach (int id in new[] { 10081102, 10091202, 10470101, 10490101 })
             RemoveBuffByIdLocked(victim, id, effects);
         if (!HasRelic(victim, 50063)) return;
+        ChipProgress(victim, 50063, effects);
         AdjustHeroStats(victim, 1, 1, effects);
         victim.Hero.MaxHp++;
         effects.Add(new HeroAttrEffect { PlayerId = victim.Id, Hp = new HeroHpChangeS2C
@@ -209,7 +218,11 @@ public sealed partial class GameRoom
 
     private void OnChipStatusRemoved(Player p, int id, List<HeroAttrEffect> effects)
     {
-        if (id == 10470101 && HasRelic(p, 50068)) AdjustHeroStats(p, 1, 1, effects);
+        if (id == 10470101 && HasRelic(p, 50068))
+        {
+            AdjustHeroStats(p, 1, 1, effects);
+            ChipProgress(p, 50068, effects);
+        }
         if (id == 5007102) AdjustHeroStats(p, -2, 0, effects);
     }
 
@@ -237,7 +250,7 @@ public sealed partial class GameRoom
                         break;
                     case 2:
                         if (Layers(p, 5007102) == 0) AdjustHeroStats(p, 2, 0, effects);
-                        PutHeroStatus(p, 5007102, 50071, 1, 1, effects);
+                        PutHeroStatus(p, 5007102, 50071, 1, 1, effects, buff_source.Types.source.Relic);
                         break;
                     case 3:
                         AddSalaryStacksLocked(p, 2, effects);

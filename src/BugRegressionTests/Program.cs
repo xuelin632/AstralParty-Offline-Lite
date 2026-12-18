@@ -20,6 +20,17 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("Buffs: timed cards and next move", StatusCards18),
+            ("Buffs: energy, bookmark and Komachi", StatusResources18),
+            ("Buffs: water, dragon palace and forest enemies", StatusEnemies18),
+            ("Buffs: forest landing and sword missions", StatusForest18),
+            ("Buffs: mind thresholds and summoned ship", StatusMind18),
+            ("Buffs: treasure and relay", StatusSports18),
+            ("Buffs: referee and dragon", StatusReferee18),
+            ("Buffs: destiny damage consumed once", StatusDestiny18),
+            ("Buffs: garden story and encouragement", StatusGarden18),
+            ("Buffs: bomb passing, explosion and snapshot", StatusBomb18),
+            ("Buffs: festival dango and trap coexistence", StatusDango18),
             ("Map18 Contact", Map18Contact),
             ("Map18 Fog", Map18Fog),
             ("Map18 FogCast", Map18FogCast),

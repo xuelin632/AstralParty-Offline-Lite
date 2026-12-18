@@ -356,52 +356,28 @@ public sealed partial class GameRoom
 
     public async Task HandleBombThrowDiceAsync(long upSn, BombThrowDiceC2S req, long playerId)
     {
-        int pt = (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : Random.Shared.Next(1, 7);
-        bool explodes = pt <= 2; // 1~2 点引爆，3~6 点传递给下一位玩家
         await _gate.WaitAsync();
         try
         {
-            await _sink.SendAckAsync(CmdIds.BombThrowDiceS2C, upSn, new BombThrowDiceS2C
-            {
-                PlayerId = playerId,
-                Point = pt,
-                IsNext = !explodes
-            });
-
-            if (Room == null || Room.State != Room.Types.State.Running) return;
             var holder = GetPlayer(playerId);
-            if (holder?.Hero == null) return;
-
+            if (Room?.State != Room.Types.State.Running || holder?.Hero?.Hp is not > 0 ||
+                _pending?.CmdId != CmdIds.BombThrowDiceC2S || _pending.PlayerId != playerId ||
+                (upSn != 0 && req.Info?.Sn != _pending.Sn) || !HasBomb(holder))
+            {
+                await _sink.RetryActionAsync(CmdIds.BombThrowDiceS2C, upSn, new BombThrowDiceS2C { PlayerId = playerId });
+                return;
+            }
+            _pending = null;
+            int pt = _sink is not OfflineServer.Net.HostedRoom && req.DevPoint is >= 1 and <= 6
+                ? req.DevPoint : Random.Shared.Next(1,7);
+            await _sink.SendAckAsync(CmdIds.BombThrowDiceS2C,upSn,new BombThrowDiceS2C
+                { PlayerId = playerId, Point = pt, IsNext = pt != 1 });
             var effects = new List<HeroAttrEffect>();
-            if (explodes)
-            {
-                _bombHolderPlayerId = 0;
-                int dmg = ApplyDirectDamageModsLocked(holder, 4, effects);
-                if (dmg > 0)
-                {
-                    int ori = holder.Hero.Hp;
-                    holder.Hero.Hp = Math.Max(0, ori - dmg);
-                    effects.Add(new HeroAttrEffect
-                    {
-                        PlayerId = holder.Id,
-                        Hp = new HeroHpChangeS2C { PlayerId = holder.Id, ChangeHp = holder.Hero.Hp - ori, OriHp = ori, CurrHp = holder.Hero.Hp, RealChangeHp = holder.Hero.Hp - ori, RealHp = holder.Hero.Hp, MaxHp = holder.Hero.MaxHp }
-                    });
-                    if (holder.Hero.Hp == 0) HandleHeroKilledLocked(null, holder, effects);
-                    else if (holder.Hero.Hp < ori) TryTriggerDamagedPassiveLocked(holder, effects);
-                }
-                if (effects.Count > 0) await PushHeroAttrsLockedAsync(holder.Id, CauseOrigin.Types.source.BombDie, 20021, effects);
-                Console.WriteLine($"[Bomb] {holder.Nick} 炸弹判定={pt} 点引爆！受到 {dmg} 点伤害");
-            }
-            else
-            {
-                var alive = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0).ToList();
-                var nextHolder = alive.FirstOrDefault(p => p.Id != holder.Id) ?? holder;
-                _bombHolderPlayerId = nextHolder.Id;
-                Console.WriteLine($"[Bomb] {holder.Nick} 炸弹判定={pt} 点安全！传递给了 {nextHolder.Nick}");
-            }
-
+            ResolveBomb(holder,pt,effects);
+            await PushHeroAttrsLockedAsync(playerId,CauseOrigin.Types.source.BombDie,20021,effects);
             if (await CheckVictoryLockedAsync()) return;
-            await BeginTurnActionAfterBombLockedAsync(holder);
+            if (holder.Hero.Hp > 0 && HasBomb(holder)) await PromptAfterTurnEffectsAsync(holder);
+            else await BeginTurnActionAfterBombLockedAsync(holder);
         }
         finally { _gate.Release(); }
     }
@@ -436,7 +412,12 @@ public sealed partial class GameRoom
                 if (targetPlayer != null && targetPlayer.Id != caster.Id)
                 {
                     applyDamage(targetPlayer, 1);
-                    _turnMoveBonus[targetPlayer.Id] = _turnMoveBonus.GetValueOrDefault(targetPlayer.Id) - 4;
+                    if (th?.Hp > 0 && !HasStatus(targetPlayer,2002501))
+                    {
+                        _turnMoveBonus[targetPlayer.Id] = _turnMoveBonus.GetValueOrDefault(targetPlayer.Id) - 4;
+                        AddTimedCardStatus(targetPlayer,2002501,20025,1,effects);
+                        AppendAddMoveSyncEffectLocked(targetPlayer,effects);
+                    }
                 }
                 return true;
 
@@ -500,6 +481,8 @@ public sealed partial class GameRoom
                     if (th != null)
                     {
                         WaterCleanse(targetPlayer, effects);
+                        if (th.CanCounter) _waterSuppressed.Add(targetPlayer.Id);
+                        if (th.Hp > 0) PutHeroStatus(targetPlayer, 2100901, 21009, 1, 1, effects, buff_source.Types.source.Card);
                         th.CanCounter = false;
                         effects.Add(new HeroAttrEffect { PlayerId = targetPlayer.Id, CanCounter = new HeroCounterChangeS2C { PlayerId = targetPlayer.Id, CanCounter = false } });
                     }
@@ -510,7 +493,7 @@ public sealed partial class GameRoom
                 if (targetPlayer != null)
                 {
                     applyDamage(targetPlayer, 1);
-                    PutHeroStatus(targetPlayer, 2101001, 21010, 1, 0, effects);
+                    PutHeroStatus(targetPlayer, 2101001, 21010, 1, 0, effects, buff_source.Types.source.Card);
                 }
                 {
                     int ori = hero.Gold;
@@ -537,6 +520,7 @@ public sealed partial class GameRoom
                 applyTimedAtkDef(t, +3, 0, 2);
                 if (!_candySpeed.TryGetValue(t.Id, out var turns)) _candySpeed[t.Id] = turns = new();
                 turns.Add(2);
+                AddTimedCardStatus(t, 2101501, 21015, 2, effects);
                 AppendAddMoveSyncEffectLocked(t, effects);
                 return true;
             }
@@ -585,22 +569,9 @@ public sealed partial class GameRoom
                 return true;
             }
 
-            case 21021: // 振作起来：全队恢复 2 血 + 抽 1 牌
-                foreach (var p in Room.Players.Where(x => x.Hero != null && x.Hero.Hp > 0))
-                {
-                    applyHeal(p, 2);
-                    if (p.Hero.Cards.Count < handLimit)
-                    {
-                        int beforeCnt = p.Hero.Cards.Count;
-                        DrawCardsIntoHero(p.Hero, 1, null);
-                        effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
-                        if (p.Id != caster.Id && p.Hero.Cards.Count > beforeCnt)
-                        {
-                            int drawnId = p.Hero.Cards[p.Hero.Cards.Count - 1].CardId;
-                            OnHero308GrantedCardToOtherLocked(caster, p, drawnId, effects);
-                        }
-                    }
-                }
+            case 21021: // 振作起来
+                if (targetPlayer?.Hero?.HeroId == 1050)
+                    EncourageGardenAlly(targetPlayer,effects);
                 return true;
 
             case 21023: // 吉星高照：出牌数 +8、+888 星币、永久攻击 +8、全体满血
@@ -787,6 +758,7 @@ public sealed partial class GameRoom
         if (buffId is 1071101 or 1071102) _turnDamageShield.Remove(target.Id);
         OnChipStatusRemoved(target, buffId, effects);
         target.Hero.Buffs.Remove(b.UniqueId);
+        if (buffId == 10009) SyncModification(target, 0, effects);
         if (buffId == 10331101 && target.Hero.HeroId == 1033 && target.Hero.NotSelect)
         {
             target.Hero.NotSelect = false;

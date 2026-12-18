@@ -1,0 +1,124 @@
+using OfflineServer.Protocol;
+using party.model;
+using party.protocol;
+
+namespace OfflineServer.Game;
+
+public sealed partial class GameRoom
+{
+    private static bool HasStatus(Player p, int id) =>
+        p?.Hero?.Buffs.Values.Any(b => b.BuffId == id) == true;
+
+    private void InitializeForest()
+    {
+        Room.BuildingGuids.Clear();
+        Room.Buildings.Clear();
+        Room.SwordMissions.Clear();
+        Room.BuildBuffIndex.Clear();
+        if (!IsPveRoom || Room.MapId != 82017) return;
+        Room.BuildingGuids.AddRange(Enumerable.Range(1, GardenNodes.Length - 1));
+        Room.Buildings[1] = 30000;
+        foreach (var (id, count) in new[] { (1001, 6), (1002, 10) })
+            Room.SwordMissions.Add(new SwordMission
+            {
+                SwordMissionId = id, Guid = 1, State = SwordMission.Types.State.Accept,
+                Targets = { new MapMissionTarget { TargetType = MapMissionTarget.Types.Type.BuildBuilding, TargetNum = count } }
+            });
+    }
+
+    private int PlantCount() => Room.Buildings.Values.Count(b => b is >= 30001 and <= 30006);
+
+    private async Task UpdateSwordMissionsAsync(Player builder)
+    {
+        if (Room.MapId != 82017) return;
+        foreach (var mission in Room.SwordMissions)
+        {
+            if (mission.State != SwordMission.Types.State.Accept || mission.Targets.Count == 0 ||
+                PlantCount() < mission.Targets[0].TargetNum) continue;
+            mission.State = SwordMission.Types.State.Complete;
+            await _sink.SendPushAsync(CmdIds.SwordMissionNotifyS2C,
+                new SwordMissionNotifyS2C { Mission = mission.Clone(), PlayerId = builder.Id });
+            if (mission.SwordMissionId != 1002) continue;
+            var fx = new List<HeroAttrEffect>();
+            PutHeroStatus(builder, 8000002, 30000, 0, 0, fx, buff_source.Types.source.Build);
+            await PushHeroAttrsLockedAsync(builder.Id, CauseOrigin.Types.source.Building, 30000, fx);
+        }
+    }
+
+    private static void TriggerBuilding(Player p, int slot, List<HeroAttrEffect> fx) =>
+        fx.Add(new HeroAttrEffect { PlayerId = p.Id, BuildingTrigger = new BuildingTriggerS2C
+            { PlayerId = p.Id, LandBuildingGuid = slot } });
+
+    private async Task ForestLandingAsync(Player p)
+    {
+        if (Room.MapId != 82017 || p.Hero.Hp <= 0) return;
+        int slot = Array.IndexOf(GardenNodes, p.Hero.NodeId);
+        if (slot < 2 || !Room.Buildings.TryGetValue(slot, out int build)) return;
+        var fx = new List<HeroAttrEffect>();
+        switch (build)
+        {
+            case 30001:
+                PutHeroStatus(p, 8000101, build, 0, 0, fx, buff_source.Types.source.Build);
+                AppendAddMoveSyncEffectLocked(p, fx);
+                break;
+            case 30002:
+                var h = p.Hero;
+                h.MaxHp++;
+                fx.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C
+                    { PlayerId = p.Id, OriHp = h.Hp, CurrHp = h.Hp, RealHp = h.Hp, MaxHp = h.MaxHp } });
+                break;
+            case 30005:
+                AddCounterStacksLocked(p, 1, fx);
+                PutHeroStatus(p, 8000501, build, 0, 0, fx, buff_source.Types.source.Build);
+                break;
+            default: return;
+        }
+        TriggerBuilding(p, slot, fx);
+        await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Building, build, fx);
+    }
+
+    private async Task ForestRoundAsync()
+    {
+        if (Room.MapId != 82017) return;
+        var live = Room.Players.Where(p => p.Hero?.Hp > 0).ToList();
+        var fx = new List<HeroAttrEffect>();
+        foreach (var p in Room.Players)
+            if (RemoveBuffByIdLocked(p, 8000001, fx)) AdjustHeroStats(p, -2, 0, fx);
+        var guard = live.MinBy(p => p.Hero.Hp);
+        if (guard != null && Room.SwordMissions.Any(m => m.SwordMissionId == 1001 && m.State == SwordMission.Types.State.Complete))
+        {
+            AdjustHeroStats(guard, 2, 0, fx);
+            PutHeroStatus(guard, 8000001, 30000, 0, 1, fx, buff_source.Types.source.Build);
+        }
+        if (fx.Count != 0) await PushHeroAttrsLockedAsync(guard?.Id ?? fx[0].PlayerId, CauseOrigin.Types.source.Building, 30000, fx);
+
+        foreach (var (slot, build) in Room.Buildings)
+        {
+            if (build != 30004 || slot < 2 || slot >= GardenNodes.Length) continue;
+            var gold = new List<HeroAttrEffect>();
+            foreach (var p in live)
+            {
+                int distance = _board.GetDistance(GardenNodes[slot], p.Hero.NodeId);
+                if (distance < 0 || distance > 5) continue;
+                int old = p.Hero.Gold;
+                p.Hero.Gold += 3;
+                gold.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C
+                    { PlayerId = p.Id, OriGold = old, ChangeGold = 3, CurrGold = p.Hero.Gold } });
+                TriggerBuilding(p, slot, gold);
+            }
+            if (gold.Count > 0) await PushHeroAttrsLockedAsync(gold[0].PlayerId, CauseOrigin.Types.source.Building, build, gold);
+        }
+    }
+
+    private async Task SwordHeroEndAsync(Player p)
+    {
+        if (Room.MapId != 82017 || p.Hero?.Hp is not > 0 || !HasStatus(p, 8000002)) return;
+        int amount = PlantCount();
+        var fx = new List<HeroAttrEffect>();
+        var killed = new List<Player>();
+        foreach (var m in LivingMonsters().Where(m => Distance(p, m) is >= 0 and <= 4).ToArray())
+            ApplyHero307SkillDamageHitLocked(p, m, amount, 0, fx, killed);
+        if (fx.Count > 0) await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Building, 30000, fx);
+        foreach (var m in killed.Distinct()) await OnMonsterKilledInPveLockedAsync(p, m);
+    }
+}

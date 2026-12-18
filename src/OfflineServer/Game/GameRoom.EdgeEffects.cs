@@ -49,7 +49,7 @@ public sealed partial class GameRoom
             _erosion.Remove(key, out int count);
             if (GetActor(key.Target) is not { Hero: not null } target) continue;
             int left = Layers(target, 1291202) - count;
-            if (left > 0) PutHeroStatus(target, 1291202, 12912, left, 1, effects);
+            if (left > 0) PutHeroStatus(target, 1291202, 12912, left, 1, effects, buff_source.Types.source.Summon);
             else RemoveBuffByIdLocked(target, 1291202, effects);
         }
     }
@@ -167,6 +167,9 @@ public sealed partial class GameRoom
 
     private bool ValidateSpecialCardTarget(Player p, UseEffectCardC2S req)
     {
+        if (req.CardId == 21021)
+            return IsPveRoom && Room.MapId == 82015 && !Room.SkipStory && req.TargetIds.Count == 1 &&
+                LivingMonsters(1050).Any(a => a.Id == req.TargetIds[0]);
         if (req.CardId == Lib82016CardCrimeSuspect)
         {
             if (!IsPveRoom || !IsLibrary82016Room || p?.Hero?.Hp is not > 0 ||
@@ -245,7 +248,7 @@ public sealed partial class GameRoom
         if (!IsPveRoom || owner?.Hero?.HeroId != 129 || !IsSkillEnemy(owner, target)) return;
         var key = (owner.Id, target.Id);
         _erosion[key] = _erosion.GetValueOrDefault(key) + 1;
-        PutHeroStatus(target, 1291202, 12912, Layers(target, 1291202) + 1, 1, effects);
+        PutHeroStatus(target, 1291202, 12912, Layers(target, 1291202) + 1, 1, effects, buff_source.Types.source.Summon);
     }
 
     private bool HasAbyssAt(int node, int summon) =>

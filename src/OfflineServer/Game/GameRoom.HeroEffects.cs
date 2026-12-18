@@ -46,6 +46,7 @@ public sealed partial class GameRoom
             p.Hero.Buffs[b.UniqueId] = b;
         }
         b.Progress = stacks;
+        if (id == 10009) SyncModification(p, stacks, effects, !insert && stacks < p.Hero.ModityNum);
         b.KeepRound = rounds;
         effects.Add(new HeroAttrEffect
         {
@@ -522,8 +523,13 @@ public sealed partial class GameRoom
                 return false;
             }
         }
-        if (item.SummonId == 2101)
-            _nextBlockMove.Add(mover.Id);
+        if (item.SummonId == 2101 && _nextBlockMove.Add(mover.Id))
+        {
+            var fx = new List<HeroAttrEffect>();
+            PutHeroStatus(mover, 210102, 2101, 1, 0, fx, buff_source.Types.source.Summon);
+            AppendAddMoveSyncEffectLocked(mover, fx);
+            await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.LandBuff, 2101, fx);
+        }
         return true;
     }
 

@@ -198,6 +198,12 @@ public sealed partial class GameRoom
 
     private void AddTermSpawns()
     {
+        if (Room.RoomTerms.Contains(60008) && !LivingMonsters(1059).Any())
+        {
+            var nodes = PickFreeMonsterSpawnNodes(1);
+            if (nodes.Count > 0 && CreateMonsterActor(1059, nodes[0]) is Player barrel)
+                Room.Monsters.Add(barrel);
+        }
         foreach (int term in Room.RoomTerms.Distinct())
         {
             int eventId = (Room.MapId,term) switch
@@ -259,7 +265,8 @@ public sealed partial class GameRoom
         }
     }
 
-    private bool IsBranchAlly(Player unit) => Room?.MapId == 82013 && unit?.Hero?.HeroId is 2026 or 2027;
+    private bool IsBranchAlly(Player unit) => Room?.MapId == 82013 && unit?.Hero?.HeroId is 2026 or 2027 ||
+        Room?.MapId == 82015 && unit?.Hero?.HeroId == 1050;
     private bool IsProtectedScientist(Player unit) =>
         Room.MapId == 82014 && unit.Hero.HeroId == 1033 && Layers(unit,10331101) > 0;
 

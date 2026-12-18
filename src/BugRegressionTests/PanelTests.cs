@@ -156,7 +156,7 @@ internal static partial class Program
         {
             Invoke(f.Game,"ChangeMindStacksLocked",f.Player,d,new List<HeroAttrEffect>());n+=d;
             Require(f.Player.Hero.Attack==(n>=3?6:2) && f.Player.Hero.Defense==(n>=3?3:1) &&
-                B(f.Player).Contains(5007501)==(n<=3) && B(f.Player).Contains(5007502)==(n>=3) &&
+                B(f.Player).Contains(5007501)==(n<=3) && B(f.Player).Contains(5007502)==(n<=3) && B(f.Player).Contains(5007503)==(n>=3) &&
                 DirectDamage(f,4)==(n<=3?3:4),"mind "+n);
         }
     }

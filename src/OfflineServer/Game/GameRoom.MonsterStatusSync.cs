@@ -1,0 +1,72 @@
+using party.model;
+using party.protocol;
+
+namespace OfflineServer.Game;
+
+public sealed partial class GameRoom
+{
+    private void InitializeMonsterStatuses(Hero hero)
+    {
+        var skills = _configs.GetMonsterAttributeForDifficulty(hero.HeroId, Room.Difficulty)?.PvePassiveSkills;
+        if (skills == null) return;
+        foreach (int skill in skills)
+        {
+            int id = skill switch
+            {
+                103011 => 20004,
+                101312 => 10131102,
+                101313 => 10131103,
+                101414 or 101412 or 104411 or 105811 or 107812 or 107211 or 107411 or 101811 or 106511 => skill * 100 + 1,
+                _ => 0
+            };
+            if (id != 0) AttachInitialMonsterBuffLocked(hero, id, skill);
+            if (skill is 101313 or 101414 && IsWaterTrial) hero.IsLockHp = true;
+        }
+        if (hero.HeroId == 1059)
+        {
+            hero.CanCounter = false;
+            AttachInitialMonsterBuffLocked(hero, 10591101, 105911);
+        }
+    }
+
+    private void GrowForestMonster(Player m, int skill, List<HeroAttrEffect> fx)
+    {
+        AdjustHeroStats(m,1,0,fx);
+        int id = skill * 100 + 1;
+        PutHeroStatus(m,id,skill,Layers(m,id)+1,0,fx);
+    }
+
+    private static int AnalysisStats(int layers) =>
+        layers >= 9 ? 4 : layers >= 6 ? 2 : layers >= 3 ? 1 : 0;
+
+    private int MonsterSpeed(Player m) =>
+        (_lowPhoenix.Contains(m.Id) || _swiftUntil.GetValueOrDefault(m.Id,-1) >= Room.Round ? 2 : 0)
+        + (m.Hero.HeroId is 1065 or 1066 && _mindLost >= 9 ? 2 : 0);
+
+    private void SyncMonsterSpeed(Player m, List<HeroAttrEffect> fx) =>
+        fx.Add(new HeroAttrEffect { PlayerId = m.Id, AddMove = new HeroAddMoveChangeS2C
+            { PlayerId = m.Id, CurrAddMove = MonsterSpeed(m) } });
+
+    private void RefreshMonsterStatuses(List<HeroAttrEffect> fx)
+    {
+        foreach (var m in LivingMonsters())
+        {
+            if (RoundHits(m) == 0)
+            {
+                RemoveBuffByIdLocked(m, 10141101, fx);
+                RemoveBuffByIdLocked(m, 10551101, fx);
+            }
+            if (!HasStatus(m, 10430101)) continue;
+            int left = _swiftUntil.GetValueOrDefault(m.Id, -1) - Room.Round + 1;
+            if (left <= 0)
+            {
+                RemoveBuffByIdLocked(m,10430101,fx);
+                SyncMonsterSpeed(m,fx);
+            }
+            else PutHeroStatus(m,10430101,104301,1,left,fx);
+        }
+        foreach (var p in Room.Players)
+            if (_timedStats.TryGetValue((p.Id,106401), out var row) && row.Until > Room.Round)
+                PutHeroStatus(p,10640101,106401,1,row.Until-Room.Round,fx);
+    }
+}

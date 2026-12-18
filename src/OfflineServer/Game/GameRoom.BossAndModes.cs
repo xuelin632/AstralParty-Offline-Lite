@@ -118,7 +118,7 @@ public sealed partial class GameRoom
                 {
                     int before = p.Hero.Hp;
                     DamageHeroByBoss(p, 2);
-                    if (p.Hero.Hp < before && HasMonsterPassive(monster,107211)) AdjustHeroStats(monster, 1, 0, effects);
+                    if (p.Hero.Hp < before && HasMonsterPassive(monster,107211)) GrowForestMonster(monster,107211,effects);
                 }
                 break;
             case 100301: // 嘎呜：吐息 — 对累计伤害/仇恨最高角色造成 3 点伤害
@@ -150,9 +150,11 @@ public sealed partial class GameRoom
             case 101902:
                 await TeaTimeAsync(monster,skillId,effects);
                 break;
-            case 102601: // 天川真梦梓：连锁反应 — 弃 5 格内角色 1 张效果牌，手牌 < 4 额外受到 3 点伤害
+            case 102601:
             {
-                var inRange = alivePlayers.Where(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId) <= 5).ToList();
+                bool dragon = HasStatus(monster, 6010603);
+                int lost = 0;
+                var inRange = alivePlayers.Where(p => dragon || Distance(monster, p) <= 5).ToList();
                 foreach (var t in inRange)
                 {
                     int before = t.Hero.Cards.Count;
@@ -160,10 +162,14 @@ public sealed partial class GameRoom
                     if (effCard != null)
                     {
                         t.Hero.Cards.Remove(effCard);
+                        lost++;
                         effects.Add(BuildCardChangeEffect(t.Id, t.Hero));
                     }
                     if (before < 4) DamageHeroByBoss(t, 3);
                 }
+                if (Room.RoomTerms.Contains(60108) && LivingMonsters(3006, 3004, 1027).Any(m => dragon || Distance(monster, m) <= 5))
+                    lost++;
+                AdvanceDragon(monster, lost, effects);
                 Console.WriteLine($"[BossSkill] {monster.Nick} 施放【连锁反应】影响 {inRange.Count} 名玩家");
                 break;
             }

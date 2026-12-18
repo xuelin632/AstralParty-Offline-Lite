@@ -102,7 +102,7 @@ public sealed partial class GameRoom
             .OrderBy(PveOrderKey);
 
     private bool EligibleForMonsterPhase(Player monster) =>
-        monster?.Hero?.Hp > 0 && (IsLibrary82016Room || _bossAwakened ||
+        monster?.Hero?.Hp > 0 && monster.Hero.HeroId is not (1050 or 1059) && (IsLibrary82016Room || _bossAwakened ||
             monster.Hero.MonsterType != Hero.Types.MonsterType.PveBoss);
 
     private void RegisterLateMonster(Player monster, int batch = 0, int position = 0)

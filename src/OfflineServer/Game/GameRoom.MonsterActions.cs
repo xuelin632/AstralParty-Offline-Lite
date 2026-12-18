@@ -133,7 +133,11 @@ public sealed partial class GameRoom
             case 101701:
                 var turtle = LivingMonsters().Where(x=>D(x)<=5).OrderBy(_=>Random.Shared.Next()).FirstOrDefault();
                 if (turtle==null) return false;
-                if (_shells.Add(turtle.Id)) AdjustHeroStats(turtle,0,9,fx);
+                if (_shells.Add(turtle.Id))
+                {
+                    AdjustHeroStats(turtle,0,9,fx);
+                    PutHeroStatus(turtle,10170101,101701,1,0,fx);
+                }
                 break;
             case 105501:
                 await MergeFrogsAsync(m,5);
@@ -170,10 +174,15 @@ public sealed partial class GameRoom
                 var shark = LivingMonsters().Where(x=>!_sharkBuff.Contains(x.Id)).OrderBy(_=>Random.Shared.Next()).FirstOrDefault();
                 if (shark==null) return false;
                 _sharkBuff.Add(shark.Id);
+                PutHeroStatus(shark,10250101,102501,1,0,fx);
                 AdjustHeroStats(shark,1,1,fx);
                 break;
             case 105701:
-                foreach (var x in LivingMonsters(1056,1057,1058)) AdjustHeroStats(x,1,1,fx);
+                foreach (var x in LivingMonsters(1056,1057,1058))
+                {
+                    AdjustHeroStats(x,1,1,fx);
+                    PutHeroStatus(x,10570101,105701,Layers(x,10570101)+1,0,fx);
+                }
                 break;
             case 105801:
                 var injured = LivingMonsters().Where(x=>x.Hero.Hp<x.Hero.MaxHp &&
@@ -206,7 +215,12 @@ public sealed partial class GameRoom
                 ApplyModification(m,4,id,fx);
                 break;
             case 104301:
-                foreach(var x in LivingMonsters().Where(x=>D(x)<=5)) _swiftUntil[x.Id]=Room.Round+1;
+                foreach (var x in LivingMonsters().Where(x=>D(x)<=5))
+                {
+                    _swiftUntil[x.Id] = Room.Round+1;
+                    PutHeroStatus(x,10430101,104301,1,2,fx);
+                    SyncMonsterSpeed(x,fx);
+                }
                 break;
             case 104501:
                 foreach(var x in Near(3).ToList())
@@ -244,12 +258,16 @@ public sealed partial class GameRoom
                 var sensor=Near(5).MaxBy(Mind);
                 if(sensor==null) return false;
                 if(Mind(sensor)>0) ChangeMindStacksLocked(sensor,-1,fx);
-                else TimedStats(sensor,106401,0,-2,2,fx);
+                else
+                {
+                    TimedStats(sensor,106401,0,-2,2,fx);
+                    PutHeroStatus(sensor,10640101,106401,1,2,fx);
+                }
                 break;
             case 106601:
                 var air=Near(6).MinBy(D);
                 if(air==null) return false;
-                hit(air,Math.Max(1,4-Mind(air)));
+                hit(air,Math.Max(1, (_mindLost >= 6 ? 6 : 4) - Mind(air)));
                 if (_mindLost>=3 && air.Hero.Hp>0) ChangeMindStacksLocked(air,-1,fx);
                 break;
             case 107301:

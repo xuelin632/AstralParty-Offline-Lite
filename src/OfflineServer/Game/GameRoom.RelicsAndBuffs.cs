@@ -123,6 +123,8 @@ public sealed partial class GameRoom
         int ori = _actorEnergyStacks.GetValueOrDefault(p.Id);
         int next = Math.Clamp(ori + delta, 0, 15);
         _actorEnergyStacks[p.Id] = next;
+        p.Hero.EnergyNum = next;
+        if (ori == next) return next;
         effects.Add(new HeroAttrEffect
         {
             PlayerId = p.Id,
@@ -340,7 +342,7 @@ public sealed partial class GameRoom
             case 50073: AddAtk(1); break; // 运动手环：攻击 +1
             case 50076: AddAtk(4); AddDef(4); break; // 娱乐终端：攻+4 防+4
             case 50081: // 书签：效果牌伤害 +2
-                effects.Add(new HeroAttrEffect { PlayerId = player.Id, CardAtk = new CardAtkChangeS2C { PlayerId = player.Id, Atk = 2 } });
+                SyncCardAttack(player, effects, true);
                 break;
             case 50083: // 循环往复：+3 次筹码免费刷新，3 回合后送 1 筹码
                 hero.ReRollNum += 3;
@@ -350,7 +352,7 @@ public sealed partial class GameRoom
                 break;
             case 50091: AddAtk(2); break; // 电磁炮：攻击 +2
         }
-        if (relicId is 50029 or 50035 or 50036 or 50054 or 50084)
+        if (relicId is 50029 or 50035 or 50036 or 50054 or 50084 or 50037 or 50053 or 50060 or 50061 or 50063 or 50065 or 50067 or 50068 or 50071)
             PutHeroStatus(player, relicId * 100 + 1, relicId, 0, 0, effects, buff_source.Types.source.Relic);
         ApplyNewRelicAcquireLocked(player, relicId, effects);
         SyncRelicPanel(player, effects);
@@ -366,7 +368,11 @@ public sealed partial class GameRoom
         var hero = player.Hero;
         _relicCandyUsedThisTurn.Remove(player.Id);
         _relicQuiverUsedThisTurn.Remove(player.Id);
-        if (_relicSnakeReduction.Remove(player.Id)) AdjustHeroStats(player, -2, 0, effects);
+        if (_relicSnakeReduction.Remove(player.Id))
+        {
+            AdjustHeroStats(player, -2, 0, effects);
+            ChipProgress(player, 50060, effects, 0);
+        }
         if (hero.Hp <= 0) return;
 
         if (IsPveRoom)
@@ -379,6 +385,7 @@ public sealed partial class GameRoom
         if (_relicAnchorTempAtk.TryGetValue(player.Id, out int anc) && anc > 0)
         {
             _relicAnchorTempAtk[player.Id] = anc - 1;
+            ChipProgress(player, 50053, effects, anc - 1);
             hero.Attack -= 1;
             effects.Add(new HeroAttrEffect { PlayerId = player.Id, Atk = new HeroAtkChangeS2C { PlayerId = player.Id, CurrAtk = hero.Attack } });
         }
@@ -610,6 +617,7 @@ public sealed partial class GameRoom
         {
             int fc = _relicFeatherCounter.GetValueOrDefault(caster.Id) + 1;
             _relicFeatherCounter[caster.Id] = fc;
+            ChipProgress(caster, 50067, effects, fc % 3);
             if (fc % 3 == 0 && _configs.Relic != null)
             {
                 var build = GetRelicBuild(hero);
@@ -629,6 +637,7 @@ public sealed partial class GameRoom
             GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
             int rc = _relicRocketCounter.GetValueOrDefault(caster.Id) + 1;
             _relicRocketCounter[caster.Id] = rc;
+            ChipProgress(caster, 50071, effects, rc % 3);
             if (rc % 3 == 0) GrantFestivalBlessings(effects);
         }
 
@@ -809,6 +818,7 @@ public sealed partial class GameRoom
             // 50061 小鲤鱼玩偶：反击时永久 +1 攻 +1 防
             if (isFightBack && HasRelic(attacker, 50061))
             {
+                ChipProgress(attacker, 50061, preEffects);
                 ah.Attack += 1;
                 ah.Defense += 1;
                 preEffects.Add(new HeroAttrEffect { PlayerId = attacker.Id, Atk = new HeroAtkChangeS2C { PlayerId = attacker.Id, CurrAtk = ah.Attack } });
@@ -910,6 +920,7 @@ public sealed partial class GameRoom
                 if (cur < 4)
                 {
                     _relicDodgeAtkStacks[defender.Id] = cur + 1;
+                    ChipProgress(defender, 50065, effects, cur + 1);
                     defender.Hero.Attack += 1;
                     effects.Add(new HeroAttrEffect { PlayerId = defender.Id, Atk = new HeroAtkChangeS2C { PlayerId = defender.Id, CurrAtk = defender.Hero.Attack } });
                 }

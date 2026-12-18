@@ -185,9 +185,9 @@ internal static partial class Program
         int damage=(int)Invoke(f.Game,"ApplyIncomingDamageLocked",f.Player,3,new List<HeroAttrEffect>(),false);
         await Call(f.Game,"StartFightLockedAsync",f.Player,f.First,false,true,0);
         var b=f.Sink.Pushes.OfType<BattleS2C>().Last().Battle;
-        Console.WriteLine($"OBS stone hp={hp} panel={panel} init={b.Attacker.InitAtk} damage={damage} status={B(f.Player).Contains(5008201)}");
+        Console.WriteLine($"OBS stone hp={hp} panel={panel} init={b.Attacker.InitAtk} damage={damage} status={B(f.Player).Contains(5008202)}");
         Require(panel==(hp<=5?6:2) && b.Attacker.InitAtk==panel && damage==(hp<=5?2:3) &&
-                B(f.Player).Contains(5008201)==(hp<=5),"Whetstone panel, battle or reduction");
+                B(f.Player).Contains(5008201) && B(f.Player).Contains(5008202)==(hp<=5),"Whetstone panel, battle or reduction");
     }
 
     private static async Task StoneTransitions()
@@ -199,7 +199,7 @@ internal static partial class Program
             h.Hp=hp;
             var fx=new List<HeroAttrEffect>{new(){PlayerId=1,Hp=new(){PlayerId=1,CurrHp=hp,MaxHp=10}}};
             await Call(f.Game,"PushHeroAttrsLockedAsync",1L,CauseOrigin.Types.source.Unknown,0L,fx);
-            Require(h.Attack==(hp>0&&hp<=5?6:2) && B(f.Player).Count(x=>x==5008201)==(hp>0&&hp<=5?1:0), "Transition hp="+hp);
+            Require(h.Attack==(hp>0&&hp<=5?6:2) && B(f.Player).Count(x=>x==5008201)==1 && B(f.Player).Count(x=>x==5008202)==(hp>0&&hp<=5?1:0), "Transition hp="+hp);
         }
     }
 

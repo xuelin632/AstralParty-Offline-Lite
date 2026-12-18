@@ -677,9 +677,13 @@ public sealed partial class GameRoom
                 }
                 case 40003: // 下次受伤 -2
                     _destinyNextDmgMod[p.Id] = -2;
+                    RemoveBuffByIdLocked(p, 4000401, effects);
+                    PutHeroStatus(p, 4000301, 40003, 1, 0, effects, buff_source.Types.source.Destiny);
                     break;
                 case 40004: // 下次受伤 +2
                     _destinyNextDmgMod[p.Id] = +2;
+                    RemoveBuffByIdLocked(p, 4000301, effects);
+                    PutHeroStatus(p, 4000401, 40004, 1, 0, effects, buff_source.Types.source.Destiny);
                     break;
                 case 40005: // 星币翻倍
                 {
@@ -1452,13 +1456,17 @@ public sealed partial class GameRoom
         if (!IsPveRoom && target.Hero.HeroId == 110) dmg++;
         if (!IsPveRoom && target.Hero.HeroId == 126) dmg = Math.Max(0, dmg - Layers(target, 1261101));
         if (_vulnerableTargets.GetValueOrDefault(target.Id) > 0) dmg++;
+        dmg += target.Hero.Buffs.Values.Count(b => b.BuffId == 2000801);
         if (_vulnerableCaster.ContainsKey(target.Id)) dmg++;
         // 2. 命运格下次受伤增减
         if (_destinyNextDmgMod.Remove(target.Id, out int mod))
         {
             dmg = Math.Max(0, dmg + mod);
+            RemoveBuffByIdLocked(target, mod < 0 ? 4000301 : 4000401, effects ?? new());
         }
 
+        if (dmg > 0 && RemoveBuffByIdLocked(target, 6020102, effects ?? new())) dmg = Math.Max(0, dmg - 3);
+        if (HasStatus(target, 8000001)) dmg = Math.Max(0, dmg - 2);
         dmg = ApplySherryFriendGuardLocked(target, dmg);
         dmg = ApplyLibrary82016TrueCulpritDamageModLocked(target, dmg);
 

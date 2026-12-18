@@ -43,12 +43,11 @@ public sealed partial class GameRoom
     private readonly HashSet<long> _turnExtraEvent = new();
     private readonly Dictionary<long, int> _vulnerableTargets = new(); // 怪物虚弱印记或狂暴，宿命回响由独立标记管理。
     private readonly HashSet<int> _triggeredProgressEvents = new();    // 已触发的 PVE 进度条事件 ID
-    private readonly Dictionary<long, (int RemainingRounds, int HealPerTurn)> _poisonHealHot = new(); // 20006 以毒攻毒
-    private readonly Dictionary<long, (int RemainingRounds, int DmgPerTurn, long OwnerId)> _expiredBentoDot = new(); // 20019 过期便当
-    private readonly List<(long A, long B, int RemainingRounds)> _soulLinks = new(); // 20007 灵魂链接
+    private readonly List<(long Target, int RemainingRounds, int HealPerTurn)> _poisonHealHot = new(); // 20006 以毒攻毒
+    private readonly List<(long Target, int RemainingRounds, int DmgPerTurn, long OwnerId)> _expiredBentoDot = new(); // 20019 过期便当
+    private readonly List<(long A, long B, int RemainingRounds, Buff Left, Buff Right)> _soulLinks = new(); // 20007 灵魂链接
     private readonly Dictionary<long, List<(int DeltaAtk, int DeltaDef, int RemainingRounds)>> _timedStatBuffs = new(); // 多回合攻防增益（狂暴/王之力/岿然不动）
     private readonly HashSet<long> _madnessNextAttack = new(); // 20020 丧心病狂
-    private long _bombHolderPlayerId; // 20021 传递炸弹持有者
     private readonly Dictionary<int, List<(long BuffUid, int SummonId, long OwnerId)>> _landTraps = new(); // 棋盘陷阱/路障 (2001/2002/2005/2100)
     private List<int> _currentRelicOffers = new(); // 当前筹码三选一候选列表
 
@@ -131,7 +130,8 @@ public sealed partial class GameRoom
     {
         if (player?.Hero == null) return 0;
         int overload = _mollyOverloadActive.Contains(player.Id) ? 3 : 0;
-        return _turnMoveBonus.GetValueOrDefault(player.Id)
+        return _turnMoveBonus.GetValueOrDefault(player.Id) + SingleMoveBonus(player)
+            + (HasStatus(player, 6015702) ? 2 : 0)
             + _padmanRolls.GetValueOrDefault(player.Id).Move
             + overload
             + GetRelicMoveBonus(player)
@@ -425,6 +425,7 @@ public sealed partial class GameRoom
         _libPendingDeathProgressDelta = 0;
         _platformAttempt = -1;
         _reportsPlayed = 0;
+        ResetTermState();
         ResetMonsterRules();
         _waterSuppressed.Clear();
         _triggeredProgressEvents.Clear();
@@ -878,8 +879,10 @@ public sealed partial class GameRoom
         {
             hero.MaxHp += 2*_mindLost;
             hero.Hp=hero.MaxHp;
-            if (_mindLost>=3) { hero.Attack++; hero.Defense++; }
+            hero.Attack += AnalysisStats(_mindLost);
+            hero.Defense += AnalysisStats(_mindLost);
         }
+        InitializeMonsterStatuses(hero);
         hero.FrontNodeIds.AddRange(scripted.Where(fronts.Contains));
         if (hero.FrontNodeIds.Count == 0 && fronts.Length > 0)
             hero.FrontNodeIds.Add(fronts[Random.Shared.Next(fronts.Length)]);
@@ -1060,13 +1063,16 @@ public sealed partial class GameRoom
 
         Console.WriteLine($"[PVE] 怪物被击杀: {monster.Nick}(Cfg={cfgId}, Boss={isBoss})，击杀者={killer?.Nick}");
 
-        if ((isBoss || IsWaterTrial && cfgId is 1014 or 1055) && !IsLibrary82016Room)
+        if (Room.MapId == 82015 && !Room.SkipStory && cfgId is 1048 or 1049 or 1053)
+            await FreeGardenAllyAsync();
+        else if ((isBoss || IsWaterTrial && cfgId is 1014 or 1055) && !IsLibrary82016Room)
         {
             _bossDefeated = true;
         }
 
         // 0. 角色 PVE 击倒怪物专属被动与突破结算（Z3000 109 / 蓝海晴 114）
         var killPassiveEffects = new List<HeroAttrEffect>();
+        await ResolveTermDefeatAsync(killer, monster, killPassiveEffects);
         // Also handle direct skill deaths that skip the battle payout.
         MonsterDrops(killer, monster, killPassiveEffects);
         FestivalDefeat(killer, monster, killPassiveEffects);
@@ -1255,6 +1261,7 @@ public sealed partial class GameRoom
                     if (Room.MapId == 82014 && monster.Hero.HeroId == 1033)
                         await ReviveCreationAsync(monster);
                     await StartMapMonsterAsync(monster);
+                    if (monster.Hero.Hp > 0 && monster.Hero.HeroId == 1061) await RefereeSkillsAsync(monster);
                     if (monster.Hero.Hp>0) await TryCastMonsterActiveSkillLockedAsync(monster);
                     if (await TryMonsterChallengeAsync()) { _resumeMonsterMove=true; return; }
                 }
@@ -1290,7 +1297,7 @@ public sealed partial class GameRoom
             int baseSteps = fixedPlatformMove ? 3 : Random.Shared.Next(1, 11);
             await ConsumeAbyssSlowAsync(monster);
             int moveMod = _turnMoveBonus.Remove(monster.Id, out int modVal) ? modVal : 0;
-            if (_lowPhoenix.Contains(monster.Id) || _swiftUntil.GetValueOrDefault(monster.Id,-1)>=Room.Round) moveMod+=2;
+            moveMod += MonsterSpeed(monster);
             if (HasMonsterPassive(monster,100112) && !alivePlayers.Any(p=>Distance(monster,p)<=6)) moveMod+=3;
             int steps = (monster.Hero.HeroId == 1008 || fixedPlatformMove)
                 ? 3
@@ -1362,6 +1369,7 @@ public sealed partial class GameRoom
         // 分支投票完成后会重新进入此方法，再依次发放已排队的任务筹码。
         if (await OfferBranchVoteAsync()) return;
         if (await OfferRoundMissionRewardsLockedAsync()) return;
+        if (await OfferDragonRewardAsync()) return;
         await TickRoundEventsLockedAsync();
         if (Room.State != Room.Types.State.Running) return;
         if (Room.Round >= 50)
@@ -2605,7 +2613,7 @@ public sealed partial class GameRoom
             if (IsHero307Or308ManagedTurnEndBuff(b.BuffId) || b.BuffId == Lib82016BuffInspire || IsRoundEventBuff(b.BuffId) || b.BuffId is 3020801 or 1240202) continue;
             // DecayCangliDrinkBuffsLocked owns each drink's timer and attack rollback.
             if (b.BuffId is 1301205 or 1301207) continue;
-            if (b.BuffId == 10711103) continue;
+            if (b.BuffId is 2002501 or 10711103 or 3000201 or 2100901 or 2000701 or 10640101 or 10430101 or 8000001) continue;
             if (b.KeepRound > 0 && b.KeepRound < 50)
             {
                 b.KeepRound--;
@@ -2613,6 +2621,8 @@ public sealed partial class GameRoom
                 {
                     expired.Add(b);
                 }
+                else if (b.Source?.S == buff_source.Types.source.Card)
+                    PublishStatus(player, b, false, effects);
             }
         }
         foreach (var b in expired)
@@ -2684,16 +2694,19 @@ public sealed partial class GameRoom
         }
 
         // 5. 结算 20006 以毒攻毒：回合开始恢复 3 点生命，持续 2 回合
-        if (_poisonHealHot.TryGetValue(player.Id, out var hot) && hero.Hp > 0)
+        foreach (var hot in _poisonHealHot.Where(x => x.Target == player.Id).ToArray())
         {
+            _poisonHealHot.Remove(hot);
+            if (hero.Hp <= 0) continue;
             HealWithOverflowLocked(player, hot.HealPerTurn, effects);
-            if (hot.RemainingRounds <= 1) _poisonHealHot.Remove(player.Id);
-            else _poisonHealHot[player.Id] = (hot.RemainingRounds - 1, hot.HealPerTurn);
+            if (hot.RemainingRounds > 1) _poisonHealHot.Add((player.Id, hot.RemainingRounds - 1, hot.HealPerTurn));
         }
 
         // 6. 结算 20019 过期便当：回合开始扣 2 血持续 2 回合，结束时在当前格放 2005 陷阱（扣 3 血）
-        if (_expiredBentoDot.TryGetValue(player.Id, out var dot) && hero.Hp > 0)
+        foreach (var dot in _expiredBentoDot.Where(x => x.Target == player.Id).ToArray())
         {
+            _expiredBentoDot.Remove(dot);
+            if (hero.Hp <= 0) continue;
             int actualDotDmg = ApplyDirectDamageModsLocked(player, dot.DmgPerTurn, effects);
             if (actualDotDmg > 0)
             {
@@ -2709,50 +2722,21 @@ public sealed partial class GameRoom
             }
             if (dot.RemainingRounds <= 1)
             {
-                _expiredBentoDot.Remove(player.Id);
                 await PlaceLandTrapLockedAsync(hero.NodeId, 2005, dot.OwnerId);
             }
             else
             {
-                _expiredBentoDot[player.Id] = (dot.RemainingRounds - 1, dot.DmgPerTurn, dot.OwnerId);
+                _expiredBentoDot.Add((player.Id, dot.RemainingRounds - 1, dot.DmgPerTurn, dot.OwnerId));
             }
         }
 
-        // 7. 结算 20021 传递炸弹：Bot 回合开始自动判定（人类玩家由 StartCurrentPlayerTurnAsync 弹出 5059 亲自投骰）
-        if (_bombHolderPlayerId == player.Id && hero.Hp > 0 && player.IsBot)
+        // Each bomb rolls independently. Human and bot decisions share the same resolution.
+        while (hero.Hp > 0 && player.IsBot && HasBomb(player))
         {
-            int roll = Random.Shared.Next(1, 7);
-            bool exploded = roll == 1;
+            int roll = Random.Shared.Next(1,7);
             await _sink.SendPushAsync(CmdIds.BombThrowDiceS2C, new BombThrowDiceS2C
-            {
-                PlayerId = player.Id,
-                Point = roll,
-                IsNext = !exploded
-            });
-            if (exploded)
-            {
-                _bombHolderPlayerId = 0;
-                int bombDmg = ApplyDirectDamageModsLocked(player, hero.Hp, effects);
-                if (bombDmg > 0)
-                {
-                    int oriHp = hero.Hp;
-                    hero.Hp = Math.Max(0, oriHp - bombDmg);
-                    effects.Add(new HeroAttrEffect
-                    {
-                        PlayerId = player.Id,
-                        Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = hero.Hp - oriHp, OriHp = oriHp, CurrHp = hero.Hp, RealChangeHp = hero.Hp - oriHp, RealHp = hero.Hp, MaxHp = hero.MaxHp }
-                    });
-                    if (hero.Hp == 0) HandleHeroKilledLocked(null, player, effects);
-                    else if (hero.Hp < oriHp) TryTriggerDamagedPassiveLocked(player, effects);
-                }
-                Console.WriteLine($"[Card/20021] {player.Nick} 炸弹掷出 1 点引爆！(实际伤害={bombDmg})");
-            }
-            else
-            {
-                var nextHolder = FindNextAlivePlayer(player.Id);
-                _bombHolderPlayerId = nextHolder?.Id ?? 0;
-                Console.WriteLine($"[Card/20021] {player.Nick} 炸弹掷出 {roll} 点，传递给 {nextHolder?.Nick ?? "无"}");
-            }
+                { PlayerId = player.Id, Point = roll, IsNext = roll != 1 });
+            ResolveBomb(player,roll,effects);
         }
 
         // 8. 递减 20007 灵魂链接轮数（当链接首方回到自己回合时计数 -1）
@@ -2760,8 +2744,12 @@ public sealed partial class GameRoom
         {
             if (_soulLinks[i].A == player.Id)
             {
-                if (_soulLinks[i].RemainingRounds <= 1) _soulLinks.RemoveAt(i);
-                else _soulLinks[i] = (_soulLinks[i].A, _soulLinks[i].B, _soulLinks[i].RemainingRounds - 1);
+                var link = _soulLinks[i];
+                link.RemainingRounds--;
+                TickLinkEnd(link.A, link.Left, link.RemainingRounds, effects);
+                TickLinkEnd(link.B, link.Right, link.RemainingRounds, effects);
+                if (link.RemainingRounds <= 0) _soulLinks.RemoveAt(i);
+                else _soulLinks[i] = link;
             }
         }
 
@@ -2819,7 +2807,7 @@ public sealed partial class GameRoom
             buffArr = new BuffArray();
             Room.LandBuffs[nodeId] = buffArr;
         }
-        if (summonId is 2300 or 2400)
+        if (summonId is 2300 or 2400 or (>= 2007 and <= 2011))
         {
             var wave = new Buff { UniqueId=uid, BuffIndex=++_landBuffIndexCounter, NodeId=nodeId,
                 BuffId=summonId*100+1, Progress=1, Source=new buff_source { S=buff_source.Types.source.Summon,Id=summonId } };
@@ -3138,7 +3126,6 @@ public sealed partial class GameRoom
         _soulLinks.Clear();
         _timedStatBuffs.Clear();
         _madnessNextAttack.Clear();
-        _bombHolderPlayerId = 0;
         _landTraps.Clear();
         _currentRelicOffers.Clear();
         _misakiSwordQiStacks.Clear();
@@ -3187,6 +3174,7 @@ public sealed partial class GameRoom
             FinishHeroAction(actor, effects);
         }
         bool hadMoveBonus = _turnMoveBonus.Remove(playerId);
+        RemoveBuffByIdLocked(actor,2002501,effects);
         // 注意：_turnDoubleDice（21003 加急加快 / 30002 疾走）为「下一次移动生效一次」，仅在真正掷出双骰时消耗，不在回合结束时误清
         _turnFixedDice.Remove(playerId);
         _turnCardUsedCount.Remove(playerId);
@@ -3399,7 +3387,7 @@ public sealed partial class GameRoom
                     break;
 
                 case 30002: // 疾走：所有角色下一次移动投 2 个骰子
-                    foreach (var p in alivePlayers) _turnDoubleDice[p.Id] = true;
+                    foreach (var p in alivePlayers) SetDoubleDice(p, true, effects);
                     break;
 
                 case 30003: // 慷慨解囊：星币最多的角色失去 5 星币
@@ -3614,7 +3602,7 @@ public sealed partial class GameRoom
 
         // Bot 踩中疾行格：自动广播 MoveAgainS2C 并延时前进（包含本回合/持续移速加成）
         int dice = RollMovementDie();
-        int moveBonus = GetEffectiveMoveBonusLocked(player);
+        int moveBonus = await ConsumeMoveBonusAsync(player);
         int movePt = Math.Max(1, dice + moveBonus);
         player.Hero.MovePoint = movePt;
         _currentMoveRemaining = movePt;
@@ -3654,7 +3642,7 @@ public sealed partial class GameRoom
             _pending = null;
             playerRef = player;
             int dice = (_sink is not OfflineServer.Net.HostedRoom && req.DevPoint >= 1 && req.DevPoint <= 6) ? req.DevPoint : RollMovementDie();
-            int moveBonus = GetEffectiveMoveBonusLocked(player);
+            int moveBonus = await ConsumeMoveBonusAsync(player);
             int movePt = Math.Max(1, dice + moveBonus);
             player.Hero.MovePoint = movePt;
             _currentMoveRemaining = movePt;

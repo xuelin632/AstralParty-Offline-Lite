@@ -41,6 +41,7 @@ public sealed partial class GameRoom
     private void ClearShell(Player m,List<HeroAttrEffect> fx)
     {
         if (_shells.Remove(m.Id)) AdjustHeroStats(m,0,-9,fx);
+        RemoveBuffByIdLocked(m, 10170101, fx);
     }
 
     private void Courage(Player m, int amount,List<HeroAttrEffect> fx)
@@ -127,8 +128,12 @@ public sealed partial class GameRoom
         int old=_mindLost;
         _mindLost+=count;
         foreach(var boss in LivingMonsters(1065)) PutHeroStatus(boss,10651101,106511,_mindLost,0,fx);
-        if(old<3 && _mindLost>=3)
-            foreach(var x in LivingMonsters(1065,1066)) AdjustHeroStats(x,1,1,fx);
+        int gain = AnalysisStats(_mindLost) - AnalysisStats(old);
+        foreach (var x in LivingMonsters(1065, 1066))
+        {
+            if (gain > 0) AdjustHeroStats(x, gain, gain, fx);
+            if (old < 9 && _mindLost >= 9) SyncMonsterSpeed(x, fx);
+        }
     }
 
     private void ChallengeMonster(Player attacker,Player defender,bool counter,List<HeroAttrEffect> fx)
