@@ -157,7 +157,7 @@ public sealed partial class GameRoom
         if (player?.Hero == null || IsMonsterActor(player)) return;
         var hero = player.Hero;
         var effects = new List<HeroAttrEffect>();
-        bool refresh = false;
+        bool refresh = Room.MapId == 82017 && RemoveBuffByIdLocked(player, 8000101, effects);
         foreach (int id in new[] { 1090101, 1281102, 1290101, 3051203, 3051302, 5008802 })
             refresh |= RemoveBuffByIdLocked(player, id, effects);
         if (refresh) AppendAddMoveSyncEffectLocked(player, effects);
@@ -1370,6 +1370,7 @@ public sealed partial class GameRoom
         if (await OfferBranchVoteAsync()) return;
         if (await OfferRoundMissionRewardsLockedAsync()) return;
         if (await OfferDragonRewardAsync()) return;
+        if (Room.MapId == 82017) await EndForestGuardAsync();
         await TickRoundEventsLockedAsync();
         if (Room.State != Room.Types.State.Running) return;
         if (Room.Round >= 50)
@@ -3107,6 +3108,7 @@ public sealed partial class GameRoom
         _turnDoubleDice.Clear();
         _lukaDice.Clear();
         _lukaForceDir.Clear();
+        _supportFreeRoll.Clear();
         _turnFixedDice.Clear();
         _turnTempAtk.Clear();
         _turnTempDef.Clear();
@@ -3181,6 +3183,7 @@ public sealed partial class GameRoom
         _turnUnstoppable.Remove(playerId);
         _lukaDice.Remove(playerId);
         _lukaForceDir.Remove(playerId);
+        _supportFreeRoll.Remove(playerId);
         _turnExtraEvent.Remove(playerId);
         _hero119CdReducedThisTurn.Remove(playerId);
 

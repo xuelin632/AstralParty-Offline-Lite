@@ -170,11 +170,15 @@ public sealed partial class GameRoom
     private void ResolveLinkContact(Player mover, List<HeroAttrEffect> effects)
     {
         if (mover?.Hero?.Hp is not > 0 || Layers(mover, 10470101) == 0) return;
-        var partner = Room.Players.FirstOrDefault(p => p.Id != mover.Id && p.Hero?.Hp > 0 &&
-            p.Hero.NodeId == mover.Hero.NodeId && Layers(p, 10470101) > 0);
-        if (partner == null) return;
-        foreach (var p in new[] { mover, partner })
-            if (RemoveBuffByIdLocked(p, 10470101, effects)) HealWithOverflowLocked(p, 2, effects);
+        // 解除前先收集完整名单。移动者的连理被移除后，同格的其他人也应结算。
+        var others = Room.Players.Where(p => p.Id != mover.Id && p.Hero?.Hp > 0 &&
+            p.Hero.TeamId == mover.Hero.TeamId && p.Hero.NodeId == mover.Hero.NodeId &&
+            Layers(p, 10470101) > 0).OrderBy(p => p.Slot).ToArray();
+        if (others.Length == 0) return;
+        var cleared = new List<Player>();
+        foreach (var p in others.Prepend(mover))
+            if (RemoveBuffByIdLocked(p, 10470101, effects)) cleared.Add(p);
+        foreach (var p in cleared) HealWithOverflowLocked(p, 2, effects);
     }
 
     private async Task BurstCrimsonSpiritAsync(Player monster)

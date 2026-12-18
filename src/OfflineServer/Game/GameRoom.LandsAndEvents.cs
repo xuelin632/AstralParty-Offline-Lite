@@ -191,6 +191,8 @@ public sealed partial class GameRoom
     private async Task ResolveStopOrContinueLandingLockedAsync(Player player, MapNodeData node)
     {
         var lt = (LandType)node.LandType;
+        if (Room.MapId == 82017 && lt == LandType.FillingStation)
+            await ForestLandingAsync(player);
         if (lt == LandType.Gift && Room.MapType == 7)
         {
             await ResolveAsymmetricalGiftLandLockedAsync(player, node);
@@ -421,12 +423,22 @@ public sealed partial class GameRoom
     private async Task ExecutePursuitToTargetLockedAsync(Player player, Player target, long upSn, bool isMonsterPursuit)
     {
         int destNodeId = target.Hero.NodeId;
-        var destNode = _board.GetNode(destNodeId);
-        var (fronts, back) = destNode != null ? _board.GetInitialDirection(destNode) : (new List<int>(), -1);
-        player.Hero.NodeId = destNodeId;
-        player.Hero.BackNodeId = back;
-        player.Hero.FrontNodeIds.Clear();
-        player.Hero.FrontNodeIds.AddRange(fronts);
+        List<int> fronts;
+        int back;
+        if (isMonsterPursuit && IsPveRoom)
+        {
+            fronts = FollowCoopActor(player, target, null, support: false);
+            back = -1;
+        }
+        else
+        {
+            var destNode = _board.GetNode(destNodeId);
+            (fronts, back) = destNode != null ? _board.GetInitialDirection(destNode) : (new List<int>(), -1);
+            player.Hero.NodeId = destNodeId;
+            player.Hero.BackNodeId = back;
+            player.Hero.FrontNodeIds.Clear();
+            player.Hero.FrontNodeIds.AddRange(fronts);
+        }
 
         if (isMonsterPursuit)
         {
@@ -456,6 +468,15 @@ public sealed partial class GameRoom
         }
 
         Console.WriteLine($"[Land/Pursuit] {player.Nick} 传送追击 {target.Nick} @ 格子 {destNodeId}");
+
+        // 突击门没有普通 Place 事件，单独在接战前处理连理接触。
+        if (isMonsterPursuit && IsPveRoom && Layers(player, 10470101) > 0)
+        {
+            var contact = new List<HeroAttrEffect>();
+            ResolveLinkContact(player, contact);
+            if (contact.Count > 0)
+                await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Skill, 104701, contact);
+        }
 
         // PvE gates use the same encounter prompt as walking. The destination land does not trigger.
         _skipLandingAfterBattle = true;

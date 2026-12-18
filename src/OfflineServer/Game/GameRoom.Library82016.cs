@@ -2495,17 +2495,15 @@ public sealed partial class GameRoom
 
             case Lib82016CardAssaultChallenge: // 21034 突击挑战：瞬移至 6 格内指定怪物所在格并发起突击战斗
             {
-                Player mon = (targetPlayer?.Hero != null && IsMonsterActor(targetPlayer) && targetPlayer.Hero.Hp > 0
-                              && _board.GetDistance(hero.NodeId, targetPlayer.Hero.NodeId) <= 6)
-                    ? targetPlayer
-                    : Room.Monsters
-                        .Where(m => m.Hero != null && m.Hero.Hp > 0 && _board.GetDistance(hero.NodeId, m.Hero.NodeId) <= 6)
-                        .OrderBy(m => _board.GetDistance(hero.NodeId, m.Hero.NodeId))
-                        .FirstOrDefault();
+                // Never spend a targeted card on an unrelated monster.
+                var mon = targetPlayer?.Hero?.Hp > 0 && IsMonsterActor(targetPlayer) &&
+                    _board.GetDistance(hero.NodeId, targetPlayer.Hero.NodeId) <= TransportRange(caster, Lib82016CardAssaultChallenge)
+                    ? targetPlayer : null;
 
                 if (mon != null)
                 {
-                    teleportActorToNode(caster, mon.Hero.NodeId);
+                    if (IsPveRoom) FollowCoopActor(caster, mon, effects, support: false);
+                    else teleportActorToNode(caster, mon.Hero.NodeId);
                     startQuickFight = true;
                     quickFightMonster = mon;
                     _libAssaultChallengeReturnToTurnPrompt = !caster.IsBot;
@@ -2513,7 +2511,7 @@ public sealed partial class GameRoom
                 }
                 else
                 {
-                    Console.WriteLine($"[Card/21034] {caster.Nick} 使用【突击挑战】，但 6 格内无存活怪物");
+                    Console.WriteLine($"[Card/21034] {caster.Nick} 使用【突击挑战】，但目标已失效");
                 }
                 return true;
             }

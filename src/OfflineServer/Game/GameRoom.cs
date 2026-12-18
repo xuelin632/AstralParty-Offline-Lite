@@ -1075,6 +1075,8 @@ public sealed partial class GameRoom
         var effects = new List<HeroAttrEffect>();
         // 同时拦截跳过普通出牌提示的内部调用，禁止打出持有生效牌
         if (IsHeldOnlyCard(req.CardId)) return false;
+        if (IsPveRoom && (req.CardId is 21008 or 21020 or 21034) && !ValidCoopTransport(caster, req))
+            return false;
         // Validate again before payment, including replays and delayed card continuations.
         if (Room.MapId == 82017 && req.CardId is >= 21026 and <= 21031 &&
             !ValidateSpecialCardTarget(caster, req)) return false;
@@ -1426,7 +1428,8 @@ public sealed partial class GameRoom
                 if (portals.Count > 0)
                 {
                     var dest = portals[Random.Shared.Next(portals.Count)];
-                    TeleportActorToNode(caster, dest.Id);
+                    if (IsPveRoom) TransportByHeading(caster, dest.Id, effects);
+                    else TeleportActorToNode(caster, dest.Id);
                 }
                 break;
             }
@@ -1505,7 +1508,8 @@ public sealed partial class GameRoom
             case 21008: // 支援：指定一个其他角色，传送到目标当前的位置
                 if (targetPlayer.Id != caster.Id && th != null)
                 {
-                    TeleportActorToNode(caster, th.NodeId);
+                    if (IsPveRoom) FollowCoopActor(caster, targetPlayer, effects, support: true);
+                    else TeleportActorToNode(caster, th.NodeId);
                     Console.WriteLine($"[Card/21008] {caster.Nick} 支援传送至 {targetPlayer.Nick} 所在格子 {th.NodeId}");
                 }
                 break;
@@ -1754,7 +1758,7 @@ public sealed partial class GameRoom
             var rolls = new List<int>();
             bool isControlled = false;
             bool usedDoubleDice = false;
-            bool forceDir = _lukaForceDir.Remove(playerId);
+            bool forceDir = ConsumeFreeRoll(player);
             bool charging = _charges.TryGetValue(playerId, out var charge);
             if (charging)
             {
@@ -3082,6 +3086,16 @@ public sealed partial class GameRoom
             else
                 await _sink.SendPushAsync(CmdIds.BattleThrowDiceS2C, s2c);
 
+            // 多刺在攻击骰落定后生效，初始防御只对这一击归零，不改角色本身的防御。
+            if (HasStatus(curAtk, 8000501))
+            {
+                _battle.Proto.Defender.InitDef = 0;
+                var spent = new List<HeroAttrEffect>();
+                RemoveBuffByIdLocked(curAtk, 8000501, spent);
+                await _sink.SendPushAsync(CmdIds.BattleS2C, new BattleS2C { Battle = _battle.Proto.Clone() });
+                await PushHeroAttrsLockedAsync(curAtk.Id, CauseOrigin.Types.source.Building, 30005, spent);
+            }
+
             Console.WriteLine($"[Fight] {curAtk.Nick} 攻击骰={dice} + ATK({atkRole.InitAtk}) + 卡牌({_battle.AttackerCardBonusTotal}) = {totalAtk}");
 
             defenderId = curDef.Id;
@@ -3163,7 +3177,7 @@ public sealed partial class GameRoom
                 // 防御判定：Point = 纯骰子点数，Def = 骰点 + 初始防御力 + 防御战斗牌加成，至少承受 1 点伤害
                 // 派德曼(105) 突破 10501：攻击骰出 6 时无视对方防御力
                 bool padmanIgnoreDef = !IsMonsterActor(curAtk) && curAtk.Hero.HeroId == 105 && HasHeroBreak(curAtk, 10501) && atkRole.Point == 6;
-                int defense = HasStatus(curAtk, 8000501) ? 0 : defRole.InitDef;
+                int defense = defRole.InitDef;
                 int totalDef = padmanIgnoreDef ? 0 : Math.Max(0, dice + defense + _battle.DefenderCardBonusTotal);
                 defRole.Point = dice;
                 defRole.Def = totalDef;
@@ -3172,7 +3186,6 @@ public sealed partial class GameRoom
 
             // 叠加新筹码/308勇气全来源增伤、蓝海晴易伤 (+1)、修女铁处女全免伤/命运减伤/鼠鼠护盾、潘大猛 PVP 易伤以及全量守方筹码减伤/安全气囊免死 (50086)
             var extraDefEffects = new List<HeroAttrEffect>();
-            RemoveBuffByIdLocked(curAtk, 8000501, extraDefEffects);
             if (damage > 0)
             {
                 damage += GetNewRelicAllDamageBonusLocked(curAtk, curDef, recordUsage: true);
@@ -3559,7 +3572,8 @@ public sealed partial class GameRoom
 
         // 落脚效果与投骰累计分开，避免分段移动重复计数。
         var moveRelicEffects = new List<HeroAttrEffect>();
-        await ForestLandingAsync(player);
+        // Both voluntary and final-step station stops settle in ResolveStopOrContinueLandingLockedAsync.
+        if (lt != LandType.FillingStation) await ForestLandingAsync(player);
         OnChipLandingLocked(player, lt, moveRelicEffects);
         ResolveAlleyFog18(player, moveRelicEffects);
         if (moveRelicEffects.Count > 0)
@@ -3689,22 +3703,14 @@ public sealed partial class GameRoom
             case LandType.Jump:
             {
                 int targetPortal = _board.GetOtherPortal(node.Id);
-                if (targetPortal != node.Id)
+                if (targetPortal != node.Id && _board.GetNode(targetPortal) is { } dest)
                 {
-                    hero.NodeId = targetPortal;
-                    var tNode = _board.GetNode(targetPortal);
-                    var nexts = tNode?.NeighborLandIds ?? new List<int>();
-                    hero.BackNodeId = -1;
-                    hero.FrontNodeIds.Clear();
-                    hero.FrontNodeIds.AddRange(nexts);
-                    await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Land, node.Id, new[]
-                    {
-                        new HeroAttrEffect
-                        {
-                            PlayerId = player.Id,
-                            Place = new HeroPlaceChangeS2C { PlayerId = player.Id, Place = BuildHeroPlace(hero) }
-                        }
-                    });
+                    bool portal = IsPveRoom && lt == LandType.Portal;
+                    var effects = new List<HeroAttrEffect>();
+                    if (portal) TransportByHeading(player, targetPortal, effects);
+                    else SyncSkillPlace(player, dest.Id, -1, dest.NeighborLandIds, effects);
+                    await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Land,
+                        portal ? targetPortal : node.Id, effects);
                 }
                 await EndCurrentTurnLockedAsync();
                 break;
@@ -4242,7 +4248,7 @@ public sealed partial class GameRoom
 
             var rolls = new List<int>();
             await BotEncourageAsync(bot);
-            bool forceDir = _lukaForceDir.Remove(bot.Id);
+            bool forceDir = ConsumeFreeRoll(bot);
             bool charging = _charges.TryGetValue(bot.Id, out var charge);
             bool controlled = _turnFixedDice.Remove(bot.Id, out int fixedPoint) || charging;
             bool usedDouble = !controlled && ((_turnDoubleDice.Remove(bot.Id, out bool dbl) && dbl) || _lukaDice.Contains(bot.Id));
@@ -4744,7 +4750,9 @@ public sealed partial class GameRoom
             ResolveLinkContact(GetPlayer(id), effList);
             if (placed?.Hero != null && (!IsPveRoom || IsMonsterActor(placed))) EnterAbyss(placed, effList);
         }
-        OnHealingLocked(effList, causeId);
+        // Starfruit increases capacity and current HP together. Only the station itself heals.
+        if (causeId != 30002 || !effList.Any(e => e.BuildingTrigger != null))
+            OnHealingLocked(effList, causeId);
         SyncRelicChanges(effList);
         // 安全兜底：确保所有推送给客户端的 Buff 都带有非空 Source，防止客户端 DestroyBuffEffect 读取 Buff.Source.S 报 NullReferenceException
         foreach (var eff in effList)

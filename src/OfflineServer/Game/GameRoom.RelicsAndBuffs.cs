@@ -343,6 +343,8 @@ public sealed partial class GameRoom
             case 50076: AddAtk(4); AddDef(4); break; // 娱乐终端：攻+4 防+4
             case 50081: // 书签：效果牌伤害 +2
                 SyncCardAttack(player, effects, true);
+                if (!HasStatus(player, 5008101))
+                    PutHeroStatus(player, 5008101, 50081, 0, 0, effects, buff_source.Types.source.Relic);
                 break;
             case 50083: // 循环往复：+3 次筹码免费刷新，3 回合后送 1 筹码
                 hero.ReRollNum += 3;

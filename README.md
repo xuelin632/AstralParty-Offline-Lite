@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.18-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.18-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.19-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.19-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -39,6 +39,20 @@
 </details>
 
 ---
+
+## 1.1.19-lan.1 · 合作传送、森秋与书签修复
+
+特别感谢 **[@YouBaoWW](https://github.com/YouBaoWW)** 在 [Issue #8](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/8) 提供传送补丁和 194 条匿名位移记录，也感谢他提供森秋幻境、小町与书签的补丁和回归用例。
+
+- 支援落地先显示队友的朝向，下一骰由施放者自由选向。怪物突击门与突击挑战按目标朝向处理双出口，三岔口开放全部方向。
+- 修正传送门落地消息和出口方向，补入龙宫两条实录路径。铜盏仙鹤送回出生点时按座位校验落点。
+- 支援不能选怪物。彩羽和突击挑战会在扣牌前检查射程，越界不扣牌、不额外消耗凤凰护盾，也不会擅自换怪。探天卫星按射程 +3 处理。
+- 园林中庭多名带连理的队友同格时按人解除、回血。森秋幻境修正杨桃两种停留方式、疾行菇指定骰、仙人球破防显示，避免同轮重复发放招财树收益或圣剑伤害。
+- 保留小町突破与书签的合计加成，补齐书签隐藏状态，重复获得时不再重复发送相同的牌面加成。
+
+部分斜向出口、仙鹤回城朝向和多人连理仍缺少完整官服实录。欢迎反馈地图、轮次、进入方向和落点。
+
+下载 win-x64.zip 并解压到新目录。联机双方都需要更新到 1.1.19，使用 Lan.cmd。单机使用 Play.cmd。免编译包读取本机 Steam 国服资源，不含游戏美术和存档。
 
 ## 1.1.18-lan.1 · 状态同步与地图机制修复
 

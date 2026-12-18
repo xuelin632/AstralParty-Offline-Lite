@@ -9,8 +9,12 @@ public sealed partial class GameRoom
     private static bool HasStatus(Player p, int id) =>
         p?.Hero?.Buffs.Values.Any(b => b.BuffId == id) == true;
 
+    private int _forestSupplyRound = -1;
+    private int _lastSwordPulse = -1;
+
     private void InitializeForest()
     {
+        _forestSupplyRound = _lastSwordPulse = -1;
         Room.BuildingGuids.Clear();
         Room.Buildings.Clear();
         Room.SwordMissions.Clear();
@@ -63,9 +67,12 @@ public sealed partial class GameRoom
                 break;
             case 30002:
                 var h = p.Hero;
+                int before = h.Hp;
                 h.MaxHp++;
+                h.Hp++;
                 fx.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C
-                    { PlayerId = p.Id, OriHp = h.Hp, CurrHp = h.Hp, RealHp = h.Hp, MaxHp = h.MaxHp } });
+                    { PlayerId = p.Id, OriHp = before, CurrHp = h.Hp, RealHp = h.Hp, MaxHp = h.MaxHp,
+                      ChangeHp = 1, RealChangeHp = 1 } });
                 break;
             case 30005:
                 AddCounterStacksLocked(p, 1, fx);
@@ -77,13 +84,21 @@ public sealed partial class GameRoom
         await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Building, build, fx);
     }
 
-    private async Task ForestRoundAsync()
+    private async Task EndForestGuardAsync()
     {
-        if (Room.MapId != 82017) return;
-        var live = Room.Players.Where(p => p.Hero?.Hp > 0).ToList();
         var fx = new List<HeroAttrEffect>();
         foreach (var p in Room.Players)
             if (RemoveBuffByIdLocked(p, 8000001, fx)) AdjustHeroStats(p, -2, 0, fx);
+        if (fx.Count > 0) await PushHeroAttrsLockedAsync(fx[0].PlayerId, CauseOrigin.Types.source.Building, 30000, fx);
+    }
+
+    private async Task ForestRoundAsync()
+    {
+        if (Room.MapId != 82017 || !IsPveRoom || _forestSupplyRound == Room.Round) return;
+        _forestSupplyRound = Room.Round;
+        await EndForestGuardAsync();
+        var live = Room.Players.Where(p => p.Hero?.Hp > 0).OrderBy(p => p.Slot).ToList();
+        var fx = new List<HeroAttrEffect>();
         var guard = live.MinBy(p => p.Hero.Hp);
         if (guard != null && Room.SwordMissions.Any(m => m.SwordMissionId == 1001 && m.State == SwordMission.Types.State.Complete))
         {
@@ -112,13 +127,16 @@ public sealed partial class GameRoom
 
     private async Task SwordHeroEndAsync(Player p)
     {
-        if (Room.MapId != 82017 || p.Hero?.Hp is not > 0 || !HasStatus(p, 8000002)) return;
+        if (Room.MapId != 82017 || p.Hero?.Hp is not > 0 || _lastSwordPulse == Room.Round) return;
+        var sword = p.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 8000002);
+        if (sword == null) return;
+        _lastSwordPulse = Room.Round;
         int amount = PlantCount();
         var fx = new List<HeroAttrEffect>();
         var killed = new List<Player>();
         foreach (var m in LivingMonsters().Where(m => Distance(p, m) is >= 0 and <= 4).ToArray())
-            ApplyHero307SkillDamageHitLocked(p, m, amount, 0, fx, killed);
-        if (fx.Count > 0) await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.Building, 30000, fx);
+            DealChipHit(p, m, amount, fx, killed);
+        if (fx.Count > 0) await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.HeroBuff, sword.UniqueId, fx);
         foreach (var m in killed.Distinct()) await OnMonsterKilledInPveLockedAsync(p, m);
     }
 }

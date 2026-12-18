@@ -226,7 +226,7 @@ public sealed partial class GameRoom
                 foreach(var x in Near(3).ToList())
                 {
                     hit(x,2);
-                    if (x.Hero.Hp>0) SendHome(x,fx);
+                    if (x.Hero.Hp>0) CraneReturnHome(x,fx);
                 }
                 break;
             case 104601:

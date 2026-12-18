@@ -20,6 +20,28 @@ internal static partial class Program
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("Forest20 mushroom immediate reroll", () => ForestMushroom20(false)),
+            ("Forest20 mushroom bot reroll", () => ForestMushroom20(true)),
+            ("Forest20 mushroom fixed die", ForestFixed20),
+            ("Forest20 starfruit final step", () => ForestStarfruit20(false)),
+            ("Forest20 starfruit optional stop", () => ForestStarfruit20(true)),
+            ("Forest20 passing without stopping", ForestPass20),
+            ("Forest20 peach and dandelion", ForestCross20),
+            ("Forest20 tree income", ForestTrees20),
+            ("Forest20 cactus normal attack", () => ForestCactus20(false)),
+            ("Forest20 cactus counterattack", () => ForestCactus20(true)),
+            ("Forest20 guard threshold and handoff", ForestGuard20),
+            ("Forest20 tenth plant and sword pulse", ForestHero20),
+            ("Forest20 sword kill credit", ForestKill20),
+            ("Forest20 fallen owner", ForestKnockout20),
+            ("Forest20 map isolation", ForestIsolation20),
+            ("Card20 first copy then bookmark", () => CardSeries20(104, 10401, 3)),
+            ("Card20 bookmark before first copy", () => CardSeries20(104, 10401, 0)),
+            ("Card20 three copies without bookmark", () => CardSeries20(104, 10401, -1)),
+            ("Card20 normal Komachi without breakthrough", () => CardSeries20(104, 0, 3)),
+            ("Card20 ordinary bookmark holder", () => CardSeries20(102, 0, 0)),
+            ("Card20 duplicate grant does not stack", CardRepeatGrant20),
+            ("Card20 damage ignores display value", CardDamageSource20),
             ("Buffs: timed cards and next move", StatusCards18),
             ("Buffs: energy, bookmark and Komachi", StatusResources18),
             ("Buffs: water, dragon palace and forest enemies", StatusEnemies18),
@@ -428,7 +450,10 @@ internal static partial class Program
         else if (args.Contains("--panel-only")) tests = PanelTests().ToArray();
         else if (args.Contains("--review-only")) tests = FollowupCases().ToArray();
         else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
-        else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).Concat(IssueFiveCases()).ToArray();
+        else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).Concat(IssueFiveCases())
+            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).ToArray();
+        if (args.Contains("--transport-forest"))
+            tests = tests.Where(t => t.Name.StartsWith("Transport ") || t.Name.StartsWith("Card20 ") || t.Name.StartsWith("Forest20 ")).ToArray();
         if (args.Contains("--pve-report"))
         {
             string[] groups = { "Library crime suspect ", "PvE table ", "PvE order ", "PvE deck ", "PvE relic list " };

@@ -14,6 +14,7 @@ public sealed partial class GameRoom
     private void SyncCardAttack(Player p, List<HeroAttrEffect> fx, bool bookmark = false)
     {
         int total = _komachiEffectDmgBonus.GetValueOrDefault(p.Id) + (bookmark || HasRelic(p, 50081) ? 2 : 0);
+        if (p.Hero.CardAtk == total) return;
         p.Hero.CardAtk = total;
         fx.Add(new HeroAttrEffect { PlayerId = p.Id, CardAtk = new CardAtkChangeS2C { PlayerId = p.Id, Atk = total } });
     }

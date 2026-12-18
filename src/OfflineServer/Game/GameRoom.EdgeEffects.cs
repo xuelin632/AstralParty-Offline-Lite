@@ -179,6 +179,7 @@ public sealed partial class GameRoom
             return CanReceiveCrimeSuspect(p.Hero, GetPlayer(req.TargetIds[0]));
         }
         if (!IsPveRoom) return true;
+        if (req.CardId is 21008 or 21020 or 21034) return ValidCoopTransport(p, req);
         if (req.CardId is 21017 or 21018 or 21019)
         {
             var monster = GetActor(req.TargetIds.FirstOrDefault());
