@@ -738,7 +738,9 @@ internal static partial class Program
         else
         {
             await Cast(f);
-            Require(Cards(p).Contains(20031) && PendingCommand(f.Game) == CmdIds.AbandonCardC2S, "主动书页未入手或未弃牌");
+            Require(Cards(p).Contains(20031) && PendingCommand(f.Game) != CmdIds.AbandonCardC2S, "主动书页应可先出牌");
+            await Call(f.Game, "EndCurrentTurnLockedAsync");
+            Require(PendingCommand(f.Game) == CmdIds.AbandonCardC2S, "行动结束仍超限应弃牌");
         }
     }
 

@@ -203,6 +203,7 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                 {
                     var ch = req.Parse(ChangeRoomC2S.Parser);
                     var room = _room?.ChangeRoom(ch);
+                    if (room == null) { await SendAckAsync(CmdIds.ChangeRoomS2C, upSn, null, 1); break; }
                     await SendAckAsync(CmdIds.ChangeRoomS2C, upSn, new ChangeRoomS2C { Room = room });
                     break;
                 }
@@ -223,6 +224,7 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                 {
                     var sg = req.Parse(StartGameC2S.Parser);
                     var room = _room?.StartGame(sg);
+                    if (room == null) { await SendAckAsync(CmdIds.StartGameS2C, upSn, null, 1); break; }
                     await SendAckAsync(CmdIds.StartGameS2C, upSn, new StartGameS2C { Room = room });
                     _room?.ScheduleBotPreselectAfterOpen();
                     break;

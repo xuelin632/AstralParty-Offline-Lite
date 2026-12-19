@@ -488,6 +488,11 @@ internal static partial class Program
                 var soldier = room.Monsters[0];
                 soldier.Hero.Hp = 0;
                 await Call(g, "OnMonsterKilledInPveLockedAsync", p, soldier);
+                Require(Count(director ? 1019 : 1018) == 0, "Mission boss appeared during movement");
+                int initialGold = p.Hero.Gold, initialCards = p.Hero.Cards.Count;
+                await Call(g, "OfferRoundMissionRewardsLockedAsync");
+                Require(p.Hero.Gold == initialGold + 6 && p.Hero.Cards.Count == initialCards + (director ? 0 : 1),
+                    "Incorrect academy gold or route card");
                 Require(Count(director ? 1019 : 1018) == 1 && room.GameProgress == 1, "Missing mission boss");
                 if (!director) Require(p.Hero.Cards.Any(x => x.CardId == 21010), "Missing safety card");
                 break;

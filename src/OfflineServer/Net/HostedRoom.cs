@@ -89,7 +89,7 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
             {
                 bool quick = first.CmdId == CmdIds.QuickJoinRoomC2S;
                 if (hello.Build != SeatRequest.CurrentBuild || Closed || node.Current != this || State.State != Room.Types.State.Wait || State.Id != hello.RoomId ||
-                    hello.Password != State.Pwd || (quick && State.Pwd.Length != 0) || State.Players.Count >= (State.MapType == 12 ? 3 : 4) ||
+                    hello.Password != State.Pwd || (quick && State.Pwd.Length != 0) || State.Players.Count >= GameRoom.PlayerCapacity(State.MapId) ||
                     hello.Id is < 1000000 or >= 2000000000 || seats.ContainsKey(hello.Id) ||
                     string.IsNullOrWhiteSpace(hello.Nick) || hello.Nick.Length > 48 || hello.Nick.Any(char.IsControl))
                 {
@@ -195,9 +195,9 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
                     return;
                 case CmdIds.ChangeRoomC2S:
                     var change = request.Parse(ChangeRoomC2S.Parser);
-                    if (from != owner || !waiting || (change.Mode == 12 && seats.Count > 3)) { await Reject(); return; }
+                    if (from != owner || !waiting) { await Reject(); return; }
                     var oldRules = (r.MapId, r.MapType, r.MapDifficultyId, r.Difficulty, r.SpeedType);
-                    Game.ChangeRoom(change);
+                    if (Game.ChangeRoom(change) == null) { await Reject(); return; }
                     if (oldRules != (r.MapId, r.MapType, r.MapDifficultyId, r.Difficulty, r.SpeedType))
                         foreach (var guest in r.Players.Where(p => p.Id != owner.Id && !p.IsBot))
                             guest.RoomReady = false;
@@ -212,8 +212,8 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
                     return;
                 case CmdIds.StartGameC2S:
                     if (from != owner || !waiting || r.Players.Any(p => p.Id != owner.Id && !p.RoomReady)) { await Reject(); return; }
+                    if (Game.StartGame(request.Parse(StartGameC2S.Parser)) == null) { await Reject(); return; }
                     Summary = null;
-                    Game.StartGame(request.Parse(StartGameC2S.Parser));
                     r.Pwd = "";
                     await SendAckAsync(cmd+1, sn, new StartGameS2C { Room = r });
                     Game.ScheduleBotPreselectAfterOpen();

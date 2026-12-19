@@ -1143,7 +1143,7 @@ public sealed partial class GameRoom
 
             mm.LastProgressPlayerId = killer?.Id ?? 0;
             bool allDone = mm.Targets.All(t => t.TargetNum <= 0);
-            if (allDone && Room.MapId != 82008)
+            if (allDone && Room.MapId != 82008 && !IsAcademyOpeningMission(mm))
             {
                 mm.MissionState = MapMission.Types.State.Complete;
                 newlyCompleted.Add(mm);
@@ -1154,23 +1154,29 @@ public sealed partial class GameRoom
         // 任务完成通知已在上方发送，奖励与非击杀任务共用同一条路径。
         foreach (var done in newlyCompleted)
         {
-            await GrantCompletedMissionRewardAsync(done, killer?.Id ?? Room.Players[0].Id, notify: false);
-
-            // 激活下一条排队中的地图任务
-            if (_pendingMissionIds.Count > 0)
-            {
-                int nextId = _pendingMissionIds.Dequeue();
-                var nextMission = BuildMapMissionFromConfig(nextId);
-                if (nextMission != null)
-                {
-                    nextMission.MissionState = MapMission.Types.State.Accept;
-                    Room.MapMissions.Add(nextMission);
-                    await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = nextMission });
-                }
-            }
+            await CompleteKillMissionAsync(done, notify: false);
         }
 
         // 注：官方 PVE 顶部进度条按大回合推进（每轮 +1），击杀普通小怪不额外跳转进度条，避免第 2 轮提前刷出后期 Boss。
+    }
+
+    private async Task CompleteKillMissionAsync(MapMission done, bool notify)
+    {
+        await GrantCompletedMissionRewardAsync(done,
+            done.LastProgressPlayerId != 0 ? done.LastProgressPlayerId : Room.Players[0].Id, notify);
+
+        // 激活下一条排队中的地图任务
+        if (_pendingMissionIds.Count > 0)
+        {
+            int nextId = _pendingMissionIds.Dequeue();
+            var nextMission = BuildMapMissionFromConfig(nextId);
+            if (nextMission != null)
+            {
+                nextMission.MissionState = MapMission.Types.State.Accept;
+                Room.MapMissions.Add(nextMission);
+                await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = nextMission });
+            }
+        }
     }
 
     // ==================== PVE 怪物行动回合 ====================

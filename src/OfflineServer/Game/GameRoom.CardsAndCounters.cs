@@ -254,7 +254,17 @@ public sealed partial class GameRoom
     /// 检查玩家手牌是否超出模式上限；超出时人类弹 5075 AbandonCard 选牌弃置，Bot 自动弃牌。
     /// 返回 true 表示已挂起等待人类弃牌（调用方应立即 return）。
     /// </summary>
-    private async Task<bool> TryPromptAbandonCardIfOverflowLockedAsync(Player player, Func<Task> onAfterAbandon = null)
+    private Task<bool> TryPromptAbandonCardIfOverflowLockedAsync(Player player, Func<Task> onAfterAbandon = null)
+    {
+        // 凛在自己的合作行动中可以先用掉书页。其他玩家行动中的被动赠牌仍按原流程处理。
+        if (IsPveRoom && !_inMonsterPhase && player?.Hero?.HeroId == 121 &&
+            _currentTurnIndex >= 0 && _currentTurnIndex < Room.Players.Count &&
+            Room.Players[_currentTurnIndex].Id == player.Id)
+            return Task.FromResult(false);
+        return ResolveHandOverflowAsync(player, onAfterAbandon);
+    }
+
+    private async Task<bool> ResolveHandOverflowAsync(Player player, Func<Task> onAfterAbandon)
     {
         if (player?.Hero == null || Room == null || Room.State != Room.Types.State.Running)
             return false;

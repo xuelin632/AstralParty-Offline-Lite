@@ -662,6 +662,17 @@ public sealed partial class GameRoom
 
     private async Task<bool> OfferRoundMissionRewardsLockedAsync()
     {
+        // 击杀时只更新计数，下一轮开始前发星币并触发对应路线的刷怪事件。
+        if (Room.MapId == 82012)
+        {
+            var academy = Room.MapMissions.FirstOrDefault(m => IsAcademyOpeningMission(m) &&
+                m.MissionState == MapMission.Types.State.Accept && m.Targets.Count > 0 && m.Targets.All(t => t.TargetNum <= 0));
+            if (academy != null)
+            {
+                academy.MissionState = MapMission.Types.State.Complete;
+                await CompleteKillMissionAsync(academy, notify: true);
+            }
+        }
         while (_roundRelicRewards.TryDequeue(out var queued))
             if (await GrantRoundMissionRelicsLockedAsync(queued.Mission, queued.Tier)) return true;
 

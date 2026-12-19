@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.19-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.19-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.20-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.20-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -39,6 +39,17 @@
 </details>
 
 ---
+
+## 1.1.20-lan.1 · 运动会三人组队、任务奖励与角色技能
+
+- 海选赛、淘汰赛和决赛统一从运动会入口进入。全队最多三人，空位只补到三人，第四席留给裁判艾米。恢复开局两条畸变组件和对应加成。
+- 四人房换到运动会地图会被拒绝，原房间和准备状态保留。修复房主重建房间后，队友输入新房间号可能仍查旧列表的问题。
+- 移除部分任务额外给每人发 8 星币、手牌未满再发一张随机牌的逻辑。魔法学院两条常规路线按配置发放每人 6 星币，保留安全官事件的专属牌和任务刷怪。
+- 合作模式中，凛开技能获得书页后可以继续出牌，自己的行动结束时常规手牌仍超过 8 张才需要弃牌。星魅琉华经过出生点不再触发或消耗「蓄势待发」，经过保障点每回合最多减 2 点冷却。
+
+感谢提供任务结算、凛和星魅琉华实测反馈的玩家！
+
+请所有联机玩家一起更新至 1.1.20，解压到新目录后使用 `Lan.cmd`。单机使用 `Play.cmd`。免编译包读取本机 Steam 国服资源，不含游戏美术和存档。
 
 ## 1.1.19-lan.1 · 合作传送、森秋与书签修复
 

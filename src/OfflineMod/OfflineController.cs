@@ -57,7 +57,7 @@ public sealed partial class OfflineController : ModBase
     };
 
     public override string Name => "离线单机模式重定向";
-    public override string Version => "1.1.19";
+    public override string Version => "1.1.20";
     public override string Author => "AstralParty-Offline";
     public override string Description => "将游戏服务器重定向至本地离线服务端，跳过官服 SDK 校验并自动导出静态配置表。";
 
@@ -732,7 +732,7 @@ public sealed partial class OfflineController : ModBase
 
             // 3. 解除所有官方可建房模式的时间锁，并将全部具备场景资源的隐藏地图挂载进对应模式
             int[] pvpExtraMaps = { 81007, 82009, 103, 81099 };
-            int[] pveExtraMaps = { 82016, 83001, 83002, 83003, 101, 102, 1001, 1002 };
+            int[] pveExtraMaps = { 82016, 101, 102, 1001, 1002 };
 
             void PatchGameModeInfo(GameModeInfoConfigure gm)
             {

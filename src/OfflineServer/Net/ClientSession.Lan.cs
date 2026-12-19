@@ -10,7 +10,7 @@ namespace OfflineServer.Net;
 
 internal record SeatRequest(long RoomId, string Password, long Id, string Nick, byte[] Fashion, string Build)
 {
-    public const string CurrentBuild = "1.1.19";
+    public const string CurrentBuild = "1.1.20";
 }
 
 public sealed partial class ClientSession
@@ -72,7 +72,9 @@ public sealed partial class ClientSession
             if (_host?.Closed == true) { _room = null; _host = null; }
             if (cmd is CmdIds.QueryRoomC2S or CmdIds.SearchRoomC2S or CmdIds.JoinRoomC2S or CmdIds.QuickJoinRoomC2S)
             {
-                if (cmd != CmdIds.JoinRoomC2S || Environment.TickCount64 - _seen > 15000 || _known.Count == 0)
+                // 房主刚重建房间时，旧列表里可能只有上一个房间号。
+                var join = cmd == CmdIds.JoinRoomC2S ? req.Parse(JoinRoomC2S.Parser) : null;
+                if (join == null || Environment.TickCount64 - _seen > 15000 || !_known.Any(x => x.Info.Id == join.RoomId))
                 {
                     _known = await _lan.Find();
                     _seen = Environment.TickCount64;
@@ -96,10 +98,9 @@ public sealed partial class ClientSession
                 }
                 if (_host?.Game.Room?.State == Room.Types.State.Finish) await CloseLan();
                 if (_uplink != null || _host != null) throw new InvalidOperationException("Already in a room");
-                var join = cmd == CmdIds.JoinRoomC2S ? req.Parse(JoinRoomC2S.Parser) : null;
                 var quick = join == null ? req.Parse(QuickJoinRoomC2S.Parser) : null;
                 var target = _known.FirstOrDefault(x => join != null ? x.Info.Id == join.RoomId :
-                    !x.Info.IsPwd && x.Info.PlayerCount < (x.Info.MapType == 12 ? 3 : 4) &&
+                    !x.Info.IsPwd && x.Info.PlayerCount < GameRoom.PlayerCapacity(x.Info.MapId) &&
                     (quick.MapMod == 0 || quick.MapMod == x.Info.MapType) &&
                     (quick.Difficulty.Count == 0 || quick.Difficulty.Contains(x.Info.Difficulty)));
                 if (target == null) throw new InvalidOperationException("No matching room");

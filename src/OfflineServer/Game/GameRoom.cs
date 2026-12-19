@@ -114,12 +114,18 @@ public sealed partial class GameRoom
 
     // ==================== 房间大厅阶段 ====================
 
+    // 运动会的第 4 席由客户端配置的裁判艾米占用。她只在 Monsters 中行动。
+    private static bool IsSportsMap(int mapId) => mapId is 83001 or 83002 or 83003;
+    internal static int PlayerCapacity(int mapId) => IsSportsMap(mapId) ? 3 : 4;
+    private static int ResolveRoomMode(int mapId, int mode) =>
+        IsSportsMap(mapId) ? 12 : mode == 12 ? 4 : mode;
+
     public Room CreateRoom(CreateRoomC2S req, Player hostPlayer)
     {
         DisposeRoom();
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        int mapId = req.MapId > 0 ? req.MapId : 81003; // 默认游乐园
-        int mapType = req.Mode > 0 ? req.Mode : 1;     // 默认 PVP 常规模式
+        int mapId = req.MapId > 0 ? req.MapId : req.Mode == 12 ? 83001 : 81003;
+        int mapType = ResolveRoomMode(mapId, req.Mode > 0 ? req.Mode : 1);
 
         hostPlayer.Slot = 0;
         hostPlayer.ChangeSlot = 0;
@@ -175,13 +181,17 @@ public sealed partial class GameRoom
     public Room ChangeRoom(ChangeRoomC2S req)
     {
         if (Room == null) return null;
+        int nextMap = req.MapId > 0 ? req.MapId : Room.MapId;
+        // 先拒绝超员换图，保留原地图、密码和准备状态。
+        if (Room.Players.Count > PlayerCapacity(nextMap)) return null;
+        int nextMode = ResolveRoomMode(nextMap, req.Mode > 0 ? req.Mode : Room.MapType);
         if (req.MapId > 0)
         {
             Room.MapId = req.MapId;
             Room.MapDataId = req.MapId;
             _board = new BoardMap(_configs.GetMapTopology(req.MapId, 0));
         }
-        if (req.Mode > 0) Room.MapType = req.Mode;
+        Room.MapType = nextMode;
         if (req.UpgradePlan > 0) Room.UpgradePlan = req.UpgradePlan;
         if (req.TimePlan > 0) Room.TimePlan = req.TimePlan;
         if (req.SpeedType > 0) Room.SpeedType = req.SpeedType;
@@ -214,8 +224,9 @@ public sealed partial class GameRoom
     {
         if (Room == null) return null;
 
-        // 离线单机模式自动补齐 Bot（异变运动会 Mode=12 为官方 3 人本，其余模式为 4 人本）
-        int maxPlayers = Room.MapType == 12 ? 3 : 4;
+        int maxPlayers = PlayerCapacity(Room.MapId);
+        if (Room.Players.Count > maxPlayers) return null;
+        Room.MapType = ResolveRoomMode(Room.MapId, Room.MapType);
         int botIdx = 1;
         while (Room.Players.Count < maxPlayers)
         {
@@ -1967,12 +1978,11 @@ public sealed partial class GameRoom
                 break;
             }
 
-            // 星魅琉华(119) 被动「蓄势待发」：每回合 1 次，经过或停留保障点(Born/FillingStation)后主动技能冷却 -2
+            // 星魅琉华(119) 被动「蓄势待发」：每回合 1 次，仅保障点触发，出生点不消耗次数
             if (!IsMonsterActor(player) && hero.HeroId == 119 && !_hero119CdReducedThisTurn.Contains(player.Id))
             {
                 var steppedNode = _board.GetNode(hero.NodeId);
-                if (steppedNode != null && (steppedNode.LandType == (int)LandType.Born && (IsPveRoom || hero.NodeId == hero.BeBornNodeId)
-                    || steppedNode.LandType == (int)LandType.FillingStation))
+                if (steppedNode?.LandType == (int)LandType.FillingStation)
                 {
                     _hero119CdReducedThisTurn.Add(player.Id);
                     int skId = GetPlayerActiveSkillId(player);
@@ -4326,8 +4336,9 @@ public sealed partial class GameRoom
             // Resolve after extra moves/events and before end-of-turn curse effects.
             // The player may already have spent the excess in battle.
             bool purchasedExcess = _shopOverflowUntilTurnEnd.Remove(curPlayer.Id);
-            if ((purchasedExcess || (curPlayer.Hero?.Hp > 0 && HasRelic(curPlayer, 50094))) &&
-                await TryPromptAbandonCardIfOverflowLockedAsync(curPlayer, EndCurrentTurnLockedAsync)) return;
+            bool rin = IsPveRoom && curPlayer.Hero?.HeroId == 121;
+            if ((purchasedExcess || (curPlayer.Hero?.Hp > 0 && (rin || HasRelic(curPlayer, 50094)))) &&
+                await ResolveHandOverflowAsync(curPlayer, EndCurrentTurnLockedAsync)) return;
             if (curPlayer.Hero?.HeroId == 129 && curPlayer.Hero.Hp > 0)
             {
                 await FinishAbyssTurnAsync(curPlayer);

@@ -341,6 +341,8 @@ internal static partial class Program
         {
             Init(82012);var w=Mob(1020);w.Hero.Hp=0;
             await Call(g,"OnMonsterKilledInPveLockedAsync",p,w);
+            await Call(g,"OfferRoundMissionRewardsLockedAsync");
+            Require(p.Hero.Cards.Count(c => c.CardId == 21010) == 1, "missing safety route reward");
             var boss=Mob(1018);var target=Actor(2,112,p.Hero.NodeId,false);
             r.Players.Add(target);
             int guards=Alive(1021),atk=boss.Hero.Attack;

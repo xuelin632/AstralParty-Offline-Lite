@@ -453,31 +453,31 @@ public sealed partial class GameRoom
         }
     }
 
+    private bool IsAcademyOpeningMission(MapMission mission) =>
+        Room.MapId == 82012 && mission.MissionId is 320390 or 320400;
+
     private async Task GrantCompletedMissionRewardAsync(MapMission done, long triggerPlayerId, bool notify = true)
     {
-        bool hasRelic = QueueConfiguredRelicReward(done.MissionId);
+        QueueConfiguredRelicReward(done.MissionId);
         if (notify) await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = done });
-        if (hasRelic)
+
+        // 两条魔法学院路线都把每人星币数放在第三项。安全官的专属牌由事件 32046 发放。
+        // 其他任务的参数可能是怪物、事件或道具 ID，不能当作通用钱牌奖励。
+        if (IsAcademyOpeningMission(done) &&
+            _configs.PVEMission.InfoDict.TryGetValue(done.MissionId, out var mission) &&
+            mission.RewardParam.Count == 3 && mission.RewardParam[2] > 0)
         {
-            await ApplyMissionProgressLockedAsync(done.MissionId);
-            return;
-        }
-        var rewardEffects = new List<HeroAttrEffect>();
-        int handLimit = _configs.GetHandCardLimit(Room.MapType);
-        foreach (var p in Room.Players.Where(x => x.Hero != null))
-        {
-            int ori = p.Hero.Gold;
-            p.Hero.Gold += 8;
-            rewardEffects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = 8, OriGold = ori, CurrGold = p.Hero.Gold } });
-            if (p.Hero.Cards.Count < handLimit)
+            int amount = mission.RewardParam[2];
+            var effects = new List<HeroAttrEffect>();
+            foreach (var p in Room.Players.Where(x => x.Hero != null))
             {
-                DrawCardsIntoHero(p.Hero, 1, null);
-                rewardEffects.Add(BuildCardChangeEffect(p.Id, p.Hero));
+                int before = p.Hero.Gold;
+                p.Hero.Gold += amount;
+                effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C
+                    { PlayerId = p.Id, ChangeGold = amount, OriGold = before, CurrGold = p.Hero.Gold } });
             }
-        }
-        if (rewardEffects.Count > 0)
-        {
-            await PushHeroAttrsLockedAsync(triggerPlayerId, CauseOrigin.Types.source.Mission, done.MissionId, rewardEffects);
+            if (effects.Count > 0)
+                await PushHeroAttrsLockedAsync(triggerPlayerId, CauseOrigin.Types.source.Mission, done.MissionId, effects);
         }
         await ApplyMissionProgressLockedAsync(done.MissionId);
     }

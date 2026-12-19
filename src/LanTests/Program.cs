@@ -122,6 +122,10 @@ internal sealed class Peer : IDisposable
                 await p.Call(CmdIds.RoomReadyC2S, new RoomReadyC2S { IsReady = true });
             }
             await peers[4].Call(CmdIds.JoinRoomC2S, join, true);
+            foreach (int mode in new[] { 4, 12, 0 })
+                await host.Call(CmdIds.ChangeRoomC2S, new ChangeRoomC2S { MapId = 83001, Mode = mode }, true);
+            var original = (await host.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
+            Check(original.MapId == 81003 && original.Players.All(p => p.RoomReady), "four-seat room preserved after sports rejection");
             var start = (await host.Call(CmdIds.StartGameC2S, new StartGameC2S())).Parse(StartGameS2C.Parser).Room;
             Check(start.Players.Count == 4 && start.Players.All(x => !x.IsBot), "four real seats and full-room rejection");
             var active = peers.Take(4).ToArray();
@@ -159,6 +163,21 @@ internal sealed class Peer : IDisposable
             await host.Call(CmdIds.ExitRoomC2S, new ExitRoomC2S());
             foreach (var p in active.Skip(1)) Check((await p.Read(CmdIds.ExitRoomS2C)).Parse(ExitRoomS2C.Parser).Dissolve, "host closure");
             await guest.Call(CmdIds.SearchRoomC2S, new SearchRoomC2S { RoomId = room.Id }, true);
+            var sports = (await host.Call(CmdIds.CreateRoomC2S, new CreateRoomC2S
+                { Mode = 4, MapId = 83002, Difficulty = 3 })).Parse(CreateRoomS2C.Parser).Room;
+            var sportsList = (await guest.Call(CmdIds.QueryRoomC2S, new QueryRoomC2S { MapMod = 12 })).Parse(QueryRoomS2C.Parser);
+            Check(sports.MapType == 12 && sportsList.Items.Any(r => r.Id == sports.Id && r.MapType == 12), "sports discovery");
+            await guest.Call(CmdIds.QuickJoinRoomC2S, new QuickJoinRoomC2S { MapMod = 12 });
+            await peers[2].Call(CmdIds.JoinRoomC2S, new JoinRoomC2S { RoomId = sports.Id });
+            await peers[3].Call(CmdIds.QuickJoinRoomC2S, new QuickJoinRoomC2S { MapMod = 12 }, true);
+            await peers[3].Call(CmdIds.JoinRoomC2S, new JoinRoomC2S { RoomId = sports.Id }, true);
+            await host.Call(CmdIds.ChangeRoomC2S, new ChangeRoomC2S { MapId = 83003, Difficulty = 3 });
+            foreach (var p in peers.Skip(1).Take(2)) await p.Call(CmdIds.RoomReadyC2S, new RoomReadyC2S { IsReady = true });
+            var final = (await host.Call(CmdIds.StartGameC2S, new StartGameC2S())).Parse(StartGameS2C.Parser).Room;
+            Check(final.MapId == 83003 && final.MapType == 12 && final.Players.Count == 3 && final.Players.All(p => !p.IsBot),
+                "three real players in sports final");
+            await host.Call(CmdIds.ExitRoomC2S, new ExitRoomC2S());
+            foreach (var p in peers.Skip(1).Take(2)) await p.Read(CmdIds.ExitRoomS2C);
             create.Mode = 4;
             bool identityScenario = args.Contains("--identity");
             create.MapId = identityScenario ? 82012 : 82008;
