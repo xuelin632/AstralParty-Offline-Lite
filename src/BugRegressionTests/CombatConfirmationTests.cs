@@ -60,7 +60,7 @@ internal static partial class Program
                 && !Get<bool>(state, attack ? "AttackerCardFinished" : "DefenderCardFinished")
                 && !battle.CardUseState.GetValueOrDefault(player.Id), "Card use ended the human turn before confirmation");
             var messages = f.Sink.Frames.Skip(before).Select(x => x.Message).ToArray();
-            Require(messages.OfType<BattleUseCardS2C>().Single().CardId == (invalid ? -1 : cardId)
+            Require(messages.OfType<BattleUseCardS2C>().Single().CardId == (invalid ? -1 : 81 + i)
                 && role.Cost == (invalid ? budget : budget - i - 1)
                 && player.Hero.Cards.Count == (invalid ? count : count - i - 1), "Unexpected acknowledgement, cost or hand");
             Require(Sn() != previous && messages.Last() is PredictActionS2C prompt

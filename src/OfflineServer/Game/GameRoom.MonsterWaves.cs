@@ -346,7 +346,7 @@ public sealed partial class GameRoom
         await PushHeroAttrsLockedAsync(player.Id,CauseOrigin.Types.source.Mission,320810,effects);
         mission.LastProgressPlayerId = player.Id;
         if (--mission.Targets[0].TargetNum <= 0) mission.MissionState = MapMission.Types.State.Complete;
-        await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission = mission });
+        await PushOnArrivalAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission.Clone() });
     }
 
     private async Task ActivateBranchMissionAsync(int id)
@@ -508,6 +508,7 @@ public sealed partial class GameRoom
 
     private async Task BranchRoundStartAsync()
     {
+        if (Room.Round > 7 && Room.Difficulty == 4) await ObserveBossDeadlinesAsync(0);
         if (!AcademyElection) return;
         var rules = _configs.PVEMission.S4ConfigDict;
         if (_academyWinner == 0 && Room.Round >= rules[1].Params[0])
@@ -548,7 +549,6 @@ public sealed partial class GameRoom
     private bool ExtremeFestival => Room?.MapId == 82008 && Room.Difficulty == 4;
     private readonly HashSet<long> _retiredSpirits = new();
     private readonly List<int> _spiritSlots = new(3);
-    private readonly Queue<long> _missionRecipients = new();
     private readonly HashSet<long> _manualVotes = new();
     private readonly Dictionary<long, int> _votes = new();
     private readonly Dictionary<long, long> _ballots = new();
@@ -560,11 +560,11 @@ public sealed partial class GameRoom
         _spiritLinks.Clear();
         _retiredSpirits.Clear();
         _spiritSlots.Clear();
-        _missionRecipients.Clear();
+        ClearMissionChoices();
+        _missionReplies.Clear();
         _votes.Clear();
         _ballots.Clear();
         _manualVotes.Clear();
-        _roundMissionRelicTier = 0;
         _roundRelicRewards.Clear();
         _blueSoulAttacker = 0;
     }
@@ -656,39 +656,10 @@ public sealed partial class GameRoom
                 tier = p[0];
         }
         if (tier is < 1 or > 3) return false;
-        _roundRelicRewards.Enqueue((missionId, tier));
+        if (!_roundRelicRewards.Any(q => q.Mission == missionId)) _roundRelicRewards.Enqueue((missionId, tier));
         return true;
     }
 
-    private async Task<bool> OfferRoundMissionRewardsLockedAsync()
-    {
-        // 击杀时只更新计数，下一轮开始前发星币并触发对应路线的刷怪事件。
-        if (Room.MapId == 82012)
-        {
-            var academy = Room.MapMissions.FirstOrDefault(m => IsAcademyOpeningMission(m) &&
-                m.MissionState == MapMission.Types.State.Accept && m.Targets.Count > 0 && m.Targets.All(t => t.TargetNum <= 0));
-            if (academy != null)
-            {
-                academy.MissionState = MapMission.Types.State.Complete;
-                await CompleteKillMissionAsync(academy, notify: true);
-            }
-        }
-        while (_roundRelicRewards.TryDequeue(out var queued))
-            if (await GrantRoundMissionRelicsLockedAsync(queued.Mission, queued.Tier)) return true;
-
-        if (Room.MapId != 82008) return false;
-        foreach (var mission in Room.MapMissions)
-        {
-            if (mission.MissionState != MapMission.Types.State.Accept || mission.Targets.Count == 0 ||
-                mission.Targets.Any(t => t.TargetNum > 0)) continue;
-            var reward = _configs.PVEMission.InfoDict[mission.MissionId].RewardParam;
-            mission.MissionState = MapMission.Types.State.Complete;
-            await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission });
-            await ApplyMissionProgressLockedAsync(mission.MissionId);
-            if (reward.Count > 0 && await GrantRoundMissionRelicsLockedAsync(mission.MissionId, reward[0])) return true;
-        }
-        return false;
-    }
 
     private async Task<bool> GrantRoundMissionRelicsLockedAsync(int missionId, int tier)
     {
@@ -701,7 +672,7 @@ public sealed partial class GameRoom
             if (boss != null)
             {
                 PutHeroStatus(boss, reward[1], missionId, 0, 0, effects, buff_source.Types.source.Mission);
-                boss.Hero.Defense += reward[2];
+                boss.Hero.Defense = Math.Max(0, boss.Hero.Defense + reward[2]);
                 effects.Add(new HeroAttrEffect { PlayerId = boss.Id,
                     Def = new HeroDefChangeS2C { PlayerId = boss.Id, CurrDef = boss.Hero.Defense } });
             }
@@ -731,42 +702,10 @@ public sealed partial class GameRoom
                 }
                 effects.Add(BuildCardChangeEffect(player.Id, player.Hero));
             }
-            if (!player.IsBot) continue;
-            int pick = PickLibraryMissionRelicForTierLocked(player, tier);
-            if (pick <= 0) continue;
-            await _sink.SendPushAsync(CmdIds.SelectRelicS2C, new SelectRelicS2C { PlayerId = player.Id, RelicId = pick });
-            await GrantAndApplyRelicLockedAsync(player, pick);
         }
         if (effects.Count > 0) await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Mission, missionId, effects);
-        _missionRecipients.Clear();
-        foreach (var p in Room.Players.Where(p => !p.IsBot && p.Hero != null)) _missionRecipients.Enqueue(p.Id);
-        return await NextMissionRecipient(tier);
+        return await BeginMissionChoicesAsync(missionId, tier);
     }
-
-    private async Task<bool> NextMissionRecipient(int tier)
-    {
-        while (_missionRecipients.TryDequeue(out var id))
-        {
-            var p = GetPlayer(id);
-            if (p?.Hero != null && await PromptRoundMissionRelicLockedAsync(p, tier, null)) return true;
-        }
-        return false;
-    }
-
-    private async Task<bool> PromptRoundMissionRelicLockedAsync(Player p, int tier, HashSet<int> exclude)
-    {
-        var offers = PickLibraryRelicOffersForTierLocked(p, 3, tier, exclude);
-        if (offers.Count == 0) return false;
-        _roundMissionRelicTier = tier;
-        _currentRelicOffers = offers;
-        long sn = NextSn();
-        var data = new SelectRelicC2S { Lv = tier };
-        data.Relics.AddRange(offers);
-        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.SelectRelicC2S, PlayerId = p.Id, Context = "RoundMission" };
-        await PushPredictActionLockedAsync(CmdIds.SelectRelicC2S, p.Id, sn, data);
-        return true;
-    }
-
     private static int SpiritCard(UseEffectCardC2S req) => req.CardId == 21017
         ? req.UseSelectCardIndex switch { 1 => 21018, 2 => 21019, _ => 0 }
         : req.CardId;

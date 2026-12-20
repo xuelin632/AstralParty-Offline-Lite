@@ -71,7 +71,7 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
 
     Room PublicRoom()
     {
-        var copy = State.Clone();
+        var copy = Game.SnapshotWithRemainingSteps();
         copy.Pwd = "";
         return copy;
     }
@@ -291,6 +291,9 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
             }
             int priorProgress = player.Progress;
             await from.HandleGame(request);
+            if (cmd == CmdIds.RefreshRoomStateC2S && r.State == Room.Types.State.Running &&
+                await Game.SnapshotMissionChoicesAsync(from.Id) is { } batch)
+                await Deliver(from, CmdIds.PredictActionS2C, batch);
             if (cmd is CmdIds.ChoiceHeroC2S2 or CmdIds.AffirmHeroC2S or CmdIds.ChooseSkinC2S ||
                 (cmd == CmdIds.RefreshRoomStateC2S && player.Progress > priorProgress))
             {
@@ -356,6 +359,9 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
             {
                 var own = start.Clone();
                 own.PlayerId = session.Id;
+                var preview = Game.PreviewForSeat(session.Id);
+                own.Gold = preview.Gold;
+                own.CardNum = preview.CardNum;
                 var hero = State?.Players.FirstOrDefault(p => p.Id == session.Id)?.Hero;
                 if (hero != null)
                 {
@@ -380,7 +386,13 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
         if (msg is ActionStartNotifyS2C) prompts.Clear();
         if (msg is PredictActionS2C action)
         {
-            foreach (var item in action.Actions) prompts[item.PlayerId] = new Prompt(item.Clone(), action.RoomRound);
+            foreach (var item in action.Actions)
+            {
+                // A reroll must not restart another seat's timeout or invalidate its in-flight reply.
+                if (item.Id == CmdIds.SelectRelicC2S && prompts.TryGetValue(item.PlayerId, out var previous) &&
+                    previous.Action.Id == item.Id && previous.Action.Sn == item.Sn && previous.Round == action.RoomRound) continue;
+                prompts[item.PlayerId] = new Prompt(item.Clone(), action.RoomRound);
+            }
             // RollGold automatically submits on receipt. Only its result belongs on every client.
             if (action.Actions.Any(a => a.Id == CmdIds.RollGoldC2S))
                 return Task.WhenAll(seats.Values.Select(session =>

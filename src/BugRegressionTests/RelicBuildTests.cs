@@ -186,7 +186,7 @@ internal static partial class Program
                 enemy.Hero.Hp = 0;
                 await Call(g, "OnMonsterKilledInPveLockedAsync", p, enemy);
             }
-            Require(task.MissionState == MapMission.Types.State.Complete, $"Missing mission {task.MissionId}");
+            Require(task.MissionState == MapMission.Types.State.Accept && task.Targets.All(x => x.TargetNum == 0), $"Early or missing mission {task.MissionId}");
         }
         await CompleteKill(m);
         if (!garden) await Call(g, "AdvancePveProgressLockedAsync", 8);

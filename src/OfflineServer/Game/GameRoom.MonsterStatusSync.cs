@@ -40,7 +40,9 @@ public sealed partial class GameRoom
         layers >= 9 ? 4 : layers >= 6 ? 2 : layers >= 3 ? 1 : 0;
 
     private int MonsterSpeed(Player m) =>
-        (_lowPhoenix.Contains(m.Id) || _swiftUntil.GetValueOrDefault(m.Id,-1) >= Room.Round ? 2 : 0)
+        (_lowPhoenix.Contains(m.Id) ? 2 : 0)
+        + (_swiftUntil.GetValueOrDefault(m.Id,-1) >= Room.Round ? 2 : 0)
+        + (_timedStats.TryGetValue((m.Id,104811), out var solitary) && solitary.Until > Room.Round ? 2 : 0)
         + (m.Hero.HeroId is 1065 or 1066 && _mindLost >= 9 ? 2 : 0);
 
     private void SyncMonsterSpeed(Player m, List<HeroAttrEffect> fx) =>

@@ -240,7 +240,7 @@ public sealed partial class GameRoom
         if(!low && _lowPhoenix.Remove(m.Id)) AdjustHeroStats(m,-2,0,fx);
     }
 
-    private void MonsterDrops(Player killer,Player unit,List<HeroAttrEffect> fx)
+    private void MonsterDrops(Player killer,Player unit,List<HeroAttrEffect> fx,List<HeroAttrEffect> teapotEffects=null)
     {
         if(!_ruleDeaths.Add(unit.Id)) return;
         foreach(var other in LivingMonsters(1031,1032))
@@ -257,14 +257,12 @@ public sealed partial class GameRoom
         }
         if(killer?.Hero?.Hp is not > 0 || IsMonsterActor(killer)) return;
         if(HasMonsterPassive(unit,101611)) GrantSkillCard(killer,21009,fx);
-        if(HasMonsterPassive(unit,102311)) HealWithOverflowLocked(killer,2,fx);
+        if(HasMonsterPassive(unit,102311)) HealWithOverflowLocked(killer,2,teapotEffects??fx);
         if(HasMonsterPassive(unit,102411))
         {
-            if(killer.Hero.Cards.Count<9)
-            {
-                DrawCardsIntoHero(killer.Hero,1,null);
-                fx.Add(BuildCardChangeEffect(killer.Id,killer.Hero));
-            }
+            int before=killer.Hero.Cards.Count;
+            DrawCardsIntoHero(killer.Hero,1,null);
+            if(killer.Hero.Cards.Count>before) (teapotEffects??fx).Add(BuildCardChangeEffect(killer.Id,killer.Hero));
         }
         if(HasMonsterPassive(unit,106113)) GrantSkillCard(killer,21024,fx);
         if(HasMonsterPassive(unit,107311)) GiveWeightedDrop(killer,107311,fx);

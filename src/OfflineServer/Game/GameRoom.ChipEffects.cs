@@ -61,8 +61,8 @@ public sealed partial class GameRoom
             if (stock)
             {
                 int total = Layers(p, 1081201) + gained;
-                PutHeroStatus(p, 1081201, 10812, total % 25, 0, effects);
-                for (int j = 25; j <= total; j += 25) _stockRewards.Enqueue(p);
+                // Keep the full count until the owner's end-of-turn discard has resolved.
+                PutHeroStatus(p, 1081201, 10812, total, 0, effects);
             }
             if (HasRelic(p, 50027)) AddCureStacksLocked(p, gained, effects);
             if (HasRelic(p, 50056)) HealWithOverflowLocked(p, gained, effects);
@@ -263,7 +263,7 @@ public sealed partial class GameRoom
                         ReduceHeroSkillCdLocked(p, 2, effects);
                         break;
                     case 5:
-                        if (h.Cards.Count < _configs.GetHandCardLimit(Room.MapType))
+                        if (h.Cards.Count < DealLimit(Room.MapType))
                         {
                             h.Cards.Add(CreateCardInfo(Random.Shared.Next(1000) == 0 ? 21023 : 21009));
                             effects.Add(BuildCardChangeEffect(p.Id, h));

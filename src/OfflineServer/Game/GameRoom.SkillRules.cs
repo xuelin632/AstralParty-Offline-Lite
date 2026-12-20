@@ -37,9 +37,9 @@ public sealed partial class GameRoom
             {
                 if (req.LandBuffUniqueIds.Count != 1) return false;
                 long uid = req.LandBuffUniqueIds[0];
-                int node = _landTraps.FirstOrDefault(kv => kv.Value.Any(b =>
-                    b.BuffUid == uid && b.SummonId == 11111 && b.OwnerId == p.Id)).Key;
-                if (node <= 0 || req.TargetNodeIds.Any(x => x != node)) return false;
+                int node = _landTraps.Where(kv => kv.Value.Any(b =>
+                    b.BuffUid == uid && b.SummonId == 11111 && b.OwnerId == p.Id)).Select(kv => kv.Key).FirstOrDefault(-1);
+                if (node < 0 || req.TargetNodeIds.Any(x => x != node)) return false;
                 req.TargetNodeIds.Clear();
                 req.TargetNodeIds.Add(node);
             }
@@ -98,15 +98,28 @@ public sealed partial class GameRoom
         await PromptEncounterLockedAsync(p, target, p.Id);
     }
 
-    private readonly Queue<Player> _stockRewards = new();
+    private long? _stockSelection;
 
-    private async Task FlushStockRewardsAsync()
+    private async Task<bool> OfferRestockAsync(Player p)
     {
-        while (_stockRewards.TryDequeue(out var p))
+        if (!IsPveRoom || p.Hero.HeroId != 108 || !HasHeroBreak(p, 10801)) return false;
+        while (p.Hero.Hp > 0 && Layers(p, 1081201) >= 25)
         {
-            int relic = PickRelicOffers(p, 1).FirstOrDefault();
-            if (relic > 0) await GrantAndApplyRelicLockedAsync(p, relic);
+            var fx = new List<HeroAttrEffect>();
+            var counter = PutHeroStatus(p, 1081201, 10812, Layers(p, 1081201) - 25, 0, fx);
+            await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.HeroBuff, counter.UniqueId, fx);
+            var offers = PickRelicOffers(p, 3);
+            if (offers.Count == 0) continue;
+            if (p.IsBot)
+            {
+                await GrantAndApplyRelicLockedAsync(p, ChooseBotRelic(p, offers));
+                continue;
+            }
+            _stockSelection = p.Id;
+            if (await PushRelicSelectionPromptLockedAsync(p, prepared: offers)) return true;
+            _stockSelection = null;
         }
+        return false;
     }
 
     private void GrantSkillCard(Player p, int id, List<HeroAttrEffect> effects)

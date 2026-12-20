@@ -67,14 +67,15 @@ public sealed partial class GameRoom
         if (ramDmg > 0)
         {
             int oriHp = enemy.Hero.Hp;
-            enemy.Hero.Hp = Math.Max(0, oriHp - CommitMonsterDamage(enemy, ramDmg, ramEffects));
+            int committedDamage = CommitMonsterDamage(enemy, ramDmg, ramEffects);
+            enemy.Hero.Hp = Math.Max(0, oriHp - committedDamage);
             ramEffects.Add(new HeroAttrEffect
             {
                 PlayerId = enemy.Id,
                 Hp = new HeroHpChangeS2C
                 {
                     PlayerId = enemy.Id,
-                    ChangeHp = enemy.Hero.Hp - oriHp,
+                    ChangeHp = IsPveRoom ? -committedDamage : enemy.Hero.Hp - oriHp,
                     OriHp = oriHp,
                     CurrHp = enemy.Hero.Hp,
                     RealChangeHp = enemy.Hero.Hp - oriHp,

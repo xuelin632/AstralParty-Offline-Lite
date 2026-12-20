@@ -445,13 +445,14 @@ internal static partial class Program
             ("Map 82016 bandit 1070 steals gold without proactive attacks and still counterattacks when challenged", Library82016BanditNeverAttacksAndCanCounter),
             ("Map 82016 player death advancing progress into spawn event 32123 and limit loss does not stall", Library82016PlayerDeathTriggersSpawnEventNoStall),
         };
-        if (args.Contains("--audit-only")) tests = tests.Take(22).ToArray();
+        if (args.Contains("--coop-fixes")) tests = CoopRepairCases().ToArray();
+        else if (args.Contains("--audit-only")) tests = tests.Take(22).ToArray();
         else if (args.Contains("--coop-only")) tests = CoopCases;
         else if (args.Contains("--panel-only")) tests = PanelTests().ToArray();
         else if (args.Contains("--review-only")) tests = FollowupCases().ToArray();
         else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
         else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).Concat(IssueFiveCases())
-            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).ToArray();
+            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).ToArray();
         if (args.Contains("--transport-forest"))
             tests = tests.Where(t => t.Name.StartsWith("Transport ") || t.Name.StartsWith("Card20 ") || t.Name.StartsWith("Forest20 ")).ToArray();
         if (args.Contains("--pve-report"))
@@ -459,6 +460,7 @@ internal static partial class Program
             string[] groups = { "Library crime suspect ", "PvE table ", "PvE order ", "PvE deck ", "PvE relic list " };
             tests = tests.Where(t => groups.Any(prefix => t.Name.StartsWith(prefix, StringComparison.Ordinal))).ToArray();
         }
+        if (args.Contains("--release121")) tests = Release121Cases().ToArray();
         int failures = 0;
         foreach (var test in tests)
         {
@@ -611,8 +613,9 @@ internal static partial class Program
         await GroupEvent(f, 30209);
         Require(p.Hero.ReRollNum == 1 && (int)Invoke(f.Game, "RelicPriceLocked", p) == normal - 5, "Sale did not apply");
         p.Hero.Gold = normal - 5;
+        await Call(f.Game, "TriggerRelicLandLockedAsync", p);
         await f.Game.HandleBuyRelicAsync(11, new BuyRelicC2S { Select = 2 }, p.Id);
-        Require(p.Hero.Gold == 0 && (int)Invoke(f.Game, "RelicPriceLocked", p) == normal, "Discount must be spent once after purchase");
+        Require(p.Hero.Gold == 0 && (int)Invoke(f.Game, "RelicPriceLocked", p) == normal + 5, "Discount must be spent once after purchase");
     }
 
     private static async Task EventMoneyBomb()
@@ -691,8 +694,11 @@ internal static partial class Program
     {
         using var f = new Fixture();
         var merchant = Actor(2, 101, 1, false);
-        merchant.Hero.PveHeroStrengthen = new PveHeroStrengthen { Talent = { 10101 } };
         f.Game.Room.Players.Add(merchant);
+        merchant.Hero.PveHeroStrengthen = new PveHeroStrengthen();
+        await Call(f.Game, "OpenShopForPlayerLockedAsync", merchant);
+        Require(Get<List<int>>(f.Game, "_currentShopOffers").Count == 4, "Base merchant lost personal bonus");
+        merchant.Hero.PveHeroStrengthen.Talent.Add(10101);
         f.Player.Hero.SelectRelics[50026] = true;
         await Call(f.Game, "OpenShopForPlayerLockedAsync", f.Player);
         var action = f.Sink.Pushes.OfType<PredictActionS2C>().Last().Actions.Single(a => a.Id == CmdIds.PVEShopBuyC2S);
@@ -701,7 +707,7 @@ internal static partial class Program
         await GroupEvent(f, 30012);
         await Call(f.Game, "OpenShopForPlayerLockedAsync", f.Player);
         var cards = Get<List<int>>(f.Game, "_currentShopOffers");
-        Require(cards.Count == 6 && cards.Take(3).All(c => c >= 20000) && cards.Skip(3).All(c => c < 20000), "Sale and merchant offers must stack");
+        Require(cards.Count == 5 && cards.Take(3).All(c => c >= 20000) && cards.Skip(3).All(c => c < 20000), "Sale with merchant must have 3 effects and 2 combat cards");
     }
 
     private static async Task RecordedPursuits()
@@ -1105,8 +1111,12 @@ internal static partial class Program
     private static async Task AlliedChainThenSecondBattle(bool lethal)
     {
         using var f = new Fixture();
-        var ally = Actor(90003, 103, 2, false);
-        ally.Hero.Attack = 1; // Actual PVE chain calculation adds attack + 1 = 2 damage.
+        var ally = Actor(90003, 124, 2, false);
+        // A real descent link: ATK 21 + 1 light - 20 DEF = 2 follow-up damage.
+        ally.Hero.Attack = 21;
+        var light = (Buff)Invoke(f.Game, "CreateBuff", 1241201, 0, 1, buff_source.Types.source.Skill, 12412);
+        ally.Hero.Buffs[light.UniqueId] = light;
+        Get<Dictionary<long, long>>(f.Game, "_descentTargets")[ally.Id] = f.Player.Id;
         f.Game.Room.Players.Add(ally);
         f.First.Hero.Hp = lethal ? 2 : 10;
         f.First.Hero.Defense = 20;

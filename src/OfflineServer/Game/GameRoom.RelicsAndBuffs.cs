@@ -463,7 +463,7 @@ public sealed partial class GameRoom
         OnNewRelicTurnEndLocked(player, effects);
         if (player.Hero.Hp <= 0) return;
         var hero = player.Hero;
-        int limit = _configs.GetHandCardLimit(Room.MapType);
+        int limit = DealLimit(Room.MapType);
 
         // 50031 智能手表：手牌 < 5 则抽 1 张牌
         if (HasRelic(player, 50031) && hero.Cards.Count < 5 && hero.Cards.Count < limit)
@@ -567,7 +567,7 @@ public sealed partial class GameRoom
     {
         if (caster?.Hero == null || IsMonsterActor(caster)) return;
         var hero = caster.Hero;
-        int limit = _configs.GetHandCardLimit(Room.MapType);
+        int limit = DealLimit(Room.MapType);
 
 
         // 50029 魔法秘典：每使用 3 张效果牌复制最后 1 张加入手牌
@@ -659,7 +659,7 @@ public sealed partial class GameRoom
     {
         if (caster?.Hero == null || IsMonsterActor(caster)) return;
         var hero = caster.Hero;
-        int limit = _configs.GetHandCardLimit(Room.MapType);
+        int limit = DealLimit(Room.MapType);
 
         // 50030 手持风扇-小 & 50048 手持风扇-大：6 格内怪物 +1 标记（大风扇还抽 1 牌）
         if (HasRelic(caster, 50030) || HasRelic(caster, 50048))
@@ -761,7 +761,7 @@ public sealed partial class GameRoom
             }
         }
         // 50071 节日红包：转账后获得 1 张高升炮(21009)
-        if (HasRelic(sender, 50071) && sender.Hero.Cards.Count < _configs.GetHandCardLimit(Room.MapType))
+        if (HasRelic(sender, 50071) && sender.Hero.Cards.Count < DealLimit(Room.MapType))
         {
             sender.Hero.Cards.Add(CreateCardInfo(21009));
             effects.Add(BuildCardChangeEffect(sender.Id, sender.Hero));
@@ -794,7 +794,7 @@ public sealed partial class GameRoom
         if (!IsMonsterActor(attacker) && attacker.Hero != null)
         {
             var ah = attacker.Hero;
-            bool halfHp = ah.MaxHp > 0 && ah.Hp * 2 <= ah.MaxHp;
+            bool halfHp = CountsAsHalfHealth(attacker);
 
             atkAdd += KnifeCureBonus(attacker);
             // 50013 手电筒-强光：攻击怪物时每 4 层薪资 +1 攻
@@ -868,7 +868,7 @@ public sealed partial class GameRoom
         if (_relicGongReduction.TryGetValue(defender.Id, out int gr) && gr > 0) d = Math.Max(1, d - gr);
         // 50075 自适应核心：心智 <= 3 减伤 -1
         if (HasRelic(defender, 50075) && _actorMindStacks.GetValueOrDefault(defender.Id, 3) <= 3) d = Math.Max(1, d - 1);
-        if (HasRelic(defender, 50082) && defender.Hero.Hp > 0 && defender.Hero.Hp * 2 <= defender.Hero.MaxHp) d = Math.Max(1, d - 1);
+        if (HasRelic(defender, 50082) && CountsAsHalfHealth(defender)) d = Math.Max(1, d - 1);
         // 50086 安全气囊：若受到致命伤害且有 >= 6 充能，消耗 6 充能免除全部伤害！
         if (d >= defender.Hero.Hp && HasRelic(defender, 50086) && _actorEnergyStacks.GetValueOrDefault(defender.Id) >= 6)
         {

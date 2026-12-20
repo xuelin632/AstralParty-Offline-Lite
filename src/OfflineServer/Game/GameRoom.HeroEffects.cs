@@ -510,7 +510,7 @@ public sealed partial class GameRoom
         await BroadcastLandBuffNodeLockedAsync(node);
         if (IsPveRoom && mover.Hero.HeroId == 128)
         {
-            if (item.SummonId == 2100 && mover.Hero.Cards.Count < _configs.GetHandCardLimit(Room.MapType))
+            if (item.SummonId == 2100 && mover.Hero.Cards.Count < DealLimit(Room.MapType))
             {
                 mover.Hero.Cards.Add(CreateCardInfo(20033));
                 await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.Skill, 12812,

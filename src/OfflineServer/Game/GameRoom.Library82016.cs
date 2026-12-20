@@ -140,12 +140,8 @@ public sealed partial class GameRoom
     private int _libWardenRevealMoveBonus;
     private int _libPendingDeathProgressDelta;
     private bool _libRoundEndCluesProcessed;
-    private readonly Queue<long> _libraryRecipients = new();
     private readonly HashSet<long> _evolutionReady = new();
-    private bool _libWaitingMissionRelicChoice;
-    private int _libCurrentMissionRelicTier;
     private bool _libAssaultChallengeReturnToTurnPrompt;
-    private readonly Queue<(int MissionId, int RelicTier)> _libPendingMissionRelicQueue = new();
     private readonly HashSet<long> _libTrueCulpritPlayerIds = new();
     private readonly Dictionary<long, int> _libContendSelections = new(); // 5415 筹码竞争预选记录 PlayerId -> RelicId
 
@@ -178,11 +174,7 @@ public sealed partial class GameRoom
         _libWardenRevealMoveBonus = 0;
         _libPendingDeathProgressDelta = 0;
         _libRoundEndCluesProcessed = false;
-        _libWaitingMissionRelicChoice = false;
-        _libCurrentMissionRelicTier = 1;
         _libAssaultChallengeReturnToTurnPrompt = false;
-        _libPendingMissionRelicQueue.Clear();
-        _libraryRecipients.Clear();
         _libTrueCulpritPlayerIds.Clear();
         _libContendSelections.Clear();
 
@@ -931,98 +923,33 @@ public sealed partial class GameRoom
     {
         if (!IsLibrary82016Room || Room.State != Room.Types.State.Running) return false;
 
+        if (_missionChoices.Count != 0 || _libMilestone3EvolvePending && _libRoundEndCluesProcessed) return true;
         _libRoundEndCluesProcessed = false;
-        _libPendingMissionRelicQueue.Clear();
-        _libraryRecipients.Clear();
-
-        // 1. 结算所有已达标的地图任务（TargetNum <= 0 -> Complete）
-        var completedMissions = new List<(MapMission Mission, int RelicTier)>();
-        foreach (var mm in Room.MapMissions)
-        {
-            if (mm.MissionState != MapMission.Types.State.Accept) continue;
-            if (mm.Targets.Count > 0 && mm.Targets.All(t => t.TargetNum <= 0))
-            {
-                mm.MissionState = MapMission.Types.State.Complete;
-                int tier = mm.MissionId switch
-                {
-                    Lib82016MissionMagicTeapot => 1,
-                    Lib82016MissionSinTeapot => 2,
-                    Lib82016MissionBandit => 2,
-                    Lib82016MissionGuard => 3,
-                    _ => 1
-                };
-                completedMissions.Add((mm, tier));
-            }
-        }
-
-        foreach (var (mm, tier) in completedMissions)
-        {
-            await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mm });
-            Console.WriteLine($"[Lib82016/任务完成] Mission={mm.MissionId} 完成，奖励全队 Lv{tier} 强化筹码");
-
-            // 推进线索 1003（累计完成 3 个地图任务）
-            await DecrementLibraryClueTargetRealtimeLockedAsync(Lib82016ClueCompleteMissions, 1);
-
-            // 任务 321130（击倒 3 个看守）完成时额外将地图进度 -1
-            if (mm.MissionId == Lib82016MissionGuard)
-            {
-                await RegressLibrary82016ProgressLockedAsync(1, "任务321130完成回退进度");
-            }
-
-            // Bot 队友立即按对应档位选筹码并应用
-            foreach (var bot in Room.Players.Where(p => p.IsBot && p.Hero != null))
-            {
-                int botPick = PickLibraryMissionRelicForTierLocked(bot, tier);
-                if (botPick > 0)
-                {
-                    await _sink.SendPushAsync(CmdIds.SelectRelicS2C, new SelectRelicS2C
-                    {
-                        PlayerId = bot.Id,
-                        RelicId = botPick,
-                        IsReroll = false
-                    });
-                    await GrantAndApplyRelicLockedAsync(bot, botPick);
-                }
-            }
-
-            // 人类玩家排入待选任务筹码队列
-            if (Room.Players.Any(p => !p.IsBot && p.Hero != null))
-            {
-                _libPendingMissionRelicQueue.Enqueue((mm.MissionId, tier));
-            }
-        }
-
         return await ContinueLibrary82016RoundEndPipelineLockedAsync();
     }
 
-    /// <summary>
-    /// 82016 回合末链式状态机：任务筹码逐个选择 -> 线索统一 Complete & 里程碑 -> 5413 进化四选一 -> 看守墓碑复活 -> 下一轮。
-    /// 返回 true 表示当前正在等待人类玩家操作；返回 false 表示已完整收尾并准备好进入下一轮。
-    /// </summary>
     private async Task<bool> ContinueLibrary82016RoundEndPipelineLockedAsync()
     {
         if (!IsLibrary82016Room || Room.State != Room.Types.State.Running) return false;
-
+        if (_missionChoices.Count != 0) return true;
+        if (_libPendingDeathProgressDelta > 0 && await CheckVictoryLockedAsync()) return true;
         var human = Room.Players.FirstOrDefault(p => !p.IsBot && p.Hero != null);
-
-        // 阶段 1：若有待人类选择的任务筹码奖励，弹出 5211 SelectRelicC2S
-        while (_libPendingMissionRelicQueue.Count > 0 && human != null)
+        foreach (var mm in Room.MapMissions)
         {
-            var (missionId, tier) = _libPendingMissionRelicQueue.Peek();
-            if (_libraryRecipients.Count == 0)
-                foreach (var p in Room.Players.Where(p => !p.IsBot && p.Hero != null)) _libraryRecipients.Enqueue(p.Id);
-            var recipient = GetPlayer(_libraryRecipients.Dequeue());
-            if (_libraryRecipients.Count == 0) _libPendingMissionRelicQueue.Dequeue();
-            if (recipient?.Hero == null) continue;
-            var offers = PickLibraryRelicOffersForTierLocked(recipient, 3, tier, excludeIds: null);
-            if (offers.Count == 0) continue;
-            _libWaitingMissionRelicChoice = true;
-            _libCurrentMissionRelicTier = tier;
-            _currentRelicOffers = offers;
-            await PushLibraryMissionRelicSelectionLockedAsync(recipient, missionId, tier);
-            return true;
+            if (!IsMissionReady(mm)) continue;
+            mm.MissionState = MapMission.Types.State.Complete;
+            int tier = mm.MissionId switch
+            {
+                Lib82016MissionSinTeapot or Lib82016MissionBandit => 2,
+                Lib82016MissionGuard => 3,
+                _ => 1
+            };
+            await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mm.Clone() });
+            await DecrementLibraryClueTargetRealtimeLockedAsync(Lib82016ClueCompleteMissions, 1);
+            if (mm.MissionId == Lib82016MissionGuard)
+                await RegressLibrary82016ProgressLockedAsync(1, "任务321130完成回退进度");
+            if (await BeginMissionChoicesAsync(mm.MissionId, tier)) return true;
         }
-
         // 阶段 2：线索统一 Complete 结算与里程碑奖励（每回合末只执行一次）
         if (!_libRoundEndCluesProcessed)
         {
@@ -1133,15 +1060,6 @@ public sealed partial class GameRoom
         }
     }
 
-    private async Task PushLibraryMissionRelicSelectionLockedAsync(Player human, int missionId, int tier)
-    {
-        long sn = NextSn();
-        var data = new SelectRelicC2S { Lv = tier, SupLv = 0 };
-        data.Relics.AddRange(_currentRelicOffers);
-        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.SelectRelicC2S, PlayerId = human.Id, Context = $"Lib82016Mission:{missionId}" };
-        Console.WriteLine($"[Lib82016/任务筹码] 为 {human.Nick} 弹出任务 {missionId} Lv{tier} 筹码三选一: [{string.Join(", ", _currentRelicOffers)}]");
-        await PushPredictActionLockedAsync(CmdIds.SelectRelicC2S, human.Id, sn, data);
-    }
 
     private int PickLibraryMissionRelicForTierLocked(Player player, int tier)
     {
@@ -1151,7 +1069,7 @@ public sealed partial class GameRoom
 
     /// <summary>
     /// 在 HandleSelectRelicAsync 处理完毕（且已完成 GrantAndApplyRelicLockedAsync）后调用。
-    /// 若当前处于 82016 回合末任务筹码选择队列（或 5211 回退进化选择），接管后续流程并返回 true，
+    /// 若当前处于 82016 的 5211 回退进化选择，接管后续流程并返回 true，
     /// 避免 HandleSelectRelicAsync 误调用 EndCurrentTurnLockedAsync 破坏怪物回合末衔接！
     /// </summary>
     private async Task<bool> TryHandleLibrary82016PostSelectRelicLockedAsync(Player player, int pickedRelicId)
@@ -1171,32 +1089,8 @@ public sealed partial class GameRoom
             return true;
         }
 
-        if (!_libWaitingMissionRelicChoice) return false;
-        _libWaitingMissionRelicChoice = false;
-
-        bool waitingMore = await ContinueLibrary82016RoundEndPipelineLockedAsync();
-        if (!waitingMore)
-        {
-            await BeginNextRoundLockedAsync();
-        }
-        return true;
+        return false;
     }
-
-    /// <summary>
-    /// 82016 任务筹码三选一重随（IsReroll=true）时保持当前任务筹码档位。
-    /// </summary>
-    private async Task<bool> TryHandleLibrary82016MissionRelicRerollLockedAsync(Player player, HashSet<int> prevOffers)
-    {
-        if (!IsLibrary82016Room || !_libWaitingMissionRelicChoice) return false;
-        _currentRelicOffers = PickLibraryRelicOffersForTierLocked(player, 3, _libCurrentMissionRelicTier, prevOffers);
-        long sn = NextSn();
-        var data = new SelectRelicC2S { Lv = _libCurrentMissionRelicTier, SupLv = 0 };
-        data.Relics.AddRange(_currentRelicOffers);
-        _pending = new PendingAction { Sn = sn, CmdId = CmdIds.SelectRelicC2S, PlayerId = player.Id, Context = "Lib82016MissionReroll" };
-        await PushPredictActionLockedAsync(CmdIds.SelectRelicC2S, player.Id, sn, data);
-        return true;
-    }
-
     // ==================== 4. 线索 3 档：RelicContend* (5413~5418 / 1124~1125) 全员竞争 4 选 1 进化 ====================
 
     private async Task PromptLibrary82016ClueRelicEvolveLockedAsync(Player human)
@@ -1427,6 +1321,15 @@ public sealed partial class GameRoom
         };
     }
 
+    private Task PublishLibraryCastAsync(Player monster, int skillId)
+    {
+        int cd = Math.Max(1, _configs.Skill.InfoDict[skillId].Round);
+        _monsterSkillCd[monster.Id] = cd - 1;
+        var notice = new UseEffectCardS2C { PlayerId = monster.Id, UseSkill = true, SkillId = skillId };
+        notice.SkillCds[skillId] = cd;
+        return _sink.SendPushAsync(CmdIds.UseEffectCardS2C, notice);
+    }
+
     /// <summary>
     /// 在 TryCastMonsterActiveSkillLockedAsync 顶部调用。
     /// 若该怪物属于 82016 新怪物/同图怪物，完整接管其主动技能结算并返回 true。
@@ -1454,7 +1357,7 @@ public sealed partial class GameRoom
                 {
                     // 106701【罪证质疑】（CD=2，第 2 轮起）：给最近存活角色塞 1 张 21025【罪证嫌疑】
                     if (Room.Round < 2) return true;
-                    _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[106701].Round - 1);
+                    await PublishLibraryCastAsync(monster, 106701);
                     var target = alivePlayers
                         .OrderBy(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId))
                         .First();
@@ -1468,7 +1371,7 @@ public sealed partial class GameRoom
                 else
                 {
                     // 106702【全员有罪】（CD=3，真凶揭露后）：全员存活角色获得 +1 层【罪证】
-                    _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[106702].Round - 1);
+                    await PublishLibraryCastAsync(monster, 106702);
                     var effects = new List<HeroAttrEffect>();
                     foreach (var p in alivePlayers)
                     {
@@ -1496,9 +1399,9 @@ public sealed partial class GameRoom
                     .Where(p => _board.GetDistance(monster.Hero.NodeId, p.Hero.NodeId) <= 6 && p.Hero.Gold > 0)
                     .OrderByDescending(p => p.Hero.Gold)
                     .FirstOrDefault();
+                await PublishLibraryCastAsync(monster, 107001);
                 if (target == null) return true;
 
-                _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[107001].Round - 1);
                 var effects = new List<HeroAttrEffect>();
                 ApplyBanditStealGoldLocked(monster, target, 4, effects);
                 if (effects.Count > 0)
@@ -1524,7 +1427,7 @@ public sealed partial class GameRoom
                     .FirstOrDefault();
                 if (target == null) return true;
 
-                _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[107601].Round - 1);
+                await PublishLibraryCastAsync(monster, 107601);
                 int crime = GetActorCrimeStacksLocked(target);
                 int rawDmg = Math.Max(1, 6 - crime);
                 await ApplyLibraryMonsterSkillDamageLockedAsync(monster, target, rawDmg, Lib82016SkillTrendyMissile, damageType: 1);
@@ -1547,7 +1450,7 @@ public sealed partial class GameRoom
                     .FirstOrDefault();
                 if (target == null) return true;
 
-                _monsterSkillCd[monster.Id] = Math.Max(0, _configs.Skill.InfoDict[102201].Round - 1);
+                await PublishLibraryCastAsync(monster, 102201);
                 await ApplyLibraryMonsterSkillDamageLockedAsync(monster, target, 3, Lib82016SkillJellyMissile, damageType: 1);
                 Console.WriteLine($"[Lib82016/102201] 果冻巫师施放【果冻飞弹】攻击 5 格外 {target.Nick} (原始伤害=3)");
                 return true;
@@ -1589,7 +1492,7 @@ public sealed partial class GameRoom
             Hp = new HeroHpChangeS2C
             {
                 PlayerId = victim.Id,
-                ChangeHp = -realDmg,
+                ChangeHp = -d,
                 OriHp = ori,
                 CurrHp = victim.Hero.Hp,
                 RealChangeHp = -realDmg,
@@ -1731,15 +1634,9 @@ public sealed partial class GameRoom
             }
         }
 
-        // 3. 按官方协议顺序推送：ActionStart -> ThrowDice -> HeroSkillMoveEffect(如有) -> MoveS2C
-        await _sink.SendPushAsync(CmdIds.ActionStartNotifyS2C, new ActionStartNotifyS2C
-        {
-            PlayerId = monster.Id,
-            IsDie = false,
-            IsHospital = false,
-            IsStopRound = false
-        });
-
+        // ActionStart was sent before the active skill. Never repeat it on movement.
+        await _sink.SendPushAsync(CmdIds.ActionStartNotifyS2C,
+            new ActionStartNotifyS2C { PlayerId = monster.Id });
         var dicePush = new ThrowDiceS2C { PlayerId = monster.Id, MovePoint = steps };
         dicePush.Vals.Add(baseSteps);
         await _sink.SendPushAsync(CmdIds.ThrowDiceS2C, dicePush);
@@ -2096,44 +1993,8 @@ public sealed partial class GameRoom
                 return true;
             }
 
-            case Lib82016MonsterMagicTeapot:
-            {
-                // 102311：击倒回复 2 点生命值
-                if (killerIsPlayer && killer.Hero.Hp > 0 && killer.Hero.Hp < killer.Hero.MaxHp)
-                {
-                    int heal = !IsPveRoom && killer.Hero.HeroId == 110 ? 4 : 2;
-                    int ori = killer.Hero.Hp;
-                    killer.Hero.Hp = Math.Min(killer.Hero.MaxHp, ori + heal);
-                    int real = killer.Hero.Hp - ori;
-                    if (real > 0)
-                    {
-                        postEffects.Add(new HeroAttrEffect
-                        {
-                            PlayerId = killer.Id,
-                            Hp = new HeroHpChangeS2C { PlayerId = killer.Id, ChangeHp = real, OriHp = ori, CurrHp = killer.Hero.Hp, RealChangeHp = real, RealHp = killer.Hero.Hp, MaxHp = killer.Hero.MaxHp }
-                        });
-                        await PushHeroAttrsLockedAsync(monster.Id, CauseOrigin.Types.source.Skill, 102311, postEffects);
-                    }
-                }
-                return true;
-            }
-
-            case Lib82016MonsterMutantTeapot:
-            {
-                // 102411：击倒抽 1 张牌
-                if (killerIsPlayer)
-                {
-                    int handLimit = _configs.GetHandCardLimit(Room.MapType);
-                    if (killer.Hero.Cards.Count < handLimit)
-                    {
-                        DrawCardsIntoHero(killer.Hero, 1, null);
-                        postEffects.Add(BuildCardChangeEffect(killer.Id, killer.Hero));
-                        await PushHeroAttrsLockedAsync(monster.Id, CauseOrigin.Types.source.Skill, 102411, postEffects);
-                    }
-                }
-                return true;
-            }
-
+            // 102311 / 102411 were already paid once in MonsterDrops, for all maps.
+            // Library objectives above still advance normally.
             default:
                 return true;
         }
@@ -2374,11 +2235,11 @@ public sealed partial class GameRoom
 
     /// <summary>
     /// 在 ExecuteBattleDefendChoiceAsync 计算完 needFightBack 后调用：
-    /// 若守方使用 10014 且闪避成功（damage == 0），预览层即允许触发反击（让 BattleChoiceS2C.ExistFightBack 提前为 true）。
+    /// 若守方使用 10014 且闪避骰点判定成功，预览层即允许触发反击（让 BattleChoiceS2C.ExistFightBack 提前为 true）。
     /// </summary>
-    private bool ShouldEnableCounterFrom10014PreviewLocked(bool dodge, int damage, bool defAlive)
+    private bool ShouldEnableCounterFrom10014PreviewLocked(bool success, bool defAlive)
     {
-        return dodge && damage == 0 && defAlive && _libBattle10014UsedCount > 0 && _battle != null && !_battle.IsFightBackPhase;
+        return success && defAlive && _libBattle10014UsedCount > 0 && _battle != null && !_battle.IsFightBackPhase;
     }
 
     /// <summary>
@@ -2477,7 +2338,7 @@ public sealed partial class GameRoom
 
             case Lib82016CardDonut: // 21033 甜甜圈：10 格内 1 名友方回复 3 HP，若当前 HP <= 50% MaxHp 则改为回复 5 HP
             {
-                var ally = (targetPlayer?.Hero != null && targetPlayer.Hero.Hp > 0 && !IsMonsterActor(targetPlayer)
+                var ally = IsPveRoom ? targetPlayer : (targetPlayer?.Hero != null && targetPlayer.Hero.Hp > 0 && !IsMonsterActor(targetPlayer)
                             && targetPlayer.Hero.TeamId == hero.TeamId
                             && _board.GetDistance(hero.NodeId, targetPlayer.Hero.NodeId) <= 10)
                     ? targetPlayer
@@ -2487,7 +2348,7 @@ public sealed partial class GameRoom
                         .OrderBy(p => (double)p.Hero.Hp / Math.Max(1, p.Hero.MaxHp))
                         .FirstOrDefault() ?? caster;
 
-                int healVal = (ally.Hero.Hp * 2 <= ally.Hero.MaxHp) ? 5 : 3;
+                int healVal = CountsAsHalfHealth(ally) ? 5 : 3;
                 applyCardHeal(ally, healVal);
                 Console.WriteLine($"[Card/21033] {caster.Nick} 对 {ally.Nick} 使用【甜甜圈】，回复 {healVal} 点生命值");
                 return true;

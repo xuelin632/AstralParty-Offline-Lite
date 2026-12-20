@@ -160,11 +160,15 @@ internal static partial class Program
             int skill = (int)Invoke(g, "GetPlayerActiveSkillId", p);
             p.Hero.SkillCds[skill] = 3;
             var board = Get<BoardMap>(g, "_board");
+            // This fixture drives each step itself. Do not also schedule landings that can
+            // end this same turn while the next simulated step is being checked.
+            Get<CancellationTokenSource>(g, "_roomCts").Cancel();
             foreach (int node in new[] { 2, 3, 4, 5 })
             {
                 board.GetNode(node).LandType = (int)(node <= 3 ? LandType.Born : LandType.FillingStation);
-                Set(g, "_currentMoveRemaining", 2);
+                Set(g, "_currentMoveRemaining", 1);
                 await Call(g, "ExecuteMoveStepsLockedAsync", p, node);
+                Require(p.Hero.NodeId == node, $"Unexpected path at node {node}");
                 Require(p.Hero.SkillCds[skill] == (node <= 3 ? 3 : 1), $"CD after node {node}");
             }
         }

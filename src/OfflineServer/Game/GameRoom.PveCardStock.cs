@@ -76,6 +76,29 @@ public sealed partial class GameRoom
         }
     }
 
+    // Shop gifts are effects. On a draw tile the first valid card sets the pool for the pair.
+    private int DealLandingCards(Player player, bool shop)
+    {
+        var hero = player.Hero;
+        int before = hero.Cards.Count;
+        var effects = _configs.GetPublicDeckCards(Room.MapId, Room.MapType, CardType.Effect)
+            .Where(c => c.CardType == CardType.Effect).ToList();
+        if (shop)
+            DealFromPublicPool(hero, effects, 1, int.MaxValue);
+        else
+        {
+            var combat = _configs.GetPublicBattleCards(Room.MapId, Room.MapType, null)
+                .Where(c => c.CardType is CardType.Attack or CardType.Defend).ToList();
+            var pool = effects.Concat(combat).ToList();
+            int first = PickPublicIndex(pool, c => c.Id, hero);
+            if (first < 0) return 0;
+            hero.Cards.Add(CreateCardInfo(pool[first].Id));
+            DealFromPublicPool(hero, pool[first].CardType == CardType.Effect ? effects : combat, 1, int.MaxValue);
+        }
+        NormalizeHeroCards(hero);
+        return hero.Cards.Count - before;
+    }
+
     // Only for an effect that names a specific card (e.g. map event 30019).
     private CardInfo TakeNamedPublicCard(Hero owner, int id) =>
         PublicCardAvailable(id, owner, false, false) ? CreateCardInfo(id) : CreateGeneratedCard(id);

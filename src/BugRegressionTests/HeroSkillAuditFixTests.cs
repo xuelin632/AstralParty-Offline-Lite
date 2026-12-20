@@ -476,9 +476,10 @@ internal static partial class Program
         Require(eventAt >= 0 && Array.FindIndex(pushes, x => x is UpdateHeroAttrS2C { Cause.Id: 12702, Cause.S: CauseOrigin.Types.source.Event }) > eventAt,
             "调查属性先于事件");
         await Call(f.Game, "PromptThrowDiceLockedAsync", f.Player, false);
-        Require(PendingCommand(f.Game) == CmdIds.AbandonCardC2S && Cards(rin).Contains(20031), "调查书页超限未弹弃牌");
+        Require(PendingCommand(f.Game) == CmdIds.ThrowDiceC2S && Cards(rin).Contains(20031), "书页打断了别人的行动");
+        await CheckOwnerOverflow(f, rin);
         await f.Game.HandleAbandonCardAsync(6, new AbandonCardC2S(), rin.Id);
-        Require(PendingCommand(f.Game) == CmdIds.ThrowDiceC2S, "弃牌后未恢复原操作");
+        Require(rin.Hero.Cards.Count == _configs.GetHandCardLimit(f.Game.Room.MapType), "书页超限未结算");
         await Call(f.Game, "ProcessTurnStartBuffsLockedAsync", rin);
         Require(Status(rin, 1270202) != null, "隐匿提前消失");
         Defeat(f, rin);
@@ -532,7 +533,10 @@ internal static partial class Program
         Require(Changes(f).Single(x => x.SelectLand != null).SelectLand.NodeIds.SequenceEqual(new[] { 3 }), "深渊动画中心错误");
         Get<Dictionary<long, int>>(f.Game, "_turnMoveBonus").Clear();
         int old = Buff(f.First, 1291202);
-        Invoke(f.Game, "ActivateTentacles", f.Player, 3, 1, new List<HeroAttrEffect>(), new List<Player>());
+        var hit = f.Sink.Pushes.OfType<UpdateHeroAttrS2C>().Last(m => m.EffectDatas.Any(e => e.Hp?.DamageType == 9));
+        Require(hit.Cause.S == CauseOrigin.Types.source.LandBuff &&
+            f.Game.Room.LandBuffs[3].Buffs.ContainsKey(hit.Cause.Id), "触须伤害未指向地块实例");
+        await Call(f.Game, "ActivateTentaclesAsync", f.Player, 3, 1, new List<HeroAttrEffect>(), new List<Player>());
         Require(old > 0 && Buff(f.First, 1291202) == old + 1, "深渊减速未触发侵蚀");
         f.Game.Room.Round++;
         Invoke(f.Game, "ExpireRoundChips", new List<HeroAttrEffect>());
@@ -582,7 +586,8 @@ internal static partial class Program
         var req = new UseEffectCardC2S { UseSkill = true, SkillId = 30302, TargetIds = { a.Id } };
         req.CardUniqueIds.AddRange(f.Player.Hero.Cards.Take(3).Select(c => c.UniqueId));
         await f.Game.HandleUseEffectCardAsync(44, req, 1);
-        Require(f.Player.Hero.Cards.Count == count && PendingCommand(f.Game) == CmdIds.AbandonCardC2S, "重抽时吞牌");
+        Require(f.Player.Hero.Cards.Count == count && PendingCommand(f.Game) != CmdIds.AbandonCardC2S, "重抽时吞牌或提前弃牌");
+        await CheckOwnerOverflow(f, f.Player);
         await Call(f.Game, "ProcessTurnStartBuffsLockedAsync", a);
         Require(Status(a, 3030101) != null && Status(a, 3031102) != null && Speed() == 3, "效果牌和诅咒牌未合并");
         await Call(f.Game, "ClearTurnTempBonusesLockedAsync", a.Id);
@@ -718,14 +723,15 @@ internal static partial class Program
         {
             Invoke(f.Game, "SetMisakiSwordQiLocked", p, 3, new List<HeroAttrEffect>());
             await Cast(f, target: f.First.Id);
-            Require(p.Hero.Cards.Count == count && Buff(p, 1151201) == 3 && Status(p, 1150101) == null, "满手名刀溢出或剑气图标重复");
+            Require(p.Hero.Cards.Count == count + 1 && p.Hero.Cards.Last().CardId == 10007 && Buff(p, 1151201) == 1 && Status(p, 1150101) == null, "满手名刀或剑气层数错误");
         }
         else if (id == 113)
         {
             var sister = Add(f, 123, 3);
             FillHand(f, sister);
             await Cast(f);
-            Require(sister.Hero.Cards.Count == count, "姐妹联动超过手牌上限");
+            Require(sister.Hero.Cards.Count == count + 1 && Cards(sister).Contains(20027), "姐妹联动漏发");
+            await CheckOwnerOverflow(f, sister);
         }
         else if (id == 116)
         {

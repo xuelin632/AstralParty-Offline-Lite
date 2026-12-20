@@ -62,9 +62,9 @@ internal static partial class Program
         Require(MissionOffers(f, 2).SequenceEqual(new[] { 50010 }), "Do not pad a short pool with invalid relics");
         f.Player.Hero.SelectRelics[50010] = true;
         Require(MissionOffers(f, 1).Count == 0, "No available mission relics");
-        Get<Queue<(int, int)>>(f.Game, "_libPendingMissionRelicQueue").Enqueue((321100, 1));
+        ReadyObjective(f.Game, 321100);
         await Call(f.Game, "ContinueLibrary82016RoundEndPipelineLockedAsync");
-        Require(PendingCommand(f.Game) != CmdIds.SelectRelicC2S && !Get<bool>(f.Game, "_libWaitingMissionRelicChoice"),
+        Require(PendingCommand(f.Game) != CmdIds.SelectRelicC2S && Get<int>(f.Game, "_roundMissionRelicTier") == 0,
             "No empty prompt when the player has exhausted the pool");
     }
 
@@ -75,9 +75,8 @@ internal static partial class Program
         g.Room.MapId = 82016;
         g.Room.UpgradePlan = 4;
         f.Player.Hero.ReRollNum = 1;
-        var queue = Get<Queue<(int, int)>>(g, "_libPendingMissionRelicQueue");
-        queue.Enqueue((321110, 2));
-        queue.Enqueue((321130, 3));
+        ReadyObjective(g, 321110);
+        ReadyObjective(g, 321130);
         SelectRelicC2S Prompt() => SelectRelicC2S.Parser.ParseFrom(f.Sink.Pushes.OfType<PredictActionS2C>()
             .Last().Actions.Single(a => a.Id == CmdIds.SelectRelicC2S).Data);
         await Call(g, "ContinueLibrary82016RoundEndPipelineLockedAsync");
@@ -137,7 +136,7 @@ internal static partial class Program
         using var spirit = new Fixture();
         spirit.Game.Room.MapId = 82008;
         ExhaustRelics(spirit);
-        bool prompt = await (Task<bool>)Invoke(spirit.Game, "PromptRoundMissionRelicLockedAsync", spirit.Player, 3, null);
+        bool prompt = await (Task<bool>)Invoke(spirit.Game, "BeginMissionChoicesAsync", 320230, 3);
         Require(!prompt && Get<int>(spirit.Game, "_roundMissionRelicTier") == 0, "Empty festival selection");
     }
 
@@ -147,13 +146,12 @@ internal static partial class Program
         f.Game.Room.MapId = 82016;
         ExhaustRelics(f);
         f.Player.Hero.SelectRelics.Remove(50001);
-        var queue = Get<Queue<(int, int)>>(f.Game, "_libPendingMissionRelicQueue");
-        queue.Enqueue((321100, 1));
-        queue.Enqueue((321110, 2));
+        ReadyObjective(f.Game, 321100);
+        ReadyObjective(f.Game, 321110);
         await Call(f.Game, "ContinueLibrary82016RoundEndPipelineLockedAsync");
-        Require(Get<List<int>>(f.Game, "_currentRelicOffers").SequenceEqual(new[] { 50001 }), "Last relic not offered");
+        Require(SelectRelicC2S.Parser.ParseFrom(LastRelicPrompt(f).Single().Data).Relics.SequenceEqual(new[] { 50001 }), "Last relic not offered");
         await f.Game.HandleSelectRelicAsync(1, new SelectRelicC2S { Idx = 0 }, f.Player.Id);
-        Require(f.Player.Hero.SelectRelics[50001] && f.Game.Room.Round == 2 && queue.Count == 0 &&
+        Require(f.Player.Hero.SelectRelics[50001] && f.Game.Room.Round == 2 && f.Game.Room.MapMissions.All(x => x.MissionState == MapMission.Types.State.Complete) &&
             PendingCommand(f.Game) != CmdIds.SelectRelicC2S, "Queue stalled after last eligible relic");
 
         using var reroll = new Fixture();

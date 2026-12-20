@@ -405,8 +405,11 @@ internal static partial class Program
                     m.Hero.Hp = 0;
                     await Call(g, "OnMonsterKilledInPveLockedAsync", p, m);
                 }
+                Require(room.MapMissions.Any(x => x.MissionId == 321210 && x.MissionState == MapMission.Types.State.Accept &&
+                    x.Targets.All(t => t.TargetNum == 0)) && room.GameProgress == 1 && Count(1071) == 0, "Early boss from task reward");
+                await Call(g, "OfferRoundMissionRewardsLockedAsync");
                 Require(room.MapMissions.Any(x => x.MissionId == 321210 && x.MissionState == MapMission.Types.State.Complete)
-                    && room.GameProgress == 1 && Count(1071) == 0, "Early boss from task reward");
+                    && Count(1071) == 0, "Mission did not settle or spawned a boss");
                 break;
             case "GardenDeath":
                 Init(82017);
@@ -722,6 +725,9 @@ internal static partial class Program
                         await Call(g,"OnMonsterKilledInPveLockedAsync",p,m);
                     }
                     await Call(g,"BeginNextRoundLockedAsync");
+                    Require(PendingCommand(g) == CmdIds.SelectRelicC2S && Get<int>(g,"_roundMissionRelicTier") == 2,
+                        "Missing tier 2 reward before vote");
+                    await g.HandleSelectRelicAsync(4, new SelectRelicC2S { Idx = 0 }, p.Id);
                     Require(PendingCommand(g)==5309 && room.VoteIds.Count==2,"Vote not offered");
                     var originalVote = f.Sink.Pushes.OfType<PredictActionS2C>().SelectMany(x => x.Actions)
                         .Last(x => x.Id == CmdIds.VoteC2S && x.PlayerId == p.Id);
@@ -733,9 +739,6 @@ internal static partial class Program
                     await Call(g, "TryBotDecisionAsync", retryVote);
                     Require(room.CampId == allyId && !p.IsBot, "Auto-confirm must keep the highlighted option");
                     await g.HandleBranchVoteAsync(3,p.Id,0,true);
-                    Require(PendingCommand(g) == CmdIds.SelectRelicC2S && Get<int>(g,"_roundMissionRelicTier") == 2,
-                        "Missing tier 2 reward after vote");
-                    await g.HandleSelectRelicAsync(4, new SelectRelicC2S { Idx = 0 }, p.Id);
                     Require(PendingCommand(g) != CmdIds.SelectRelicC2S, "Duplicate vote reward");
                     var head = room.Monsters.Single(m=>m.Hero.HeroId is 1026 or 1027);
                     Require(room.CampId==allyId && head.Hero.NodeId==47 && head.Hero.HeroId != allyId - 1000 &&

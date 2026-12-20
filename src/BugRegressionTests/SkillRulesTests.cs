@@ -20,7 +20,12 @@ internal static partial class Program
             await Cast(f);
             if (i == 3) Require(Buff(p, 1081201) == 24 && h.SelectRelics.Count == 0, "Early chip");
         }
-        Require(h.SelectRelics.Count == 1 && Buff(p, 1081201) >= 5, "Missing chip or remainder");
+        Require(h.SelectRelics.Count == 0 && Buff(p, 1081201) == 30, "Restock fired mid-turn");
+        await Call(g, "EndCurrentTurnLockedAsync");
+        var menu = SelectRelicC2S.Parser.ParseFrom(LastRelicPrompt(f).Single().Data);
+        Require(menu.Relics.Count == 3 && Buff(p, 1081201) == 5, "Restock choices or remainder");
+        await g.HandleSelectRelicAsync(31, new SelectRelicC2S { Idx = 1 }, p.Id);
+        Require(h.SelectRelics.Count == 1 && f.Sink.Frames.Select(x => x.Message).OfType<SelectRelicS2C>().Last().RelicId == menu.Relics[1], "Restock ignored selection");
         int before = Buff(p, 1081201);
         var hand = (HeroAttrEffect)Invoke(g, "BuildCardChangeEffect", p.Id, h);
         await Call(g, "PushHeroAttrsLockedAsync", p.Id, CauseOrigin.Types.source.Unknown, 0L, new[] { hand });
@@ -143,6 +148,11 @@ internal static partial class Program
             case 108:
                 for (int i = 0; i <= _configs.GetHandCardLimit(g.Room.MapType); i++) Card(f, p, 10001);
                 await Call(g, "TryPromptAbandonCardIfOverflowLockedAsync", p, null);
+                if (!pvp)
+                {
+                    Require(PendingCommand(g) != CmdIds.AbandonCardC2S, "Unexpected mid-turn discard");
+                    await Call(g, "EndCurrentTurnLockedAsync");
+                }
                 Require(PendingCommand(g) == CmdIds.AbandonCardC2S, "Mimi overflow prompt");
                 int beforeDiscard = h.Cards.Count;
                 await g.HandleAbandonCardAsync(1, new AbandonCardC2S { CardUniqueIds = { h.Cards[0].UniqueId } }, p.Id);
@@ -218,8 +228,8 @@ internal static partial class Program
                 int gift = h.Cards.Single().UniqueId;
                 await Request(ally.Id, 0, 0, gift);
                 Require(h.Cards.Count == 0 && h.UseSkillNum == 7 && h.Gold == 27 && ally.Hero.Cards.Any(c => c.UniqueId == gift)
-                    && PendingCommand(g) == CmdIds.AbandonCardC2S && Get<long>(Value(g, "_pending"), "PlayerId") == ally.Id,
-                    "Full hand must accept the gift and prompt its recipient");
+                    && PendingCommand(g) != CmdIds.AbandonCardC2S, "The gift cannot interrupt another seat");
+                await CheckOwnerOverflow(f, ally);
                 await g.HandleAbandonCardAsync(51, new AbandonCardC2S { CardUniqueIds = { gift } }, ally.Id);
                 Require(ally.Hero.Cards.Count == _configs.GetHandCardLimit(g.Room.MapType) && !ally.Hero.Cards.Any(c => c.UniqueId == gift),
                     "Gift discard did not resolve");

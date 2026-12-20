@@ -272,7 +272,7 @@ public sealed partial class GameRoom
                 break;
             case 107301:
                 var bear=Near(5).MinBy(D);
-                if(bear==null) return false;
+                if(bear==null) break; // 空放仍进入本次技能冷却
                 hit(bear,2);
                 Tag(bear);
                 break;

@@ -97,7 +97,7 @@ public sealed partial class GameRoom
                 Hp = new HeroHpChangeS2C
                 {
                     PlayerId = victim.Id,
-                    ChangeHp = victim.Hero.Hp - ori,
+                    ChangeHp = IsPveRoom ? -d : victim.Hero.Hp - ori,
                     OriHp = ori,
                     CurrHp = victim.Hero.Hp,
                     RealChangeHp = victim.Hero.Hp - ori,
@@ -276,7 +276,7 @@ public sealed partial class GameRoom
     // ==================== 2. PVE 队友同格连携追击 (ChainAttacker) ====================
 
     /// <summary>
-    /// PVE 中玩家主动攻击怪物且未一击毙命时，若攻击方同格存在存活友方英雄，触发官方连携追击！
+    /// 只有技能建立了连携关系才追击。站在同格本身不会追加伤害。
     /// </summary>
     private (long chainAllyId, int chainDamage) TryResolvePveChainAttackLocked(Player attacker, Player defender, int primaryDamage)
     {
@@ -291,17 +291,7 @@ public sealed partial class GameRoom
             return (fox.Id, damage);
         }
 
-        var ally = Room.Players.FirstOrDefault(p =>
-            p.Id != attacker.Id &&
-            p.Hero != null &&
-            p.Hero.Hp > 0 &&
-            p.Hero.TeamId == attacker.Hero.TeamId &&
-            (p.Hero.NodeId == attacker.Hero.NodeId || p.Hero.NodeId == defender.Hero.NodeId));
-
-        if (ally == null) return (0, 0);
-        int chainDmg = Math.Max(1, ally.Hero.Attack + 1);
-        Console.WriteLine($"[ChainAttack] 触发同格连携追击！{ally.Nick} 助战 {attacker.Nick} 追加 {chainDmg} 点连携伤害！");
-        return (ally.Id, chainDmg);
+        return (0, 0);
     }
 
     // ==================== 3. HeroId 301~308 全部 8 名联动角色主动技能 ====================
@@ -441,14 +431,14 @@ public sealed partial class GameRoom
             }
             if (!changed) continue;
             mm.LastProgressPlayerId = triggerPlayerId;
-            if (mm.Targets.All(t => t.TargetNum <= 0))
+            if (mm.Targets.All(t => t.TargetNum <= 0) && !DeferObjectiveUntilRoundEnd(mm.MissionId))
             {
                 mm.MissionState = MapMission.Types.State.Complete;
                 _ = GrantCompletedMissionRewardAsync(mm, triggerPlayerId);
             }
             else
             {
-                _ = _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mm });
+                _ = _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mm.Clone() });
             }
         }
     }
@@ -459,7 +449,7 @@ public sealed partial class GameRoom
     private async Task GrantCompletedMissionRewardAsync(MapMission done, long triggerPlayerId, bool notify = true)
     {
         QueueConfiguredRelicReward(done.MissionId);
-        if (notify) await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = done });
+        if (notify) await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = done.Clone() });
 
         // 两条魔法学院路线都把每人星币数放在第三项。安全官的专属牌由事件 32046 发放。
         // 其他任务的参数可能是怪物、事件或道具 ID，不能当作通用钱牌奖励。

@@ -10,7 +10,7 @@ namespace OfflineServer.Net;
 
 internal record SeatRequest(long RoomId, string Password, long Id, string Nick, byte[] Fashion, string Build)
 {
-    public const string CurrentBuild = "1.1.20";
+    public const string CurrentBuild = "1.1.21";
 }
 
 public sealed partial class ClientSession
@@ -45,7 +45,7 @@ public sealed partial class ClientSession
         CmdIds.StopOrContinueC2S or CmdIds.TriggerHospitalC2S or CmdIds.LandChoiceTargetC2S or
         CmdIds.TriggerDestinyC2S or CmdIds.TriggerDivinationC2S or CmdIds.StartGambleC2S or
         CmdIds.GambleThrowDicC2S or CmdIds.AskReviveTeammateC2S or CmdIds.SelectMechanismC2S or
-        CmdIds.VendorBuyCardC2S or CmdIds.GetHeroInfoC2S or CmdIds.GetHeroRoundEffectC2S or
+        CmdIds.VendorBuyCardC2S or CmdIds.BuyPlantC2S or CmdIds.SelectPlantCardC2S or CmdIds.GetHeroInfoC2S or CmdIds.GetHeroRoundEffectC2S or
         CmdIds.SendChatC2S or CmdIds.RoomShortChatC2S or CmdIds.RoomKickPlayerC2S;
 
     async Task CloseLan()

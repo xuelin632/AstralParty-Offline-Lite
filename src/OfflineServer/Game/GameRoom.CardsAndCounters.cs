@@ -256,13 +256,13 @@ public sealed partial class GameRoom
     /// </summary>
     private Task<bool> TryPromptAbandonCardIfOverflowLockedAsync(Player player, Func<Task> onAfterAbandon = null)
     {
-        // 凛在自己的合作行动中可以先用掉书页。其他玩家行动中的被动赠牌仍按原流程处理。
-        if (IsPveRoom && !_inMonsterPhase && player?.Hero?.HeroId == 121 &&
-            _currentTurnIndex >= 0 && _currentTurnIndex < Room.Players.Count &&
-            Room.Players[_currentTurnIndex].Id == player.Id)
-            return Task.FromResult(false);
+        // 合作中只在持牌人本次行动结束时处理超限，不能打断其他玩家。
+        if (IsPveRoom) return Task.FromResult(false);
         return ResolveHandOverflowAsync(player, onAfterAbandon);
     }
+
+    // This affects the receiving hand only. Deck stock, draw count and costs still apply.
+    private int DealLimit(int mapType) => IsPveRoom ? int.MaxValue : _configs.GetHandCardLimit(mapType);
 
     private async Task<bool> ResolveHandOverflowAsync(Player player, Func<Task> onAfterAbandon)
     {
@@ -414,7 +414,7 @@ public sealed partial class GameRoom
     {
         var hero = caster.Hero;
         var th = targetPlayer?.Hero;
-        int handLimit = _configs.GetHandCardLimit(Room?.MapType ?? 1);
+        int handLimit = DealLimit(Room?.MapType ?? 1);
 
         switch (SpiritCard(req))
         {
@@ -538,8 +538,12 @@ public sealed partial class GameRoom
             case 21016: // 大聪明软糖：目标抽 3 张牌并移除改造
             {
                 var t = targetPlayer ?? caster;
+                int firstGift = t.Hero.Cards.Count;
                 DrawCardsAllowOverflowLocked(t, 3);
                 effects.Add(BuildCardChangeEffect(t.Id, t.Hero));
+                if (caster.Id != t.Id && caster.Hero.HeroId == HeroIdEma)
+                    for (int i = firstGift; i < t.Hero.Cards.Count; i++)
+                        OnHero308GrantedCardToOtherLocked(caster, t, t.Hero.Cards[i].CardId, effects);
                 RemoveBuffByIdLocked(t, 10009, effects);
                 RemoveBuffByIdLocked(t, 102001, effects);
                 return true;
@@ -700,7 +704,7 @@ public sealed partial class GameRoom
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = player.Id,
-                    Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = h.Hp - ori, OriHp = ori, CurrHp = h.Hp, RealChangeHp = h.Hp - ori, RealHp = h.Hp, MaxHp = h.MaxHp }
+                    Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = IsPveRoom ? -actualCurseDmg : h.Hp - ori, OriHp = ori, CurrHp = h.Hp, RealChangeHp = h.Hp - ori, RealHp = h.Hp, MaxHp = h.MaxHp }
                 });
                 if (h.Hp == 0) HandleHeroKilledLocked(null, player, effects);
                 else if (h.Hp < ori) TryTriggerDamagedPassiveLocked(player, effects);

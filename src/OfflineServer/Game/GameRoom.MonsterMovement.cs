@@ -87,6 +87,11 @@ public sealed partial class GameRoom
     {
         var h = monster.Hero;
         int here = h.NodeId, back = h.BackNodeId;
+        // A live taunt can override the stored heading, including the back edge.
+        if (Layers(monster, 10011) > 0 && _tauntedBy.TryGetValue(monster.Id, out var taunter) &&
+            targets.FirstOrDefault(p => p.Id == taunter && p.Hero?.Hp > 0) is { } ownerPlayer &&
+            ownerPlayer.Hero.NodeId != here)
+            return _board.PickStepToward(here, -1, ownerPlayer.Hero.NodeId);
         // A marked mandarin duck may turn around to follow its partner.
         if (HasMonsterPassive(monster, 104711))
         {
@@ -161,7 +166,7 @@ public sealed partial class GameRoom
             m?.Hero?.Hp is not > 0 || m.Hero.NodeId != pending.Tile) return false;
         if (await CheckVictoryLockedAsync()) return true;
         var targets = MonsterTargets(m);
-        if (targets.Count == 0) return false;
+        if (targets.Count == 0 && Room.Players.Any(p => p.Hero?.Hp > 0)) return false;
         if (RequiresCrime(m) && targets.Any(p => GetActorCrimeStacksLocked(p) > 0))
             targets.RemoveAll(p => GetActorCrimeStacksLocked(p) <= 0);
 

@@ -98,16 +98,7 @@ public sealed partial class GameRoom
     {
         if (_dragonReward || Room.Round != 1 || !Room.RoomTerms.Contains(60106)) return false;
         _dragonReward = true;
-        _missionRecipients.Clear();
-        foreach (var p in Room.Players.Where(p => p.Hero != null))
-        {
-            if (!p.IsBot) { _missionRecipients.Enqueue(p.Id); continue; }
-            int id = PickLibraryMissionRelicForTierLocked(p,1);
-            if (id <= 0) continue;
-            await _sink.SendPushAsync(CmdIds.SelectRelicS2C, new SelectRelicS2C { PlayerId = p.Id, RelicId = id });
-            await GrantAndApplyRelicLockedAsync(p,id);
-        }
-        return await NextMissionRecipient(1);
+        return await BeginMissionChoicesAsync(60106, 1);
     }
 
     private async Task RefereeSkillsAsync(Player referee)

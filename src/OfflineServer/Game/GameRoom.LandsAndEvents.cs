@@ -571,14 +571,15 @@ public sealed partial class GameRoom
                 int actualDmg = ApplyDirectDamageModsLocked(target, dmg, effects);
                 if (actualDmg <= 0) continue;
                 int ori = target.Hero.Hp;
-                target.Hero.Hp = Math.Max(0, ori - CommitMonsterDamage(target, actualDmg, effects));
+                actualDmg = CommitMonsterDamage(target, actualDmg, effects);
+            target.Hero.Hp = Math.Max(0, ori - actualDmg);
                 effects.Add(new HeroAttrEffect
                 {
                     PlayerId = target.Id,
                     Hp = new HeroHpChangeS2C
                     {
                         PlayerId = target.Id,
-                        ChangeHp = target.Hero.Hp - ori,
+                        ChangeHp = IsPveRoom ? -actualDmg : target.Hero.Hp - ori,
                         OriHp = ori,
                         CurrHp = target.Hero.Hp,
                         RealChangeHp = target.Hero.Hp - ori,
@@ -690,7 +691,7 @@ public sealed partial class GameRoom
                     {
                         int ori = h.Hp;
                         h.Hp = Math.Max(0, ori - dmg);
-                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C { PlayerId = p.Id, ChangeHp = h.Hp - ori, OriHp = ori, CurrHp = h.Hp, RealChangeHp = h.Hp - ori, RealHp = h.Hp, MaxHp = h.MaxHp } });
+                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C { PlayerId = p.Id, ChangeHp = IsPveRoom ? -dmg : h.Hp - ori, OriHp = ori, CurrHp = h.Hp, RealChangeHp = h.Hp - ori, RealHp = h.Hp, MaxHp = h.MaxHp } });
                         if (h.Hp == 0) HandleHeroKilledLocked(null, p, effects);
                         else if (h.Hp < ori) TryTriggerDamagedPassiveLocked(p, effects);
                     }
@@ -1185,7 +1186,7 @@ public sealed partial class GameRoom
         if (!player.IsBot)
         {
             long sn = NextSn();
-            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.VendorBuyCardC2S, PlayerId = player.Id, Context = node };
+            _pending = new PendingAction { Sn = sn, CmdId = CmdIds.VendorBuyCardC2S, PlayerId = player.Id, Context = new MapShopOffer(Room.Round,node.Id,_currentMoveRemaining,price) };
             await PushPredictActionLockedAsync(CmdIds.VendorBuyCardC2S, player.Id, sn, new VendorBuyCardC2S { Gold = price });
             return;
         }
@@ -1200,11 +1201,15 @@ public sealed partial class GameRoom
         try
         {
             var player = GetPlayer(playerId);
-            if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null)
+            var shop = CheckMapShop(player, CmdIds.VendorBuyCardC2S, req.Info?.Sn is > 0 ? req.Info.Sn : _pending?.Sn ?? -1);
+            if (shop == null || req.IsBuy && player.Hero.Gold < shop.Price)
             {
-                await _sink.SendAckAsync(CmdIds.VendorBuyCardS2C, upSn, new VendorBuyCardS2C { PlayerId = playerId, IsBuy = false });
+                if (upSn != 0) await _sink.RetryActionAsync(CmdIds.VendorBuyCardS2C, upSn,
+                    new VendorBuyCardS2C { PlayerId = playerId }, ShopRetry(player, CmdIds.VendorBuyCardC2S));
                 return;
             }
+            _pending = null;
+            _pendingVendorPrice = shop.Price;
             await ExecuteVendorBuyLockedAsync(player, req.IsBuy, upSn);
         }
         finally { _gate.Release(); }
@@ -1237,7 +1242,9 @@ public sealed partial class GameRoom
             Console.WriteLine($"[Land/Vendor] {player.Nick} 花费 {price} 星币从游商购得卡牌 {cardId}");
             if (await TryPromptAbandonCardIfOverflowLockedAsync(player)) return;
         }
-        await EndCurrentTurnLockedAsync();
+        if (IsPveRoom && _currentMoveRemaining > 0)
+            await AdvanceMovementAfterDiceLockedAsync(player);
+        else await EndCurrentTurnLockedAsync();
     }
 
     // ==================== 12. 机关格 (LandType.Gimmick -> 5259/5260) & 心智训练格 ====================

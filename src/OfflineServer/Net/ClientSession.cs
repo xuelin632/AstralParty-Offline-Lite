@@ -276,7 +276,7 @@ public sealed partial class ClientSession : GameRoom.IPushSink
 
                 case CmdIds.SyncRoomC2S:
                 {
-                    await SendAckAsync(CmdIds.SyncRoomS2C, upSn, new SyncRoomS2C { Room = _room?.Room });
+                    await SendAckAsync(CmdIds.SyncRoomS2C, upSn, new SyncRoomS2C { Room = _room?.Room == null ? null : _room.SnapshotWithRemainingSteps() });
                     break;
                 }
 
@@ -556,6 +556,12 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                     break;
                 }
 
+                case CmdIds.BuyPlantC2S:
+                    if (_room != null) await _room.HandleBuyPlantAsync(upSn, req.Parse(BuyPlantC2S.Parser), _playerId);
+                    break;
+                case CmdIds.SelectPlantCardC2S:
+                    if (_room != null) await _room.HandleSelectPlantCardAsync(upSn, req.Parse(SelectPlantCardC2S.Parser), _playerId);
+                    break;
                 case CmdIds.VendorBuyCardC2S:
                 {
                     var vb = req.Parse(VendorBuyCardC2S.Parser);
@@ -572,7 +578,7 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                 }
 
                 case CmdIds.GetHeroRoundEffectC2S:
-                    await SendAckAsync(CmdIds.GetHeroRoundEffectS2C, upSn, _room?.BuildRoundAwardPreview() ?? new GetHeroRoundEffectS2C());
+                    await SendAckAsync(CmdIds.GetHeroRoundEffectS2C, upSn, _room?.PreviewForSeat(_playerId) ?? new GetHeroRoundEffectS2C());
                     break;
 
                 case CmdIds.SendChatC2S:

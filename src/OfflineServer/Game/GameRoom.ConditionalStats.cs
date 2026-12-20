@@ -26,7 +26,7 @@ public sealed partial class GameRoom
         if (h.SelectRelics.Count == 0 && !_relicPanel.ContainsKey(p.Id)) return;
         bool Has(int id) => HasRelic(p, id);
         bool full = h.MaxHp > 0 && h.Hp >= h.MaxHp;
-        bool half = h.Hp > 0 && h.Hp * 2 <= h.MaxHp;
+        bool half = CountsAsHalfHealth(p);
         int atk = 0, def = 0;
         if (Has(50009)) atk += Math.Max(0, h.MaxHp - _baseMaxHpSnapshot.GetValueOrDefault(p.Id, h.MaxHp)) / 2;
         if (full && Has(50010)) atk += 2;

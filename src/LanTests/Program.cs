@@ -180,6 +180,62 @@ internal sealed class Peer : IDisposable
             foreach (var p in peers.Skip(1).Take(2)) await p.Read(CmdIds.ExitRoomS2C);
             create.Mode = 4;
             bool identityScenario = args.Contains("--identity");
+            if (!identityScenario)
+            {
+                // Drive four network sessions; seed only the completed mission, not the responses.
+                var coop = (await host.Call(CmdIds.CreateRoomC2S, new CreateRoomC2S
+                    { Mode = 4, MapId = 82007, Difficulty = 3 })).Parse(CreateRoomS2C.Parser).Room;
+                foreach (var peer in active.Skip(1))
+                {
+                    await peer.Call(CmdIds.SearchRoomC2S, new SearchRoomC2S { RoomId = coop.Id });
+                    await peer.Call(CmdIds.JoinRoomC2S, new JoinRoomC2S { RoomId = coop.Id });
+                    await peer.Call(CmdIds.RoomReadyC2S, new RoomReadyC2S { IsReady = true });
+                }
+                await host.Call(CmdIds.StartGameC2S, new StartGameC2S());
+                foreach (var peer in active.Skip(1)) await peer.Read(CmdIds.StartGameS2C);
+                for (int i=0; i<4; i++)
+                {
+                    await active[i].Call(CmdIds.ChoiceHeroC2S2, new ChoiceHeroC2S2 { HeroId = 101+i });
+                    await active[i].Call(CmdIds.AffirmHeroC2S, new AffirmHeroC2S());
+                }
+                foreach (var peer in active)
+                    await peer.Call(CmdIds.ChooseSkinC2S, new ChooseSkinC2S { Affirmed = true });
+                foreach (var peer in active)
+                {
+                    await peer.Read(CmdIds.RoomNotifyS2C);
+                    await peer.Call(CmdIds.RefreshRoomStateC2S, new RefreshRoomStateC2S { Progress=100 });
+                }
+                foreach (var peer in active)
+                {
+                    await peer.Read(CmdIds.RunningGameS2C);
+                    await peer.Read(CmdIds.RoundStartS2C);
+                    await peer.Read(CmdIds.PredictActionS2C);
+                }
+                const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var session = typeof(LanNode).GetField("Current", hidden).GetValue(host.node);
+                var match = (OfflineServer.Game.GameRoom)session.GetType().GetField("Game", hidden).GetValue(session);
+                var reward = match.GetType().GetMethod("BeginMissionChoicesAsync",hidden);
+                Check(await (Task<bool>)reward.Invoke(match,new object[]{320020,1}),"mission batch opened");
+                var menus = new Dictionary<long,party.model.Action>();
+                foreach (var peer in active)
+                {
+                    var batch = (await peer.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser);
+                    Check(batch.Actions.Count==4 && batch.Actions.Select(a=>a.Sn).Distinct().Count()==4,"four separate mission tickets");
+                    menus[peer.Id] = batch.Actions.Single(a=>a.PlayerId==peer.Id);
+                }
+                foreach (int seat in new[]{3,0,2,1})
+                {
+                    var peer=active[seat];
+                    var choice=SelectRelicC2S.Parser.ParseFrom(menus[peer.Id].Data);
+                    choice.Info = new ActionInfo { Sn=menus[peer.Id].Sn };
+                    choice.Idx=seat%choice.Relics.Count;
+                    var result=(await peer.Call(CmdIds.SelectRelicC2S,choice)).Parse(SelectRelicS2C.Parser);
+                    Check(result.PlayerId==peer.Id && result.RelicId==choice.Relics[choice.Idx], "mission seat " + (seat+1));
+                }
+                Check(match.Room.Players.All(p=>p.Hero.SelectRelics.Count>0),"four-seat mission 4-1-3-2");
+                await host.Call(CmdIds.ExitRoomC2S,new ExitRoomC2S());
+                foreach (var peer in active.Skip(1)) await peer.Read(CmdIds.ExitRoomS2C);
+            }
             create.MapId = identityScenario ? 82012 : 82008;
             create.Difficulty = 4;
             create.Pwd = "";
@@ -242,7 +298,7 @@ internal sealed class Peer : IDisposable
             await host.Call(CmdIds.CreateRoomC2S, create, true);
             var preview = (await guest.Call(CmdIds.GetHeroRoundEffectC2S, new GetHeroRoundEffectC2S())).Parse(GetHeroRoundEffectS2C.Parser);
             Check(game.Room.Id == second.Id && game.Room.State == Room.Types.State.Running, "repeat create preserves live match");
-            Check(preview.Gold == 0 && preview.CardNum == 0, "first round reward reflects mode");
+            Check(preview.Gold == 5 && preview.CardNum == 1, "first round reward reflects mode");
             if (identityScenario)
             {
                 var emma = game.Room.Players.Single(p => p.Id == guest.Id);
@@ -286,6 +342,8 @@ internal sealed class Peer : IDisposable
                 return;
             }
             var victim = game.Room.Monsters.First(m => m.Hero.Hp > 6);
+            // Use a reachable monster for the visual and damage assertions.
+            victim.Hero.NodeId = game.Room.Players.Single(p => p.Id == guest.Id).Hero.NodeId;
             int before = victim.Hero.Hp;
             foreach (var bad in new[] { new UseEffectCardC2S { UseSkill = true, SkillId = int.MaxValue },
                 new UseEffectCardC2S { CardId = 21012 } })

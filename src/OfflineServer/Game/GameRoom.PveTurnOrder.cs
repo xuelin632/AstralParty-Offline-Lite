@@ -101,8 +101,11 @@ public sealed partial class GameRoom
             !SkipBranchEncounter(m) && !IsAlanaIronMaidenActiveLocked(m))
             .OrderBy(PveOrderKey);
 
+    private bool IsDormantBoss(Player m) => !_bossAwakened &&
+        (Room.MapId == 82007 && m.Hero.HeroId == 1004 || Room.MapId == 82008 && m.Hero.HeroId == 1011);
+
     private bool EligibleForMonsterPhase(Player monster) =>
-        monster?.Hero?.Hp > 0 && monster.Hero.HeroId is not (1050 or 1059) && (IsLibrary82016Room || _bossAwakened ||
+        monster?.Hero?.Hp > 0 && monster.Hero.HeroId is not (1050 or 1059) && (IsLibrary82016Room || _bossAwakened || IsDormantBoss(monster) ||
             monster.Hero.MonsterType != Hero.Types.MonsterType.PveBoss);
 
     private void RegisterLateMonster(Player monster, int batch = 0, int position = 0)

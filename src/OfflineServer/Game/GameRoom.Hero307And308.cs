@@ -526,7 +526,8 @@ public sealed partial class GameRoom
         if (dmg <= 0) return false;
 
         int ori = victim.Hero.Hp;
-        victim.Hero.Hp = Math.Max(0, ori - CommitMonsterDamage(victim, dmg, effects));
+        int committedDamage = CommitMonsterDamage(victim, dmg, effects);
+            victim.Hero.Hp = Math.Max(0, ori - committedDamage);
         int realDmg = ori - victim.Hero.Hp;
         _playerDamage[caster.Id] = _playerDamage.GetValueOrDefault(caster.Id) + realDmg;
 
@@ -536,13 +537,13 @@ public sealed partial class GameRoom
             Hp = new HeroHpChangeS2C
             {
                 PlayerId = victim.Id,
-                ChangeHp = -dmg,
+                ChangeHp = IsPveRoom ? -committedDamage : -dmg,
                 OriHp = ori,
                 CurrHp = victim.Hero.Hp,
                 RealChangeHp = -realDmg,
                 RealHp = victim.Hero.Hp,
                 MaxHp = victim.Hero.MaxHp,
-                DamageType = 1,
+                DamageType = isTentacle && IsPveRoom ? 9 : 1,
                 Killer = caster.Id
             }
         });

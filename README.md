@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.20-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.20-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.21-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.21-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -39,6 +39,19 @@
 </details>
 
 ---
+
+## 1.1.21-lan.1 · 合作任务、手牌结算、战斗与地图修复
+
+感谢 **[YouBaoWW](https://github.com/YouBaoWW)** 提供合作 PvE 源码补丁、逐项对照清单和专项测试。本次更新在此基础上结合官服对局记录补充修复。
+
+- 多人任务筹码可同时选择，各席独立重刷、确认和超时代选。修正同轮多任务的结算顺序，防止迟到的重复应答误领后续奖励。
+- 修复水乡与学院极限血量任务、运动会五条路线的任务接取、龙宫金鳞奖励顺序、图书馆倒地进度和茶壶重复掉落。
+- 合作模式领牌可暂时超过手牌上限，完成本人行动后再处理普通牌超限。米米「过期回收」保留余数，达标后可选筹码。修复赠牌、换牌、复制与临时牌相关问题。
+- 筹码商店按个人成功购买次数每次涨价 5 星币。卡牌商店售罄后仍可转账。帕露南突破遇到大酬宾时上架 3 张效果牌和 2 张战斗牌。轮次奖励按个人显示，保留原发放周期。
+- 补齐森秋植物商店、幽魂暗巷糖果机和首星奖励。修复无技能同格追击、效果牌越界、挡伤误判闪避、战斗牌回执、魔渊触须伤害来源及部分怪物技能冷却和走位。
+- 极限任务暂按第 1 至 7 轮、生命值至少 1 且低于描述门槛处理。毒牙当刀减防、花型头饰赠牌归属、园林移速叠加、全队倒地后巡逻、嘲讽掉头、葫芦停留拾取及移动提示节奏仍需更多实战记录。
+
+联机请全员更新到 1.1.21，解压到新目录后使用 `Lan.cmd`，单机使用 `Play.cmd`。轻量包读取本机 Steam 国服资源，不含游戏美术和存档。
 
 ## 1.1.20-lan.1 · 运动会三人组队、任务奖励与角色技能
 

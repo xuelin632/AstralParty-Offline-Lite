@@ -19,6 +19,11 @@ public sealed partial class GameRoom
                 return false;
             switch (action.Id)
             {
+                case CmdIds.SelectRelicC2S when _missionChoices.Count > 0:
+                    if (!_missionChoices.TryGetValue(id, out var ticket) || ticket.Sn != action.Sn) return false;
+                    int selected = ticket.Offers.IndexOf(ChooseBotRelic(p, ticket.Offers));
+                    run = () => HandleSelectRelicAsync(0, new() { Idx = Math.Max(0, selected), Info = new ActionInfo { Sn = action.Sn } }, id);
+                    break;
                 case CmdIds.VoteC2S:
                     if (_pending?.CmdId != action.Id || !_ballots.TryGetValue(id, out long sn) || sn != action.Sn) return false;
                     if (!_manualVotes.Contains(id))
@@ -118,7 +123,16 @@ public sealed partial class GameRoom
             case CmdIds.TriggerDivinationC2S: return () => HandleTriggerDivinationAsync(0, new(), id);
             case CmdIds.AskReviveTeammateC2S: return () => HandleAskReviveTeammateAsync(0, new() { IsRevive = false }, id);
             case CmdIds.SelectMechanismC2S: return () => HandleSelectMechanismAsync(0, new(), id);
-            case CmdIds.VendorBuyCardC2S: return () => HandleVendorBuyCardAsync(0, new(), id);
+            case CmdIds.VendorBuyCardC2S:
+            case CmdIds.BuyPlantC2S:
+            case CmdIds.SelectPlantCardC2S:
+            {
+                var info = new ActionInfo { Sn = _pending.Sn };
+                if (cmd == CmdIds.VendorBuyCardC2S) return () => HandleVendorBuyCardAsync(0, new() { Info = info }, id);
+                if (cmd == CmdIds.BuyPlantC2S) return () => HandleBuyPlantAsync(0, new() { Info = info }, id);
+                // Already paid. Preserve the grant and take the first displayed option.
+                return () => HandleSelectPlantCardAsync(0, new() { Info = info, Idx = 0 }, id);
+            }
             default: return null;
         }
     }

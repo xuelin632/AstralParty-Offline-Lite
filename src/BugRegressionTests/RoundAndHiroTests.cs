@@ -46,6 +46,7 @@ internal static partial class Program
             Get<Queue<long>>(g, "_monsterTurnQueue").Enqueue(room.Monsters.First(m => m.Hero.Hp > 0).Id);
             Set(g, "_inMonsterPhase", true);
             await Call(g, "ExecuteNextMonsterTurnAsync");
+            await WaitForPatrol(() => PendingCommand(g) == CmdIds.SelectRelicC2S);
         }
         Require(room.Round == 1 && !Get<bool>(g, "_inMonsterPhase") && Get<long>(g, "_actingMonsterId") == 0 &&
             mission.MissionState == MapMission.Types.State.Complete && PendingCommand(g) == CmdIds.SelectRelicC2S,
@@ -81,9 +82,11 @@ internal static partial class Program
         int before = dean.Hp;
         Set(g, "_inMonsterPhase", true);
         await Call(g, "ExecuteNextMonsterTurnAsync");
+        await WaitForPatrol(() => room.Round == 2);
         Require(room.Round == 2 && queue.Count == 0 && !Get<bool>(g, "_inMonsterPhase") &&
             Get<long>(g, "_actingMonsterId") == 0 && dean.Hp == before - dean.MaxHp / 10 &&
-            !f.Sink.Pushes.OfType<MoveS2C>().Any(), "Skipped or duplicated end effects, or chased a downed player.");
+            f.Sink.Pushes.OfType<MoveS2C>().Any() && !f.Sink.Pushes.OfType<AskBattleS2C>().Any(),
+            "Skipped or duplicated end effects, patrol or invalid challenge against a downed player.");
         // Observe the scheduled turn. Do not invoke the revive handler directly.
         await Until(() => f.Sink.Pushes.OfType<ActionStartNotifyS2C>().Any(x => x.PlayerId == f.Player.Id && !x.IsDie),
             "Hiro never received a live turn after the wipe.");

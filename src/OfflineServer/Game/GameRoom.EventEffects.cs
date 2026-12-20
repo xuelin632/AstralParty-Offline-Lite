@@ -8,8 +8,16 @@ public sealed partial class GameRoom
 {
     private readonly HashSet<long> _saleDiscount = new();
 
+    private readonly Dictionary<long, int> _paidRelicPurchases = new();
+
+    private void RecordRelicPurchase(Player player)
+    {
+        if (IsPveRoom) _paidRelicPurchases[player.Id] = _paidRelicPurchases.GetValueOrDefault(player.Id) + 1;
+        _saleDiscount.Remove(player.Id);
+    }
+
     private int RelicPriceLocked(Player player) =>
-        Math.Max(0, _configs.RelicShopPrice - (_saleDiscount.Contains(player.Id) ? 5 : 0));
+        Math.Max(0, _configs.RelicShopPrice + 5 * _paidRelicPurchases.GetValueOrDefault(player.Id) - (_saleDiscount.Contains(player.Id) ? 5 : 0));
 
     private void HealWithOverflowLocked(Player player, int amount, List<HeroAttrEffect> effects)
     {
@@ -33,10 +41,11 @@ public sealed partial class GameRoom
         int actual = ApplyDirectDamageModsLocked(player, damage, effects);
         if (actual <= 0) return;
         int before = h.Hp;
-        h.Hp = Math.Max(0, before - CommitMonsterDamage(player, actual, effects));
+        int committedDamage = CommitMonsterDamage(player, actual, effects);
+        h.Hp = Math.Max(0, before - committedDamage);
         effects.Add(new HeroAttrEffect { PlayerId = player.Id, Hp = new HeroHpChangeS2C
         {
-            PlayerId = player.Id, ChangeHp = h.Hp - before, RealChangeHp = h.Hp - before,
+            PlayerId = player.Id, ChangeHp = IsPveRoom ? -committedDamage : h.Hp - before, RealChangeHp = h.Hp - before,
             OriHp = before, CurrHp = h.Hp, RealHp = h.Hp, MaxHp = h.MaxHp
         } });
         if (h.Hp == 0) HandleHeroKilledLocked(null, player, effects);
@@ -331,7 +340,7 @@ public sealed partial class GameRoom
 
     private void QueueHandLimitCheck(Player p)
     {
-        if (p.Hero.Cards.Count(c => !c.IsTemp) > _configs.GetHandCardLimit(Room.MapType))
+        if (!IsPveRoom && p.Hero.Cards.Count(c => !c.IsTemp) > _configs.GetHandCardLimit(Room.MapType))
             _pendingHandLimits.Add(p.Id);
     }
 
@@ -348,7 +357,7 @@ public sealed partial class GameRoom
 
     private async Task ResolvePendingHandLimitsAsync(Func<Task> next)
     {
-        if (_pendingHandLimits.Count != 0)
+        if (!IsPveRoom && _pendingHandLimits.Count != 0)
         {
             foreach (var owner in Room.Players.Where(p => p.Hero?.Hp > 0 && _pendingHandLimits.Contains(p.Id))
                                               .OrderBy(p => p.Slot))
@@ -407,7 +416,7 @@ public sealed partial class GameRoom
             // still use GrantInvestigationCard and consume public stock.
             int before = bonnie.Hero.Cards.Count;
             DealFromPublicPool(bonnie.Hero, _configs.GetPublicBattleCards(Room.MapId, Room.MapType),
-                1, _configs.GetHandCardLimit(Room.MapType), generated: true);
+                1, DealLimit(Room.MapType), generated: true);
             if (bonnie.Hero.Cards.Count > before)
             {
                 NormalizeHeroCards(bonnie.Hero);

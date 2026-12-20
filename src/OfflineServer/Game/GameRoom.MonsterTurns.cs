@@ -36,6 +36,11 @@ private int collected, dragonMilestone;
             }
         }
         await BroadcastLandBuffNodeLockedAsync(node);
+        if (Room.CampId == 2027)
+        {
+            DrawCardsAllowOverflowLocked(p, 3 * items.Length);
+            fx.Add(BuildCardChangeEffect(p.Id, p.Hero));
+        }
         if (fx.Count>0) await PushHeroAttrsLockedAsync(p.Id,CauseOrigin.Types.source.Skill,202711,fx);
         if (Room.CampId==2027) await DragonObjective(p.Id);
     }
@@ -65,6 +70,17 @@ private int collected, dragonMilestone;
         await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission=q.Clone() });
         if (left!=0) return;
 
+        // 金鳞 task 320570 publishes each fixed reward before scaling down the boss.
+        if (scales)
+        {
+            foreach (var member in Room.Players)
+            {
+                if (member.Hero == null || HasRelic(member, row.RewardParam[1])) continue;
+                await _sink.SendPushAsync(CmdIds.SelectRelicS2C,
+                    new SelectRelicS2C { PlayerId = member.Id, RelicId = row.RewardParam[1] });
+                await GrantAndApplyRelicLockedAsync(member, row.RewardParam[1]);
+            }
+        }
         var fx=new List<HeroAttrEffect>();
         if (scales)
         {
@@ -80,7 +96,7 @@ private int collected, dragonMilestone;
         ChangeMonsterHp(boss,boss.Hero.Hp-loss,fx);
         await PushHeroAttrsLockedAsync(boss.Id,CauseOrigin.Types.source.Mission,job,fx);
         foreach (var member in Room.Players)
-            if (member.Hero!=null && !HasRelic(member,row.RewardParam[1]))
+            if (!scales && member.Hero!=null && !HasRelic(member,row.RewardParam[1]))
                 await GrantAndApplyRelicLockedAsync(member,row.RewardParam[1]);
         if (boss.Hero.Hp<=0) await OnMonsterKilledInPveLockedAsync(null,boss);
     }
@@ -104,6 +120,7 @@ private int collected, dragonMilestone;
                     AdjustHeroStats(p,-pair.Value.Attack,-pair.Value.Defense,fx);
                     if (source==107501) RemoveBuffByIdLocked(p,10750101,fx);
                     if (source==106401) RemoveBuffByIdLocked(p,10640101,fx);
+                    if (source==104811) SyncMonsterSpeed(p,fx);
                 }
             }
             _timedStats.Remove(pair.Key);
@@ -175,8 +192,8 @@ private int collected, dragonMilestone;
         if(Has(107411) && h.Hp*2<=h.MaxHp) GrowForestMonster(m,107411,fx);
         if(Has(104811) && !players.Any(p=>Distance(m,p)<=4))
         {
-            _swiftUntil[m.Id]=Math.Max(Room.Round,_swiftUntil.GetValueOrDefault(m.Id));
             TimedStats(m,104811,0,2,1,fx);
+            SyncMonsterSpeed(m,fx);
         }
         if(Has(105311))
         {

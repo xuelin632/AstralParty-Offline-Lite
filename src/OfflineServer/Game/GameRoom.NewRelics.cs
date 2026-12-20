@@ -412,7 +412,7 @@ public sealed partial class GameRoom
     {
         if (Room == null || player?.Hero == null || player.Hero.Hp <= 0 || IsMonsterActor(player)) return;
         var hero = player.Hero;
-        int handLimit = _configs.GetHandCardLimit(Room.MapType);
+        int handLimit = DealLimit(Room.MapType);
 
         // 50101 花型头饰：使手牌数最少的所有友方角色获得 1 张随机卡牌
         if (HasActiveRelic(player, RelicIdFlowerHeadwear))
@@ -422,8 +422,9 @@ public sealed partial class GameRoom
                 .ToList();
             if (allies.Count > 0)
             {
+                var beforeGifts = RememberHands(player);
                 int minCards = allies.Min(p => p.Hero.Cards.Count);
-                foreach (var ally in allies.Where(p => p.Hero.Cards.Count == minCards))
+                foreach (var ally in allies.Where(p => p.Hero.Cards.Count == minCards).ToArray())
                 {
                     if (ally.Hero.Cards.Count >= handLimit) continue;
                     int beforeCount = ally.Hero.Cards.Count;
@@ -436,6 +437,7 @@ public sealed partial class GameRoom
                         OnHero308GrantedCardToOtherLocked(player, ally, drawnCardId, effects);
                     }
                 }
+                CheckGrantedCardsLocked(player, beforeGifts, effects);
             }
         }
 

@@ -15,7 +15,7 @@ internal static partial class Program
             foreach (bool bot in new[] { false, true })
                 yield return ($"Dice reward overflow {roll} bot={bot}", () => DiceRewardOverflow(roll, bot));
         yield return ("Dice neutral and temporary cards", DiceTemporaryLimit);
-        yield return ("Dice reward and pages discard in seat order", RewardSeatOrder);
+        yield return ("Dice reward and pages resolve at each owner end", RewardSeatOrder);
         yield return ("Dice reward waits for combat to finish", RewardDuringBattle);
         yield return ("Dice reward rechecks count after spending", RewardSpentBeforePrompt);
         yield return ("Dice reward in versus mode", DiceVersusLimit);
@@ -81,10 +81,11 @@ internal static partial class Program
             return;
         }
         await Call(f.Game, "PromptThrowDiceLockedAsync", p, false);
-        Require(PendingCommand(f.Game) == CmdIds.AbandonCardC2S, "missing discard");
+        Require(PendingCommand(f.Game) == CmdIds.ThrowDiceC2S, "premature dice reward discard");
+        await CheckOwnerOverflow(f, p);
         await f.Game.HandleAbandonCardAsync(2, new AbandonCardC2S { CardUniqueIds = { p.Hero.Cards[0].UniqueId } }, p.Id);
         Require(p.Hero.Cards.Count == limit && Cards(p).Contains(roll == 1 ? 20029 : 20027), "wrong card discarded");
-        Require(PendingCommand(f.Game) == CmdIds.ThrowDiceC2S, "roll prompt lost");
+        Require(Get<int>(f.Game, "_currentTurnIndex") == 1, "end did not advance once");
     }
 
     private static async Task DiceTemporaryLimit()
@@ -112,14 +113,16 @@ internal static partial class Program
         Invoke(f.Game, "GrantEventPages", new List<HeroAttrEffect>());
         await Call(f.Game, "PromptThrowDiceLockedAsync", p, false);
         long Owner() => Get<long>(Value(f.Game, "_pending"), "PlayerId");
-        Require(PendingCommand(f.Game) == CmdIds.AbandonCardC2S && Owner() == rin.Id, "wrong first seat");
+        Require(PendingCommand(f.Game) == CmdIds.ThrowDiceC2S && Owner() == p.Id, "another seat interrupted actor");
+        await CheckOwnerOverflow(f, p);
+        await f.Game.HandleAbandonCardAsync(0, new AbandonCardC2S(), p.Id);
+        Require(p.Hero.Cards.Count == limit && rin.Hero.Cards.Count == limit + 1, "wrong owner was capped");
+        await CheckOwnerOverflow(f, rin);
         long sn = Get<long>(Value(f.Game, "_pending"), "Sn");
         await f.Game.HandleAbandonCardAsync(1, new AbandonCardC2S { Info = new ActionInfo { Sn = sn - 1 } }, rin.Id);
         Require(rin.Hero.Cards.Count == limit + 1 && Owner() == rin.Id, "stale discard consumed the queue");
         await f.Game.HandleAbandonCardAsync(2, new AbandonCardC2S { Info = new ActionInfo { Sn = sn } }, rin.Id);
-        Require(rin.Hero.Cards.Count == limit && PendingCommand(f.Game) == CmdIds.AbandonCardC2S && Owner() == p.Id, "second seat skipped");
-        await f.Game.HandleAbandonCardAsync(0, new AbandonCardC2S(), p.Id);
-        Require(p.Hero.Cards.Count == limit && PendingCommand(f.Game) == CmdIds.ThrowDiceC2S, "timeout did not resume");
+        Require(rin.Hero.Cards.Count == limit && PendingCommand(f.Game) != CmdIds.AbandonCardC2S, "duplicate discard");
         Require(f.Sink.Pushes.OfType<PredictActionS2C>().SelectMany(x => x.Actions).Count(x => x.Id == CmdIds.ThrowDiceC2S) == 1,
             "original prompt repeated");
     }
@@ -132,7 +135,8 @@ internal static partial class Program
         await Call(f.Game, "GrantDiceCardsAsync", f.Player, new[] { 6 });
         Require(PendingCommand(f.Game) != CmdIds.AbandonCardC2S, "discard interrupted combat");
         await SettleTestStrike(f);
-        Require(PendingCommand(f.Game) == CmdIds.AbandonCardC2S, "monster attack skipped discard");
+        Require(PendingCommand(f.Game) != CmdIds.AbandonCardC2S, "interrupted the monster phase");
+        await CheckOwnerOverflow(f, f.Player);
         Set(f.Game, "_inMonsterPhase", true);
         await f.Game.HandleAbandonCardAsync(0, new AbandonCardC2S(), f.Player.Id);
         Require(f.Player.Hero.Cards.Count == _configs.GetHandCardLimit(f.Game.Room.MapType), "timeout overflow");
