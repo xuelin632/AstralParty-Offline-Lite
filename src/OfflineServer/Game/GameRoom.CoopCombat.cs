@@ -24,7 +24,20 @@ public sealed partial class GameRoom
             return false;
         if (card is 20008 or 21033)
             return !IsMonsterActor(t) && t.Hero.TeamId == p.Hero.TeamId;
-        return IsMonsterActor(t) && !IsBranchAlly(t) && !IsProtectedScientist(t) && t.Hero.HeroId != 1050;
+        return IsMonsterActor(t) && !t.Hero.NotSelect && !IsBranchAlly(t) && !IsProtectedScientist(t) && t.Hero.HeroId != 1050;
+    }
+
+    private bool InPvpCardRange(Player p, int card, Player t)
+    {
+        if (p?.Hero?.Hp is not > 0 || t?.Hero is not { Hp: > 0, NotSelect: false } || t.Id == p.Id || t.Hero.TeamId == p.Hero.TeamId)
+            return false;
+        var src = _board.GetNode(p.Hero.NodeId);
+        var dst = _board.GetNode(t.Hero.NodeId);
+        if (src == null || dst == null) return false;
+        if (_configs.Card != null && _configs.Card.InfoDict.TryGetValue(card, out var cfg) &&
+            !cfg.IsContainHospitalPlayer && dst.LandType == (int)LandType.Hospital)
+            return false;
+        return _board.GetDistance(p.Hero.NodeId, t.Hero.NodeId) <= EffectCardRange(p, card);
     }
 
     private bool ValidRangedCardTarget(Player p, UseEffectCardC2S req)
@@ -38,13 +51,9 @@ public sealed partial class GameRoom
 
     private bool ValidPvpRangedCardTarget(Player p, UseEffectCardC2S req)
     {
-        if (p?.Hero?.Hp is not > 0 || req.TargetNodeIds.Count != 0 || req.TargetBuildingGuids.Count != 0 || req.TargetIds.Count != 1)
+        if (req.TargetNodeIds.Count != 0 || req.TargetBuildingGuids.Count != 0 || req.TargetIds.Count != 1)
             return false;
-        var target = GetActor(req.TargetIds[0]);
-        if (target?.Hero?.Hp is not > 0 || target.Id == p.Id || target.Hero.TeamId == p.Hero.TeamId)
-            return false;
-        return _board.GetNode(p.Hero.NodeId) != null && _board.GetNode(target.Hero.NodeId) != null &&
-               _board.GetDistance(p.Hero.NodeId, target.Hero.NodeId) <= EffectCardRange(p, req.CardId);
+        return InPvpCardRange(p, req.CardId, GetActor(req.TargetIds[0]));
     }
 
     private bool ValidTrapCardTarget(Player p, UseEffectCardC2S req)
@@ -54,6 +63,113 @@ public sealed partial class GameRoom
         int dest = req.TargetNodeIds.Count == 0 ? p.Hero.NodeId : req.TargetNodeIds[0];
         return _board.GetNode(p.Hero.NodeId) != null && _board.GetNode(dest) != null &&
                _board.GetDistance(p.Hero.NodeId, dest) <= EffectCardRange(p, req.CardId);
+    }
+
+    // 统一判定当前手牌是否具备合法目标与有效射程，避免客户端对无法打出的效果牌显示金边。
+    private bool HasPlayableTargetForCard(Player caster, int cardId)
+    {
+        if (caster?.Hero is not { Hp: > 0 } hero || _board == null || _configs.Card == null)
+            return false;
+        if (IsHeldOnlyCard(cardId)) return false;
+
+        if (cardId == Lib82016CardCrimeSuspect)
+        {
+            return IsPveRoom && IsLibrary82016Room &&
+                   Room.Players.Any(a => CanReceiveCrimeSuspect(hero, a));
+        }
+        if (cardId == 21021)
+        {
+            return IsPveRoom && !Room.SkipStory && Room.MapId == 82015 && LivingMonsters(1050).Any();
+        }
+        if (cardId == 21010)
+        {
+            return IsPveRoom && Room.MapId is 82012 or 83001 or 83002 &&
+                   Room.Players.Any(a => a.Id != caster.Id && a.Hero is { Hp: > 0 } && a.Hero.TeamId == hero.TeamId);
+        }
+
+        if (!_configs.Card.InfoDict.TryGetValue(cardId, out var cfg)) return false;
+        if (cfg.CardType != CardType.Effect && !(IsPveRoom && cfg.CardType == CardType.Build))
+            return false;
+
+        if (IsTrapRangeCard(cardId))
+        {
+            return _board.GetNode(hero.NodeId) != null && EffectCardRange(caster, cardId) >= 0;
+        }
+
+        if (!IsPveRoom)
+        {
+            if (ChecksPvpCardRange(cardId))
+                return Room.Players.Any(t => InPvpCardRange(caster, cardId, t));
+            if (cardId == 20007)
+                return Room.Players.Any(t => t.Id != caster.Id && t.Hero is { Hp: > 0, NotSelect: false });
+            if (cardId == 20021)
+                return FindNextAlivePlayer(caster.Id) != null;
+            if (cardId == 20022)
+                return Room.Players.Any(t => t.Id != caster.Id && t.Hero is { Hp: > 0, NotSelect: false } && t.Hero.TeamId != hero.TeamId);
+            if (cardId == 21008)
+                return Room.Players.Any(t => t.Id != caster.Id && t.Hero is { Hp: > 0, NotSelect: false });
+            if (cardId == 21002)
+                return Room.Players.Any(t => t.Id != caster.Id && t.Hero is { Hp: > 0, NotSelect: false } && t.Hero.TeamId == hero.TeamId);
+            return true;
+        }
+
+        if (ChecksCardRange(cardId))
+        {
+            if (cardId is 20008 or 21033)
+                return Room.Players.Any(t => InCardRange(caster, cardId, t));
+            return Room.Monsters.Any(m => InCardRange(caster, cardId, m));
+        }
+        if (cardId == 21034)
+        {
+            int range = TransportRange(caster, 21034);
+            return _board.GetNode(hero.NodeId) != null && Room.Monsters.Any(m =>
+                m.Hero is { Hp: > 0, NotSelect: false } &&
+                _board.GetNode(m.Hero.NodeId) != null &&
+                !SkipBranchEncounter(m) &&
+                _board.GetDistance(hero.NodeId, m.Hero.NodeId) <= range);
+        }
+        if (cardId == 21008)
+        {
+            return Room.Players.Any(t =>
+                t.Id != caster.Id && t.Hero is { Hp: > 0, NotSelect: false } &&
+                _board.GetNode(t.Hero.NodeId) != null && t.Hero.TeamId == hero.TeamId);
+        }
+        if (cardId == 21020)
+        {
+            return _board.GetNode(hero.NodeId) != null && TransportRange(caster, 21020) >= 0;
+        }
+        if (cardId == 21002)
+        {
+            return Room.Players.Any(t =>
+                t.Id != caster.Id && t.Hero is { Hp: > 0, NotSelect: false } && t.Hero.TeamId == hero.TeamId);
+        }
+        if (cardId == 21015)
+        {
+            return Room.Players.Any(a => a.Hero?.Hp > 0 && HasModification(a));
+        }
+        if (cardId is 21017 or 21018 or 21019)
+        {
+            bool canBlue = Room.Monsters.Any(m => m.Hero is { Hp: > 0, NotSelect: false } && m.Hero.HeroId != 1001);
+            bool canRed = _board.GetNode(hero.NodeId) != null &&
+                          _configs.Card.InfoDict.TryGetValue(21019, out var redCfg) &&
+                          redCfg.Params.Count > 0 &&
+                          Room.Monsters.Any(m =>
+                              m.Hero is { Hp: > 0, NotSelect: false } &&
+                              _board.GetNode(m.Hero.NodeId) != null &&
+                              _board.GetDistance(hero.NodeId, m.Hero.NodeId) <= redCfg.Params.Last() + hero.CardDistance);
+            return cardId switch
+            {
+                21018 => canBlue,
+                21019 => canRed,
+                _ => canBlue || canRed
+            };
+        }
+        if (cardId is >= 21026 and <= 21031)
+        {
+            return Room.MapId != 82017 || GardenNodes.Skip(2).Any(FreeForestPlot);
+        }
+
+        return true;
     }
 
     // 结算内部仍按血条实际损失记伤、吸血和被动。仅输出时保留含溢出部分的数值。

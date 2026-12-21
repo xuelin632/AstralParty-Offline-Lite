@@ -189,7 +189,7 @@ public sealed partial class GameRoom
         if (req.CardId is 21017 or 21018 or 21019)
         {
             var monster = GetActor(req.TargetIds.FirstOrDefault());
-            if (req.TargetIds.Count != 1 || monster?.Hero?.Hp is not > 0 || !IsMonsterActor(monster)) return false;
+            if (req.TargetIds.Count != 1 || monster?.Hero is not { Hp: > 0, NotSelect: false } || !IsMonsterActor(monster)) return false;
             return SpiritCard(req) switch
             {
                 21018 => monster.Hero.HeroId != 1001,

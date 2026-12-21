@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.22-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.22-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.23-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.23-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -39,6 +39,16 @@
 </details>
 
 ---
+
+## 1.1.23-lan.1 · 效果牌金边射程与目标提示修复、GNU AGPL-3.0 开源协议
+
+- **修复效果牌无合法目标时仍镶金边的问题**：服务端下发可用效果牌列表（`CanUseCardIds`）时统一按真实射程与合法目标过滤：
+  - **合作模式**：指向射程牌（轨道炮、定向爆破、高升炮、激光、板砖、符卡-祸、活体书页等）与突击挑战仅在射程内（含探天卫星等射程加成）存在合法可选怪物时才显示金边；支援、你有我有、是他干的、能量补充棒、魂灵卡与森秋植物建筑牌均按真实可用条件（存活队友、改造状态、空建筑槽等）精确控制金边状态。
+  - **对战模式**：指向射程牌同步按射程、不可选中状态与医院格保护规则（`IsContainHospitalPlayer`）过滤可用提示与目标校验。
+- **保留手动点击移动体验**：即使当前手牌全部因无合法目标不可打出且主动技能在冷却中，仍停在行动阶段等待玩家手动点击「移动！」掷骰，绝不自动移动。
+- **开源协议**：为本仓库自研源码正式添加标准 **GNU AGPL-3.0** 开源协议（详见根目录 [`LICENSE`](LICENSE) 及文末说明）。
+
+联机请全员更新到 1.1.23，解压到新目录后使用 `Lan.cmd`，单机使用 `Play.cmd`。轻量包读取本机 Steam 国服资源，不含游戏美术和存档。
 
 ## 1.1.22-lan.1 · 魔法学院切图、龙宫大螃蟹、移动蓝圈与多角色机制修复
 
@@ -300,7 +310,7 @@
 
 ## 验证范围
 
-在国服 3.3.0 环境下，自动回归测试覆盖 65 组地图配置、375 行怪物难度配置以及局域网联机流程（当前全量回归 295 项 + 联机集成测试全通过）。自动测试不等同于逐个技能的官服对局复现，部分边界机制仍需实战样本继续对照完善。
+在国服 3.3.0 环境下，自动回归测试覆盖 65 组地图配置、375 行怪物难度配置以及局域网联机流程（当前全量回归 783 项 + 联机集成测试全通过）。自动测试不等同于逐个技能的官服对局复现，部分边界机制仍需实战样本继续对照完善。
 
 ## 从源码构建
 
@@ -310,12 +320,18 @@
 
 发布维护脚本 `Publish.ps1` 使用预检目录的 `src\Protocol`、上游原始 `cesium-loader-4.2.0.zip`、第三方声明目录和一个新工作目录。签名前会运行联机回归测试。如果预检生成的 `ServerData` 不在 `src` 同级目录，用 `-TestServerData` 指定其路径。脚本只生成待测试的发行目录，不上传任何文件。请勿发布本地构建目录、开发用 `Protocol`、Steam 目录、`.local` 或玩家文件。
 
+## 开源协议与声明
+
+- **本仓库开源协议**：本项目自研源码采用标准 **[GNU Affero General Public License v3.0 (GNU AGPL-3.0)](LICENSE)** 协议发布。任何基于本项目源码的修改、再分发或对外提供联机/网络服务的衍生版本，均须遵守 GNU AGPL-3.0 的署名、同协议开源及网络交互源码获取要求。
+- **适用范围边界**：上述协议**仅适用于本仓库的自研源码**，不包含亦不授予任何原游戏客户端、美术、音效、热更新资源或配置表的再分发权利。请使用你自己的合法 Steam 游戏副本。
+- **上游与第三方组件协议**：免编译发行包附带的未修改 `CesiumLoader` 4.2.0 与六项原版辅助模组分别遵循其各自的开源协议（`CesiumLoader` 本体为 GNU AGPL-3.0，SDK 为 MIT，详情见 `Payload\Loader`），其余第三方开源依赖（`.NET`、`ASP.NET Core`、`AssetsTools.NET`、`Google.Protobuf` 等）的许可与版权声明见 `Payload\Notices`。
+
 ## 致谢与第三方组件
 
 - **模组加载器与内置辅助模组原作者**：感谢 [@higashitaniyume](https://github.com/higashitaniyume)（Yume Higashitani）开源的 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)！本发行包直接使用了上游原版核心组件、SDK 及以下六项原版辅助模组（非本项目原创）：
   - `CombatOddsMod`（战斗胜率助手）、`ForkDirectionMod`（岔路地块标记）、`MapPeekMod`（选人地图预览）、`ShopRelicPeekMod`（商店与筹码看板）、`SpeedHackMod`（动画加速）、`TurnClockMod`（回合时钟）。
   - 对应源码与许可：[CesiumLoader 4.2.0 对应提交及 mods 目录](https://github.com/higashitaniyume/CesiumLoader/tree/79e9baa0edc903e8ef2eb5d51f2e131a607126f1) · [源码归档](https://github.com/higashitaniyume/CesiumLoader/archive/79e9baa0edc903e8ef2eb5d51f2e131a607126f1.zip) · [上游发布](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.2.0)。AGPL-3.0 许可证与声明见 `Payload\Loader`，SDK 使用 MIT 许可证。
-- **问题反馈与测试贡献**：感谢 [@YouBaoWW](https://github.com/YouBaoWW) 在 [Issue #2](https://github.com/xuelin632/AstralParty-Offline-Lite/issues/2) 中提交的详细复现用例、候选补丁与多轮复测验证。
+- **问题反馈与测试贡献**：感谢 [@YouBaoWW](https://github.com/YouBaoWW)（Issue #2/#3/#5/#6/#7/#8 及多项合作补丁与测试）与 [@retr0qwq](https://github.com/retr0qwq)（Issue #4）以及所有参与实测反馈的玩家！
 - **其他开源依赖**：[.NET](https://github.com/dotnet/runtime)、[ASP.NET Core](https://github.com/dotnet/aspnetcore)、[AssetsTools.NET](https://github.com/nesrak1/AssetsTools.NET)、[Google.Protobuf](https://github.com/protocolbuffers/protobuf) 等组件的许可证及声明见 `Payload\Notices`。
 
 请使用自己的合法游戏副本。项目不提供任何游戏资源的再分发授权。

@@ -79,7 +79,7 @@ foreach($framework in $runtime.includedFrameworks){
         Copy-Item -LiteralPath "$pkgs\$($framework.name).Runtime.win-x64\$($framework.version)\$name" -Destination "$dist\Notices\$($framework.name)-$name"
     }
 }
-foreach($name in 'Play.cmd','Play.ps1','Lan.cmd','Lan.ps1','Setup.ps1','Start.ps1','Firewall.ps1','README.md','Appearance.txt'){
+foreach($name in 'Play.cmd','Play.ps1','Lan.cmd','Lan.ps1','Setup.ps1','Start.ps1','Firewall.ps1','README.md','LICENSE','Appearance.txt'){
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination $package
 }
 # A local preference must never change the public default.
@@ -136,7 +136,7 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.22';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.23';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

@@ -342,8 +342,6 @@ internal sealed class Peer : IDisposable
                 return;
             }
             var victim = game.Room.Monsters.First(m => m.Hero.Hp > 6);
-            // Use a reachable monster for the visual and damage assertions.
-            victim.Hero.NodeId = game.Room.Players.Single(p => p.Id == guest.Id).Hero.NodeId;
             int before = victim.Hero.Hp;
             foreach (var bad in new[] { new UseEffectCardC2S { UseSkill = true, SkillId = int.MaxValue },
                 new UseEffectCardC2S { CardId = 21012 } })
@@ -353,6 +351,8 @@ internal sealed class Peer : IDisposable
                 Check(again.Equals(prompt) && hand.Count == 1 && victim.Hero.Hp == before,
                     "rejected guest input keeps prompt and hand " + bad.UseSkill);
             }
+            // Move a monster into range only after verifying the rejected prompt preserves the initial state.
+            victim.Hero.NodeId = game.Room.Players.Single(p => p.Id == guest.Id).Hero.NodeId;
             await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { CardId = 21001, TargetIds = { victim.Id } });
             await host.Read(CmdIds.UseEffectCardS2C);
             foreach (var peer in new[]{guest,host})

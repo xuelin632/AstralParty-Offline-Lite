@@ -41,7 +41,7 @@ public sealed partial class GameRoom
             return false;
         if (req.CardId == 21008)
             return !IsMonsterActor(target) && target.Hero.TeamId == player.Hero.TeamId;
-        return req.CardId == 21034 && IsMonsterActor(target) && !SkipBranchEncounter(target)
+        return req.CardId == 21034 && IsMonsterActor(target) && !target.Hero.NotSelect && !SkipBranchEncounter(target)
             && _board.GetDistance(player.Hero.NodeId, target.Hero.NodeId) <= TransportRange(player, req.CardId);
     }
 

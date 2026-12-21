@@ -2,6 +2,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/LICENSE
 !/Appearance.txt
 !/Lan.cmd
 !/Lan.ps1

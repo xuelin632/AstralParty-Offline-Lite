@@ -4771,23 +4771,12 @@ public sealed partial class GameRoom
     private List<int> GetUsableEffectCardIds(Hero hero)
     {
         var result = new List<int>();
-        if (_configs.Card == null) return result;
+        if (hero == null || _configs.Card == null) return result;
+        var caster = GetPlayer(hero.PlayerId) ?? Room?.Players.FirstOrDefault(p => ReferenceEquals(p.Hero, hero));
+        if (caster == null) return result;
         foreach (var c in hero.Cards)
         {
-            if (c.CardId == Lib82016CardCrimeSuspect)
-            {
-                // Playable curse in Library. Keep its original config type and
-                // do not show an unusable prompt when no living teammate exists.
-                if (IsPveRoom && IsLibrary82016Room && hero.Hp > 0 &&
-                    Room.Players.Any(a => CanReceiveCrimeSuspect(hero, a)))
-                    result.Add(c.CardId);
-                continue;
-            }
-            if (c.CardId == 21021 && (Room.SkipStory || Room.MapId != 82015 || !LivingMonsters(1050).Any())) continue;
-            if (IsHeldOnlyCard(c.CardId)) continue; // 灰烬之羽为持有生效的诅咒牌
-            if (_configs.Card.InfoDict.TryGetValue(c.CardId, out var cfg) &&
-                (cfg.CardType == CardType.Effect || (IsPveRoom && (cfg.CardType == CardType.Build ||
-                    (c.CardId == 21010 && Room.MapId is 82012 or 83001 or 83002)))))
+            if (HasPlayableTargetForCard(caster, c.CardId))
             {
                 result.Add(c.CardId);
             }
