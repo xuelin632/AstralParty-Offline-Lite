@@ -69,6 +69,7 @@ internal static partial class Program
         f.RequireTarget(f.Second.Id);
         Require(f.First.Hero.Hp==0 && p.Hero.SalaryNum==1,"First spare was missed or duplicated");
         await f.Decline();
+        await ConfirmSingleExitMoveAsync(f);
         Require(f.Second.Hero.Hp==hp-1 && p.Hero.SalaryNum==2 && p.Hero.NodeId==3,"Bad follow-up spare");
     }
 

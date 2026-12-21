@@ -241,6 +241,7 @@ public sealed partial class GameRoom
         _waveDefeats.Clear();
         _nextCreation = _branchChoice = _academyWinner = 0;
         _investigatingPhoenix = _deputySummoned = false;
+        ResetCrabEventState();
         Room.CampId = 0;
         Room.VoteIds.Clear();
         Room.VoteInfo.Clear();
@@ -464,6 +465,7 @@ public sealed partial class GameRoom
         int eventId = id switch { 2026 => 32052, 2027 => 32051, 1046 => 32081, 1047 => 32082, 1053 => 32088, _ => 0 };
         if (!Room.MapEventIds.Contains(eventId)) return;
         Room.CampId = id;
+        if (Room.MapId == 82013) _crabActivePath = null;
         var diff = _configs.GetMapDifficultyItem(Room.MapId, Room.MapDifficultyId, Room.Difficulty);
         foreach (int mid in diff.PveMissions)
         {
@@ -518,6 +520,7 @@ public sealed partial class GameRoom
             _academyWinner = Votes(1021) > Votes(1022) ? 1021 : 1022;
             var config = rules[_academyWinner].RewardConfigs;
             await _sink.SendPushAsync(CmdIds.S4ElectionResultS2C,new S4ElectionResultS2C());
+            await SwitchAcademyMapIndexLockedAsync(_academyWinner == 1021 ? 1 : 2);
             foreach (int id in config[13].Values) await ActivateBranchMissionAsync(id);
             foreach (int id in config[12].Values)
             {
@@ -744,8 +747,8 @@ public sealed partial class GameRoom
             await PushHeroAttrsLockedAsync(boss.Id, CauseOrigin.Types.source.Skill, skill, effects);
         }
 
-        // Late spawns show base stats first and inherit each global bonus exactly once.
-        bool boosted = Room.MapId == 82008 && (Room.MonsterAtkAdd != 0 || Room.MonsterDefAdd != 0);
+        // 所有合作图(除单独管理的 82016)新刷/召唤怪统一先下发基础攻防，再紧跟一条属性更新推送全局强化值。
+        bool boosted = IsPveRoom && !IsLibrary82016Room && (Room.MonsterAtkAdd != 0 || Room.MonsterDefAdd != 0);
         var snapshot = boosted ? monster.Clone() : monster;
         if (boosted)
         {
@@ -820,25 +823,6 @@ public sealed partial class GameRoom
         _waveStart[eventId] = Room.GameProgress;
         await _sink.SendPushAsync(CmdIds.MapEventS2C, new MapEventS2C { EventId = eventId });
         if (eventId is 32004 or 32009 or 32022 or 32068) _bossAwakened = true;
-        var newWave = AddProgressWaveLocked(eventId);
-        RegisterKnockoutWave(newWave);
-        foreach (var mon in newWave)
-            await PublishMonsterSpawnLockedAsync(mon);
-
-        var effects = new List<HeroAttrEffect>();
-        if (eventId == 32065)
-        {
-            foreach (var p in Room.Players.Where(p => p.Hero?.Hp > 0))
-                PutHeroStatus(p, 10009, 103301, Layers(p, 10009) + 2, 99, effects);
-        }
-        if (eventId == 32046)
-        {
-            foreach (var p in Room.Players.Where(p => p.Hero != null))
-            {
-                p.Hero.Cards.Add(CreateCardInfo(21010));
-                effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
-            }
-        }
         bool spiritEvent = Room.MapId == 82008 && eventId is 32025 or 32026 or 32070;
         if (spiritEvent) await ResolveSpiritEventLockedAsync(eventId);
         var desc = _configs.GetMapEventDesc(eventId) ?? "";
@@ -857,16 +841,44 @@ public sealed partial class GameRoom
             attack = values.Values[0];
             defense = values.Values[1];
         }
-        Room.MonsterAtkAdd += attack;
-        Room.MonsterDefAdd += defense;
-        foreach (var m in Room.Monsters.Where(m => m.Hero?.Hp > 0))
+
+        // 先对当前场上已存活的老怪应用本次全局强化并推送，再刷本波新怪（新怪自动走二段推送且不会重复叠加）。
+        if (attack != 0 || defense != 0)
         {
-            m.Hero.Attack += attack;
-            m.Hero.Defense += defense;
-            if (attack != 0) effects.Add(new HeroAttrEffect { PlayerId = m.Id,
-                Atk = new HeroAtkChangeS2C { PlayerId = m.Id, CurrAtk = m.Hero.Attack } });
-            if (defense != 0) effects.Add(new HeroAttrEffect { PlayerId = m.Id,
-                Def = new HeroDefChangeS2C { PlayerId = m.Id, CurrDef = m.Hero.Defense } });
+            var buffEffects = new List<HeroAttrEffect>();
+            foreach (var m in Room.Monsters.Where(m => m.Hero?.Hp > 0))
+            {
+                m.Hero.Attack += attack;
+                m.Hero.Defense += defense;
+                if (attack != 0) buffEffects.Add(new HeroAttrEffect { PlayerId = m.Id,
+                    Atk = new HeroAtkChangeS2C { PlayerId = m.Id, CurrAtk = m.Hero.Attack } });
+                if (defense != 0) buffEffects.Add(new HeroAttrEffect { PlayerId = m.Id,
+                    Def = new HeroDefChangeS2C { PlayerId = m.Id, CurrDef = m.Hero.Defense } });
+            }
+            Room.MonsterAtkAdd += attack;
+            Room.MonsterDefAdd += defense;
+            if (buffEffects.Count != 0)
+                await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Event, eventId, buffEffects);
+        }
+
+        var newWave = AddProgressWaveLocked(eventId);
+        RegisterKnockoutWave(newWave);
+        foreach (var mon in newWave)
+            await PublishMonsterSpawnLockedAsync(mon);
+
+        var effects = new List<HeroAttrEffect>();
+        if (eventId == 32065)
+        {
+            foreach (var p in Room.Players.Where(p => p.Hero?.Hp > 0))
+                PutHeroStatus(p, 10009, 103301, Layers(p, 10009) + 2, 99, effects);
+        }
+        if (eventId == 32046)
+        {
+            foreach (var p in Room.Players.Where(p => p.Hero != null))
+            {
+                p.Hero.Cards.Add(CreateCardInfo(21010));
+                effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
+            }
         }
         if (effects.Count != 0) await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Event, eventId, effects);
     }

@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.21-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.21-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.22-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.22-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
@@ -39,6 +39,16 @@
 </details>
 
 ---
+
+## 1.1.22-lan.1 · 魔法学院切图、龙宫大螃蟹、移动蓝圈与多角色机制修复
+
+- **魔法学院（82012）二阶段切图**：补齐代理院长路线（切换至 `Map_014`）与安全官路线（切换至 `Map_013`）及极限模式选举胜出后的棋盘切换；转阶段前自动清理旧怪与旧场地陷阱、将全员传送至新图出生点并下发 `MapIndexChangeS2C`，彻底消除二阶段格子错位。
+- **龙宫游乐园（82013）大螃蟹冲锋**：完整实现事件 `31006` 与 `MapEventCrabS2C` 两条海岸路径交替预警、轮末冲锋结算（对路径上玩家造成 2 点伤害，无人命中亦驱动客户端播动画并清红线），以及阵营投票完成后自动停蟹。
+- **移动蓝圈与转向路线提示**：统一在人类玩家掷骰或路过互动恢复移动后，先下发 `MoveC2S` 预期动作以驱动客户端生成全盘可到达蓝圈与点击变淡/转向高亮提示，同时修复 PVP 模式下 `HandleMoveAsync` 未及时清理待处理状态的问题。
+- **真梦梓（126）与水乡指挥平台（1014）**：真梦梓合作主动技能自身仅获 1 张撕咬/龙吼、不再多摸公共牌，被动「湖沼之王」改按实际发给友方的手牌总张数叠层并对齐满层觉醒状态，开局挂载可见被动 `1261301` 同步苍鲤反击来源；指挥平台出生即带 0 层「脆弱中枢」并在自身行动前归零（不删图标）。
+- **全局强化、筹码商店与细节补齐**：所有合作图全局怪物强化后新刷/召唤怪统一采用先基础后强化的二段属性推送；筹码商店弹窗补齐 `Discount` 打折角标与 `DivinationGold`；补齐地块陷阱牌（`20004/20010/20018/20033`）与 PVP 指向攻击牌射程校验、凤凰半血移速同步，以及水乡古镇传送门 `13→14→48` 出口方向覆写。
+
+联机请全员更新到 1.1.22，解压到新目录后使用 `Lan.cmd`，单机使用 `Play.cmd`。轻量包读取本机 Steam 国服资源，不含游戏美术和存档。
 
 ## 1.1.21-lan.1 · 合作任务、手牌结算、战斗与地图修复
 

@@ -236,8 +236,8 @@ public sealed partial class GameRoom
         _phoenixDamage[m.Id]=sum%30;
         if(sum>=30) AdjustHeroStats(m,sum/30,0,fx);
         bool low=m.Hero.Hp*2<=m.Hero.MaxHp;
-        if(low && _lowPhoenix.Add(m.Id)) AdjustHeroStats(m,2,0,fx);
-        if(!low && _lowPhoenix.Remove(m.Id)) AdjustHeroStats(m,-2,0,fx);
+        if(low && _lowPhoenix.Add(m.Id)) { AdjustHeroStats(m,2,0,fx); SyncMonsterSpeed(m,fx); }
+        if(!low && _lowPhoenix.Remove(m.Id)) { AdjustHeroStats(m,-2,0,fx); SyncMonsterSpeed(m,fx); }
     }
 
     private void MonsterDrops(Player killer,Player unit,List<HeroAttrEffect> fx,List<HeroAttrEffect> teapotEffects=null)

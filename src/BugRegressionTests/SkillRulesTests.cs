@@ -298,6 +298,7 @@ internal static partial class Program
                 other.Hero.NodeId = 4;
                 await Cast(f, dice: 5);
                 await g.HandleThrowDiceAsync(1, new(), p.Id);
+                await ConfirmSingleExitMoveAsync(f);
                 await Until(() => PendingCommand(g) == CmdIds.AskBattleC2S, "Charge prompt");
                 Require(h.NodeId == 6 && enemy.Hero.NodeId == 6 && other.Hero.NodeId == 6 && enemy.Hero.Defense == 0, "Charge carry");
                 await f.Decline();

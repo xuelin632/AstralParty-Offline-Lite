@@ -418,9 +418,10 @@ internal static partial class Program
     {
         using var f = F(126);
         var p = f.Player;
+        var ally = Add(f, 102, 2, 3);
         for (int i = 0; i < 3; i++) Card(f, p, 10001);
         await Cast(f);
-        Require(p.Hero.Cards.Count == 6 && Cards(p).Contains(10012), "发牌前手牌阈值错误");
+        Require(p.Hero.Cards.Count == 4 && Cards(p).Contains(10012) && ally.Hero.Cards.Count == 5, "发牌前手牌阈值错误");
         foreach (int id in new[] { 10012, 10013 })
         {
             await Call(f.Game, "StartFightLockedAsync", p, f.First, false, true, 0);

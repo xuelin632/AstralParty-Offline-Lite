@@ -452,7 +452,7 @@ internal static partial class Program
         else if (args.Contains("--review-only")) tests = FollowupCases().ToArray();
         else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
         else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).Concat(IssueFiveCases())
-            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).ToArray();
+            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).Concat(Release122Cases()).ToArray();
         if (args.Contains("--transport-forest"))
             tests = tests.Where(t => t.Name.StartsWith("Transport ") || t.Name.StartsWith("Card20 ") || t.Name.StartsWith("Forest20 ")).ToArray();
         if (args.Contains("--pve-report"))
@@ -461,6 +461,7 @@ internal static partial class Program
             tests = tests.Where(t => groups.Any(prefix => t.Name.StartsWith(prefix, StringComparison.Ordinal))).ToArray();
         }
         if (args.Contains("--release121")) tests = Release121Cases().ToArray();
+        if (args.Contains("--release122")) tests = Release122Cases().ToArray();
         int failures = 0;
         foreach (var test in tests)
         {
@@ -843,6 +844,7 @@ internal static partial class Program
         f.RequireTarget(f.Second.Id);
         Require(Get<int>(f.Game, "_currentMoveRemaining") == 1, "Second encounter consumed movement.");
         await f.Decline();
+        await ConfirmSingleExitMoveAsync(f);
         Require(f.Player.Hero.NodeId == 3, "Movement did not resume beyond the occupied tile.");
         Require(f.Sink.BattlePrompts().SequenceEqual(new[] { f.First.Id, f.Second.Id }), "A monster was repeated or omitted.");
     }
@@ -896,6 +898,7 @@ internal static partial class Program
         await f.EnterMonsterTile(2);
         f.Second.Hero.Hp = 0;
         await f.Decline();
+        await ConfirmSingleExitMoveAsync(f);
         Require(f.Player.Hero.NodeId == 3, "Dead queued monster blocked resuming movement.");
         Require(f.Sink.BattlePrompts().SequenceEqual(new[] { f.First.Id }), "Dead monster was offered as a new battle.");
     }

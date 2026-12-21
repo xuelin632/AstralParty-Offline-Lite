@@ -178,7 +178,12 @@ public sealed partial class GameRoom
                 return false;
             return CanReceiveCrimeSuspect(p.Hero, GetPlayer(req.TargetIds[0]));
         }
-        if (!IsPveRoom) return true;
+        if (IsTrapRangeCard(req.CardId)) return ValidTrapCardTarget(p, req);
+        if (!IsPveRoom)
+        {
+            if (ChecksPvpCardRange(req.CardId)) return ValidPvpRangedCardTarget(p, req);
+            return true;
+        }
         if (ChecksCardRange(req.CardId)) return ValidRangedCardTarget(p, req);
         if (req.CardId is 21008 or 21020 or 21034) return ValidCoopTransport(p, req);
         if (req.CardId is 21017 or 21018 or 21019)

@@ -1391,6 +1391,8 @@ public sealed partial class GameRoom
         if (Room.MapId == 82017) await EndForestGuardAsync();
         await TickRoundEventsLockedAsync();
         if (Room.State != Room.Types.State.Running) return;
+        await TickDragonPalaceCrabLockedAsync();
+        if (Room.State != Room.Types.State.Running) return;
         if (Room.Round >= 50)
         {
             if (IsPveRoom)
@@ -1707,6 +1709,8 @@ public sealed partial class GameRoom
         }
 
         var selectedTargets = req.TargetIds.Select(GetActor).Where(x => x != null && x.Hero != null).ToList();
+        List<HeroAttrEffect> dragonCangliCounterEffects = null;
+        long dragonCangliBuffUid = 0;
 
         // 角色主动技能
         switch (heroFamily)
@@ -2227,18 +2231,43 @@ public sealed partial class GameRoom
                 break;
             }
 
-            case 126: // 真梦梓：PVP 丢弃 4 格敌方 1 牌(<4牌再造2伤)；PVE 自身得 1 张撕咬(10012)+5格内友方摸 1~2 张公共牌
+            case 126: // 真梦梓：PVP 丢弃 4 格敌方 1 牌(<4牌再造2伤)；PVE 自身仅得 1 张撕咬(10012)/龙吼(10013)，5格内(觉醒后全图)其他友方摸 1~2 张公共牌
                 if (IsPveRoom)
                 {
-                    bool transformed = Layers(caster, 1261204) > 0;
-                    foreach (var ally in GetNearbyAllies(transformed ? int.MaxValue : 5, includeSelf: true))
+                    bool transformed = HasStatus(caster, 1261204);
+                    GiveSpecificCard(caster, transformed ? 10013 : 10012);
+                    var passive12613 = caster.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 1261301);
+                    foreach (var ally in GetNearbyAllies(transformed ? int.MaxValue : 5, includeSelf: false))
                     {
                         int beforeDraw = ally.Hero.Cards.Count;
                         int draw = beforeDraw < 4 ? 2 : 1;
-                        if (ally.Id == caster.Id) GiveSpecificCard(caster, transformed ? 10013 : 10012);
                         DrawPublicCards(ally, draw, null);
-                        // 真梦梓被动 12613「来喝一杯吗」：通过主动技能使苍鲤(130)摸牌时，苍鲤获得 1 层反击
-                        if (ally.Hero.HeroId == 130 && ally.Hero.Cards.Count > beforeDraw) ChangeCounterNum(ally, +1);
+                        // 真梦梓被动 12613「小心思」：通过主动技能使苍鲤(130)摸牌时，以 1261301 为来源使苍鲤获得 1 层反击
+                        if (ally.Hero.HeroId == 130 && ally.Hero.Cards.Count > beforeDraw)
+                        {
+                            if (passive12613 != null)
+                            {
+                                int ori = ally.Hero.CounterNum;
+                                ally.Hero.CounterNum += 1;
+                                dragonCangliBuffUid = passive12613.UniqueId;
+                                dragonCangliCounterEffects ??= new List<HeroAttrEffect>();
+                                dragonCangliCounterEffects.Add(new HeroAttrEffect
+                                {
+                                    PlayerId = ally.Id,
+                                    CounterNum = new HeroCounterNumChangeS2C
+                                    {
+                                        PlayerId = ally.Id,
+                                        ChangeNum = 1,
+                                        OriNum = ori,
+                                        CurrNum = ally.Hero.CounterNum
+                                    }
+                                });
+                            }
+                            else
+                            {
+                                ChangeCounterNum(ally, +1);
+                            }
+                        }
                     }
                 }
                 else
@@ -2443,6 +2472,10 @@ public sealed partial class GameRoom
         if (effects.Count > 0)
         {
             await PushHeroAttrsLockedAsync(caster.Id, CauseOrigin.Types.source.Skill, skillId, effects);
+        }
+        if (dragonCangliCounterEffects is { Count: > 0 } && dragonCangliBuffUid != 0)
+        {
+            await PushHeroAttrsLockedAsync(caster.Id, CauseOrigin.Types.source.HeroBuff, dragonCangliBuffUid, dragonCangliCounterEffects);
         }
 
         // 若技能击杀了 PVE 怪物，联动推进任务与进度条
@@ -3764,11 +3797,17 @@ public sealed partial class GameRoom
         int price = RelicPriceLocked(player);
         if (!player.IsBot && HasAvailableRelicLocked(player.Hero))
         {
-            // 官方筹码商店弹窗：PredictAction(5249 BuyRelicC2S { RelicGold = 10 })
+            // 官方筹码商店弹窗：PredictAction(5249 BuyRelicC2S)，RelicGold 为实付价，Discount < 0 控制打折角标，保留 DivinationGold=5
             long sn = NextSn();
             _pending = new PendingAction { Sn = sn, CmdId = CmdIds.BuyRelicC2S, PlayerId = player.Id };
-            Console.WriteLine($"[RelicShop] 为 {player.Nick} 打开筹码商店 (单价={price}星币, 剩余步数={_currentMoveRemaining})");
-            await PushPredictActionLockedAsync(CmdIds.BuyRelicC2S, player.Id, sn, new BuyRelicC2S { RelicGold = price });
+            int discount = _saleDiscount.Contains(player.Id) ? -5 : 0;
+            Console.WriteLine($"[RelicShop] 为 {player.Nick} 打开筹码商店 (单价={price}星币, 折扣={discount}, 剩余步数={_currentMoveRemaining})");
+            await PushPredictActionLockedAsync(CmdIds.BuyRelicC2S, player.Id, sn, new BuyRelicC2S
+            {
+                RelicGold = price,
+                Discount = discount,
+                DivinationGold = 5
+            });
             return;
         }
 

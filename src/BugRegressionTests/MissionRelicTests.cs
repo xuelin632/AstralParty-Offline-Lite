@@ -116,6 +116,7 @@ internal static partial class Program
         ExhaustRelics(active);
         Set(active.Game, "_currentMoveRemaining", 1);
         await active.Game.HandleBuyRelicAsync(70, new BuyRelicC2S { Select = 2 }, active.Player.Id);
+        await ConfirmSingleExitMoveAsync(active);
         await Until(() => PendingCommand(active.Game) == CmdIds.AskBattleC2S, "Did not resume movement after empty shop");
         Require(active.Player.Hero.Gold == 100 && active.Player.Hero.NodeId == 2, "Empty shop charged the player or lost a step");
     }

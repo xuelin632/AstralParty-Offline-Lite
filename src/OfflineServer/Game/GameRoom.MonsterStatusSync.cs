@@ -16,7 +16,7 @@ public sealed partial class GameRoom
                 103011 => 20004,
                 101312 => 10131102,
                 101313 => 10131103,
-                101414 or 101412 or 104411 or 105811 or 107812 or 107211 or 107411 or 101811 or 106511 => skill * 100 + 1,
+                101411 or 101414 or 101412 or 105511 or 104411 or 105811 or 107812 or 107211 or 107411 or 101811 or 106511 => skill * 100 + 1,
                 _ => 0
             };
             if (id != 0) AttachInitialMonsterBuffLocked(hero, id, skill);
@@ -53,10 +53,12 @@ public sealed partial class GameRoom
     {
         foreach (var m in LivingMonsters())
         {
+            // 指挥平台(1014)/合体舞狮(1055) 的受击层数正常在其自身行动前归零；
+            // 若因时间怀表等冻结跳过怪物阶段，轮次切换时兜底把进度归零且保留图标不删。
             if (RoundHits(m) == 0)
             {
-                RemoveBuffByIdLocked(m, 10141101, fx);
-                RemoveBuffByIdLocked(m, 10551101, fx);
+                if (Layers(m, 10141101) > 0) PutHeroStatus(m, 10141101, 101411, 0, 0, fx);
+                if (Layers(m, 10551101) > 0) PutHeroStatus(m, 10551101, 105511, 0, 0, fx);
             }
             if (!HasStatus(m, 10430101)) continue;
             int left = _swiftUntil.GetValueOrDefault(m.Id, -1) - Room.Round + 1;

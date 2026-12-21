@@ -348,7 +348,7 @@ internal static partial class Program
         Invoke(g, "OnRelicTurnStartLocked", p, fx);
         Require(g.Room.Players.All(a => a.Hero.Cards.Count == (id == 308 && a == p ? 4 : 1)), "tie was not snapshotted");
         if (id == 118) Require(p.Hero.SalaryNum == 3 && f.Player.Hero.SalaryNum == 1, "recipient or donor salary missing");
-        if (id == 126) Require(Buff(p, 1261201) > 0 || Buff(p, 1261204) > 0, "grants did not advance awakening");
+        if (id == 126) Require(Buff(p, 1261201) > 0 || Status(p, 1261204) != null, "grants did not advance awakening");
     }
 
     private static async Task SingleTeapotReward(int id)
@@ -858,6 +858,7 @@ internal static partial class Program
             var req = new VendorBuyCardC2S { IsBuy = buy, Info = new ActionInfo { Sn = ticket.Sn } };
             await g.HandleVendorBuyCardAsync(9, req, p.Id);
             await g.HandleVendorBuyCardAsync(10, req, p.Id);
+            await ConfirmSingleExitMoveAsync(f);
             Require(p.Hero.NodeId == 3 && p.Hero.Gold == (buy ? 5 : 10) &&
                 p.Hero.Cards.Count == (buy ? 1 : 0), "vendor lost steps or paid twice");
         }
@@ -973,7 +974,7 @@ internal static partial class Program
         Require(recipient.Hero.Cards.Count > before && PendingCommand(g) != CmdIds.AbandonCardC2S,
             $"hero {id}: hand {recipient.Hero.Cards.Count}, pending {PendingCommand(g)}");
         if (id == 108) Require(p.Hero.Cards.Count == before + 1 && p.Hero.Gold == before, "exchange amount or discard money");
-        if (id == 126) Require(ally.Hero.Cards.Count == 9 && p.Hero.Cards.Count == 10, "bite or allied gift missing");
+        if (id == 126) Require(ally.Hero.Cards.Count == 9 && p.Hero.Cards.Count == 9, "bite or allied gift missing");
         await CheckOwnerOverflow(f, recipient);
     }
 

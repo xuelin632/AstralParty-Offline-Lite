@@ -63,13 +63,13 @@ internal static partial class Program
         g.Room.Difficulty = 4;
         var a = AddForOrder(g,1013,1);
         var b = AddForOrder(g,1014,2);
-        Require(a.Hero.IsLockHp && b.Hero.IsLockHp && Status(a,10131103)!=null && Status(b,10141401)!=null,"water lock");
+        Require(a.Hero.IsLockHp && b.Hero.IsLockHp && Status(a,10131103)!=null && Status(b,10141401)!=null && Status(b,10141101)?.Progress==0,"water lock");
         var fx = new List<HeroAttrEffect>();
         Invoke(g,"CommitMonsterDamage",b,1,fx,false);
         Require(Status(b,10141101)?.Progress==1,"platform hits");
         g.Room.Round++;
         Invoke(g,"RefreshMonsterStatuses",fx);
-        Require(Status(b,10141101)==null,"platform reset");
+        Require(Status(b,10141101)?.Progress==0,"platform reset");
         using var z=OrderRoom(82013);
         Require(Status(AddForOrder(z.Game,1030,1),20004)!=null,"gold fish dodge");
         using var s=OrderRoom(82017);

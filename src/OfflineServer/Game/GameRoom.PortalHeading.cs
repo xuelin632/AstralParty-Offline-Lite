@@ -38,7 +38,7 @@ public sealed partial class GameRoom
         }
 
         var map = _board.AssetName;
-        // 龙宫两侧弯道的实际出口按进门边区分。已知路径优先于平面角度估算。
+        // 龙宫与水乡古镇实录传送门出口覆写：已知路径优先于平面角度估算。
         if (map == "Map_015" && here.LandType == (int)LandType.Portal)
         {
             int observed = (hero.BackNodeId, hero.NodeId, dest) switch
@@ -49,6 +49,9 @@ public sealed partial class GameRoom
             };
             if (exits.Contains(observed)) return observed;
         }
+        if (map == "Map_010" && here.LandType == (int)LandType.Portal &&
+            hero.BackNodeId == 13 && hero.NodeId == 14 && dest == 48 && exits.Contains(47))
+            return 47;
         if (CoopTilePoint(map, a) is not { } origin || CoopTilePoint(map, b) is not { } end ||
             CoopTilePoint(map, dest) is not { } at) return null;
         double dx = end.X - origin.X, dy = end.Y - origin.Y;

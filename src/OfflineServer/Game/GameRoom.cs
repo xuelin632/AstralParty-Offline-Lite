@@ -190,6 +190,7 @@ public sealed partial class GameRoom
         if (req.MapId > 0)
         {
             Room.MapId = req.MapId;
+            Room.MapIndex = 0;
             Room.MapDataId = req.MapId;
             _board = new BoardMap(_configs.GetMapTopology(req.MapId, 0));
         }
@@ -496,6 +497,7 @@ public sealed partial class GameRoom
 
     private async Task EnterReadyLoadingStateLockedAsync()
     {
+        Room.MapIndex = 0;
         PickRoomWaveRoute();
         _board = new BoardMap(_configs.GetMapTopology(Room.MapId, Room.MapIndex));
         Room.State = Room.Types.State.Ready1;
@@ -591,9 +593,11 @@ public sealed partial class GameRoom
                 var b117 = CreateBuff(1171101, 0, 0, buff_source.Types.source.Skill, 11711);
                 hero.Buffs[b117.UniqueId] = b117;
             }
-            // 4) 苍鲤(130) 开局挂载被动（PVP: 1301101；PVE: 1301201 + 1301301）
+            // 4) 苍鲤(130) 与真梦梓(126) 开局挂载被动（苍鲤 PVP: 1301101 / PVE: 1301201 + 1301301；真梦梓 PVE: 1261301）
             if (IsPveRoom && hero.HeroId == 121)
                 AttachInitialMonsterBuffLocked(hero, 1211201, 12112);
+            if (IsPveRoom && hero.HeroId == 126)
+                AttachInitialMonsterBuffLocked(hero, 1261301, 12613);
             InitCangliPassivesOnMatchStartLocked(p);
 
             // 按官方 Global.bin 规则从当前模式公共牌池发初始手牌：2 张效果牌 + 2 张战斗牌 = 4 张（严格不含角色专属/条件卡）
@@ -809,6 +813,7 @@ public sealed partial class GameRoom
                     await PushHeroAttrsLockedAsync(Room.Players[0].Id, CauseOrigin.Types.source.RoundAward, 0, awardEffects);
                 await SendCoopRoundBonusesAsync(rewardGold > 0, rewardCards > 0);
             }
+            await AnnounceInitialDragonPalaceCrabLockedAsync();
             await _sink.SendPushAsync(CmdIds.RoundStartS2C, roundStart);
             await ForestRoundAsync();
             await RefreshDangoAsync();
@@ -1140,6 +1145,8 @@ public sealed partial class GameRoom
         // 同时拦截跳过普通出牌提示的内部调用，禁止打出持有生效牌
         if (IsHeldOnlyCard(req.CardId)) return false;
         if (IsPveRoom && ChecksCardRange(req.CardId) && !ValidRangedCardTarget(caster, req)) return false;
+        if (!skipQuickCardCheck && !IsPveRoom && ChecksPvpCardRange(req.CardId) && !ValidPvpRangedCardTarget(caster, req)) return false;
+        if (!skipQuickCardCheck && IsTrapRangeCard(req.CardId) && !ValidTrapCardTarget(caster, req)) return false;
         if (IsPveRoom && (req.CardId is 21008 or 21020 or 21034) && !ValidCoopTransport(caster, req))
             return false;
         // Validate again before payment, including replays and delayed card continuations.
@@ -1904,7 +1911,7 @@ public sealed partial class GameRoom
             }
             else
             {
-                // 掷完骰子后推进移动（单方向自动直走，分叉口弹箭头让玩家选）
+                // 掷完骰子后推进移动（人类玩家统一先下发 MoveC2S 预期动作以驱动客户端生成蓝圈与路线预览）
                 await AdvanceMovementAfterDiceLockedAsync(player);
             }
         }
@@ -1915,9 +1922,10 @@ public sealed partial class GameRoom
     {
         var hero = player.Hero;
         var candidates = _board.GetForwardCandidates(hero.NodeId, hero.BackNodeId);
-        if (candidates.Count > 1 && !player.IsBot)
+        if (candidates.Count > 0 && !player.IsBot)
         {
-            // 分叉口：推送 MoveC2S 预期动作，客户端显示绿色方向箭头
+            // 与官服一致：无论单出口还是分叉口，先推送 MoveC2S 预期动作驱动客户端生成蓝圈和路线预览；
+            // 单出口时客户端自动确认唯一方向回传 MoveC2S，分叉口时由玩家选择方向（点击蓝圈后对应箭头会高亮/变淡提示）。
             await PromptMoveDirectionLockedAsync(player);
             return;
         }
@@ -1969,8 +1977,9 @@ public sealed partial class GameRoom
             var player = GetPlayer(playerId);
             if (player?.Hero == null) return;
 
-            if (IsPveRoom && (!CurrentWalker(player) || _currentMoveRemaining <= 0 ||
-                (_pending != null && _pending.CmdId != CmdIds.MoveC2S && _pending.CmdId != CmdIds.ThrowDiceC2S)))
+            if ((IsPveRoom && (!CurrentWalker(player) || _currentMoveRemaining <= 0 ||
+                (_pending != null && _pending.CmdId != CmdIds.MoveC2S && _pending.CmdId != CmdIds.ThrowDiceC2S))) ||
+                (!IsPveRoom && _currentMoveRemaining <= 0))
             {
                 if (upSn != 0) await _sink.SendAckAsync(CmdIds.MoveS2C, upSn, new MoveS2C { PlayerId = playerId, End = true }, 1);
                 return;
@@ -1992,9 +2001,12 @@ public sealed partial class GameRoom
                 await _sink.RetryActionAsync(CmdIds.MoveS2C, upSn, new MoveS2C(), retry);
                 return;
             }
-            if (IsPveRoom)
+            if (_pending?.CmdId == CmdIds.MoveC2S && _pending.PlayerId == playerId)
             {
                 _pending = null;
+            }
+            if (IsPveRoom)
+            {
                 _freeMoveSeat = null;
             }
             await _sink.SendAckAsync(CmdIds.MoveS2C, upSn, IsPveRoom ? new MoveS2C() : new MoveS2C { PlayerId = playerId });

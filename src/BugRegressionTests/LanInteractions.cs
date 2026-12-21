@@ -121,6 +121,7 @@ internal static partial class Program
             Require(h.NodeId == 47 && Offers(CmdIds.StopOrContinueC2S).Single().PlayerId == p.Id &&
                 Get<int>(g, "_currentMoveRemaining") == 3, "absent checkpoint after second shark");
             await g.HandleStopOrContinueAsync(45, new StopOrContinueC2S { Stop = false }, p.Id);
+            await ConfirmSingleExitMoveAsync(f);
             Require(h.NodeId == 50 && Offers(CmdIds.StopOrContinueC2S).Length == 1, "bad continuation after sharks");
             return;
         }
@@ -161,6 +162,7 @@ internal static partial class Program
             Require(h.NodeId == 2 && Get<int>(g, "_currentMoveRemaining") == 3 &&
                 Offers(CmdIds.StopOrContinueC2S).Single().PlayerId == p.Id, "missed own checkpoint");
             await g.HandleStopOrContinueAsync(44, new StopOrContinueC2S { Stop = test == "stop" }, p.Id);
+            if (test == "pass") await ConfirmSingleExitMoveAsync(f);
             Require(h.NodeId == (test == "stop" ? 2 : 5) && Offers(CmdIds.StopOrContinueC2S).Length == 1,
                 "movement did not respect checkpoint choice");
         }

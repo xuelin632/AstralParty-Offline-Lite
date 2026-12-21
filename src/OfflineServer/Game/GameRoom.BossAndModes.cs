@@ -451,23 +451,28 @@ public sealed partial class GameRoom
         QueueConfiguredRelicReward(done.MissionId);
         if (notify) await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = done.Clone() });
 
-        // 两条魔法学院路线都把每人星币数放在第三项。安全官的专属牌由事件 32046 发放。
-        // 其他任务的参数可能是怪物、事件或道具 ID，不能当作通用钱牌奖励。
+        // 两条魔法学院路线都把每人星币数放在第三项，第一项为二阶段新棋盘 MapIndex (1=Map_013, 2=Map_014)。
+        // 安全官的专属牌由事件 32046 发放。其他任务的参数可能是怪物、事件或道具 ID，不能当作通用钱牌奖励。
         if (IsAcademyOpeningMission(done) &&
             _configs.PVEMission.InfoDict.TryGetValue(done.MissionId, out var mission) &&
-            mission.RewardParam.Count == 3 && mission.RewardParam[2] > 0)
+            mission.RewardParam.Count == 3)
         {
-            int amount = mission.RewardParam[2];
-            var effects = new List<HeroAttrEffect>();
-            foreach (var p in Room.Players.Where(x => x.Hero != null))
+            if (mission.RewardParam[2] > 0)
             {
-                int before = p.Hero.Gold;
-                p.Hero.Gold += amount;
-                effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C
-                    { PlayerId = p.Id, ChangeGold = amount, OriGold = before, CurrGold = p.Hero.Gold } });
+                int amount = mission.RewardParam[2];
+                var effects = new List<HeroAttrEffect>();
+                foreach (var p in Room.Players.Where(x => x.Hero != null))
+                {
+                    int before = p.Hero.Gold;
+                    p.Hero.Gold += amount;
+                    effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C
+                        { PlayerId = p.Id, ChangeGold = amount, OriGold = before, CurrGold = p.Hero.Gold } });
+                }
+                if (effects.Count > 0)
+                    await PushHeroAttrsLockedAsync(triggerPlayerId, CauseOrigin.Types.source.Mission, done.MissionId, effects);
             }
-            if (effects.Count > 0)
-                await PushHeroAttrsLockedAsync(triggerPlayerId, CauseOrigin.Types.source.Mission, done.MissionId, effects);
+            if (mission.RewardParam[0] is 1 or 2)
+                await SwitchAcademyMapIndexLockedAsync(mission.RewardParam[0]);
         }
         await ApplyMissionProgressLockedAsync(done.MissionId);
     }

@@ -175,6 +175,15 @@ private int collected, dragonMilestone;
     {
         var fx=new List<HeroAttrEffect>();
         var h=m.Hero;
+        // 水乡指挥平台(1014)与合体舞狮(1055)在自身行动开始前重置同轮受击计数与状态进度为 0（保留图标不删）
+        if (h.HeroId is 1014 or 1055)
+        {
+            _hitsThisRound.Remove(m.Id);
+            int hitBuffId = h.HeroId == 1014 ? 10141101 : 10551101;
+            int hitSkillId = h.HeroId == 1014 ? 101411 : 105511;
+            if (Layers(m, hitBuffId) > 0)
+                PutHeroStatus(m, hitBuffId, hitSkillId, 0, 0, fx);
+        }
         var players=Room.Players.Where(p=>p.Hero?.Hp>0).ToList();
         bool Has(int id)=>HasMonsterPassive(m,id);
         if(Has(102011) && !_hurtJelly.Remove(m.Id)) AdjustHeroStats(m,1,0,fx);

@@ -226,14 +226,14 @@ internal static partial class Program
         var b = Add(f, 102, 3, 4);
         var c = Add(f, 102, 8);
         await Cast(f);
-        Require(a.Hero.CounterNum == 1 && Cards(a).Length == 5 && Cards(b).Length == 5 && Cards(c).Length == 0 && Buff(p, 1261201) == 2, "Grant triggers");
-        Invoke(f.Game, "AwakenDragonLocked", p, 5, new List<HeroAttrEffect>());
+        Require(a.Hero.CounterNum == 1 && Cards(a).Length == 5 && Cards(b).Length == 5 && Cards(c).Length == 0 && Buff(p, 1261201) == 3, "Grant triggers");
+        Invoke(f.Game, "AwakenDragonLocked", p, 4, new List<HeroAttrEffect>());
         Card(f, p, 10012);
         await Call(f.Game, "StartFightLockedAsync", p, f.First, false, true, 0);
         var bc = f.Sink.Pushes.OfType<BattleS2C>().Last().Battle;
         var card = p.Hero.Cards.First(x => x.CardId == 10012);
         Invoke(f.Game, "ApplyBattleCardEffectLocked", p, f.First, bc.Attacker, bc.Defender, true, card, _configs.Card.InfoDict[10012], 1, new List<HeroAttrEffect>());
-        Require(Buff(p, 1261201) == 0 && Buff(p, 1261204) == 1 && p.Hero.Attack == 6 && Cards(p).Contains(10013) && !Cards(p).Contains(10012), "Dragon transform");
+        Require(Status(p, 1261201)?.Progress == 0 && Status(p, 1261204)?.Progress == 0 && p.Hero.Attack == 6 && Cards(p).Contains(10013) && !Cards(p).Contains(10012), "Dragon transform");
         var roar = p.Hero.Cards.First(x => x.CardId == 10013);
         Require(roar.BattleCost == 3, "Roar cost");
         f.First.Hero.Defense = 5;
@@ -263,6 +263,7 @@ internal static partial class Program
             await Cast(f, dice: 7);
             Require(p.Hero.Attack == 2, "Early power bonus");
             await g.HandleThrowDiceAsync(10, new ThrowDiceC2S(), 1);
+            await ConfirmSingleExitMoveAsync(f);
             var d = f.Sink.Frames.Select(x => x.Message).OfType<ThrowDiceS2C>().Single();
             Require(d.MovePoint == 7 && d.Vals.Single() == 7 && p.Hero.NodeId == 8, "Charge distance");
             Require(f.First.Hero.NodeId == 8 && f.Second.Hero.NodeId == 8, "Missing captured monsters");
@@ -480,6 +481,7 @@ internal static partial class Program
         n.NeighborLandIds.Add(12);
         await Cast(f, dice: 5);
         await g.HandleThrowDiceAsync(10, new ThrowDiceC2S(), 1);
+        await ConfirmSingleExitMoveAsync(f);
         Require(f.Player.Hero.NodeId == 3 && f.Sink.BattlePrompts().Length == 0, "Stopped before fork");
         await g.HandleMoveAsync(11, new MoveC2S { Direction = 4 }, 1);
         await Until(() => f.Sink.BattlePrompts().Length > 0, "Missing post-fork encounter");

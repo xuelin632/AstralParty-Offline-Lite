@@ -382,15 +382,16 @@ public sealed partial class GameRoom
 
     private int AwakenDragonLocked(Player p, int amount, List<HeroAttrEffect> effects)
     {
-        if (Layers(p, 1261204) > 0)
+        if (HasStatus(p, 1261204))
             return 8;
         int stacks = Math.Min(8, Layers(p, 1261201) + amount);
         if (stacks < 8)
             PutHeroStatus(p, 1261201, 12612, stacks, 0, effects);
         else
         {
-            RemoveBuffByIdLocked(p, 1261201, effects);
-            PutHeroStatus(p, 1261204, 12612, 1, 0, effects);
+            // 与官服实录一致：满 8 层觉醒时保留 1261201 并把进度归零，同时插入 Progress=0 的 1261204 变身状态
+            PutHeroStatus(p, 1261201, 12612, 0, 0, effects);
+            PutHeroStatus(p, 1261204, 12612, 0, 0, effects);
             AdjustHeroStats(p, 4, 0, effects);
             NormalizeHeroCards(p.Hero);
             effects.Add(BuildCardChangeEffect(p.Id, p.Hero));
@@ -398,10 +399,10 @@ public sealed partial class GameRoom
         return stacks;
     }
 
-    // One trigger per other recipient. A full hand or unchanged hand is not a grant.
+    // 记录发牌前其他角色的手牌快照，用于按实际新增手牌张数推进被动计数。
     private Dictionary<long, HashSet<int>> RememberHands(Player p)
     {
-        if (!IsPveRoom || p.Hero.HeroId is not (118 or 126) || Layers(p, 1261204) > 0)
+        if (!IsPveRoom || p.Hero.HeroId is not (118 or 126) || HasStatus(p, 1261204))
             return null;
         return Room.Players.Where(x => x != p && x.Hero != null).ToDictionary(
             x => x.Id, x => x.Hero.Cards.Select(c => c.UniqueId).ToHashSet());
@@ -423,7 +424,9 @@ public sealed partial class GameRoom
             }
             return;
         }
-        int n = Room.Players.Count(x => before.TryGetValue(x.Id, out var ids) && x.Hero.Cards.Any(c => !ids.Contains(c.UniqueId)));
+        int n = Room.Players.Sum(x => before.TryGetValue(x.Id, out var ids)
+            ? x.Hero.Cards.Count(c => !ids.Contains(c.UniqueId))
+            : 0);
         if (n > 0)
             AwakenDragonLocked(p, n, effects);
     }

@@ -222,6 +222,7 @@ internal static partial class Program
         Require(p.Hero.UseCardMaxNum==4+extra && p.Hero.SkillCds[10202]==4-extra &&
              Get<Dictionary<long,int>>(g,"_turnCardUsedCount")[p.Id]==2,"guidance per-card effects");
         await g.HandleThrowDiceAsync(64,new ThrowDiceC2S(),p.Id);
+        await ConfirmSingleExitMoveAsync(f);
         var roll=f.Sink.Frames.Select(x=>x.Message).OfType<ThrowDiceS2C>().Single();
         Console.WriteLine($"OBS {first}(6) {last}(2) speed={speed} move={roll.MovePoint} CD={p.Hero.SkillCds[10202]} limit={p.Hero.UseCardMaxNum}");
         Require(roll.MovePoint==2 && roll.Vals.SequenceEqual(new[]{2}) && roll.IsControlMovePoint &&
@@ -262,6 +263,7 @@ internal static partial class Program
         await Call(g,"ResolveActiveSkillLockedAsync",p,new UseEffectCardC2S{SkillId=11903,UseSkill=true},0L);
         await SelectPoint(f,id,3);
         await g.HandleThrowDiceAsync(64,new ThrowDiceC2S(),p.Id);
+        await ConfirmSingleExitMoveAsync(f);
         Require(p.Hero.NodeId==4,"did not reach target");
         Get<BoardMap>(g,"_board").GetNode(4).LandType=(int)LandType.MoveAgain;
         await Call(g,"ResolveLandingNodeLockedAsync",p);
@@ -299,6 +301,7 @@ internal static partial class Program
         await SelectPoint(f,20005,2);
         await SelectPoint(f,20032,5);
         await g.HandleThrowDiceAsync(70,new ThrowDiceC2S { DevPoint=1 },p.Id);
+        await ConfirmSingleExitMoveAsync(f);
         var roll=f.Sink.Frames.Select(x=>x.Message).OfType<ThrowDiceS2C>().Single();
         Console.WriteLine($"OBS points=6,2,5 skates=4 block=2 move={roll.MovePoint} CD={p.Hero.SkillCds[10202]} limit={p.Hero.UseCardMaxNum}");
         Require(roll.MovePoint==5 && roll.IsControlMovePoint && roll.Vals.SequenceEqual(new[]{5}) &&

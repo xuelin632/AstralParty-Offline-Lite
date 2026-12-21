@@ -124,8 +124,13 @@ internal static partial class Program
         await Call(f.Game,"ExecuteMoveStepsLockedAsync",f.Player,2);
         await Until(()=>PendingCommand(f.Game)==CmdIds.MoveAgainC2S,"Missing drink prompt");
         var deadline=DateTime.UtcNow.AddSeconds(18);
-        while(DateTime.UtcNow<deadline && f.Sink.Pushes.OfType<MoveS2C>().Count()<2) await Task.Delay(100);
-        Require(f.Sink.Pushes.OfType<MoveAgainS2C>().Count()==1 && f.Sink.Pushes.OfType<MoveS2C>().Count()==2,
+        while(DateTime.UtcNow<deadline && f.Sink.Pushes.OfType<MoveS2C>().Count(x=>x.NodeIds.Count>0)<2)
+        {
+            await ConfirmSingleExitMoveAsync(f);
+            if (f.Sink.Pushes.OfType<MoveS2C>().Count(x=>x.NodeIds.Count>0)>=2) break;
+            await Task.Delay(100);
+        }
+        Require(f.Sink.Pushes.OfType<MoveAgainS2C>().Count()==1 && f.Sink.Pushes.OfType<MoveS2C>().Count(x=>x.NodeIds.Count>0)==2,
             "No progress while awaiting automatic roll");
     }
 
@@ -222,6 +227,8 @@ internal static partial class Program
         await Until(()=>PendingCommand(f.Game)==CmdIds.MoveAgainC2S,"No extra roll");
         await f.Game.HandleMoveAgainAsync(31,new MoveAgainC2S{DevPoint=1},p.Id);
         await f.Game.HandleMoveAgainAsync(32,new MoveAgainC2S{DevPoint=4},p.Id);
+        await Until(()=>PendingCommand(f.Game)==CmdIds.MoveC2S,"No move prompt after drink reroll");
+        await ConfirmSingleExitMoveAsync(f);
         await Task.Delay(240);
         var moves=f.Sink.Pushes.OfType<MoveS2C>().Where(x=>x.PlayerId==1).ToArray();
         Console.WriteLine("OBS drink encounter="+encounter+" tile="+p.Hero.NodeId+" moves="+moves.Length);
@@ -271,7 +278,8 @@ internal static partial class Program
         using var f=F(102);
         f.Player.Hero.NodeId=7;f.Player.Hero.BackNodeId=6;
         await f.Game.HandleThrowDiceAsync(11,new ThrowDiceC2S{DevPoint=3},1);
-        var move=f.Sink.Pushes.OfType<MoveS2C>().Single();
+        await ConfirmSingleExitMoveAsync(f);
+        var move=f.Sink.Pushes.OfType<MoveS2C>().Single(m=>m.NodeIds.Count>0);
         Require(move.NodeIds.SequenceEqual(new[]{8,9,10}) && f.Player.Hero.NodeId==10, "Walk did not begin at current node");
     }
 

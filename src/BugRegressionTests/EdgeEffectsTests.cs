@@ -155,6 +155,7 @@ internal static partial class Program
                 else await Call(g, "PlaceLandTrapLockedAsync", 4, 2001, ally.Id);
                 await g.HandleUseEffectCardAsync(20, new UseEffectCardC2S { UseSkill = true, SkillId = 30502 }, p.Id);
                 await g.HandleThrowDiceAsync(11, new ThrowDiceC2S { DevPoint = scenario == "HannaPass" ? 4 : 1 }, p.Id);
+                await ConfirmSingleExitMoveAsync(f);
                 if (scenario == "HannaPass")
                     Require(h.NodeId == 7 && h.Gold == 10 && ally.Hero.Gold == 4 && Status(p, 3051201)?.Progress == 1 &&
                         Status(ally, 3061201)?.Progress == 1 && Speed(ally) == 2, "Pass and transfer failed");

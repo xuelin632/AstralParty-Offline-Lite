@@ -25,7 +25,11 @@ internal static partial class Program
             Set(g, "_currentMoveRemaining", 1);
             int prior = f.First.Hero.Hp;
             await Call(g, "TriggerEncounterLockedAsync", p, f.First);
-            if (!bot) await f.Decline();
+            if (!bot)
+            {
+                await f.Decline();
+                await ConfirmSingleExitMoveAsync(f);
+            }
             if (Get<object>(g, "_battle") != null) continue;
             Require(p.Hero.NodeId == 3, "Encounter did not resume movement");
             string obs = $"chip={chip} bot={bot} damage={prior - f.First.Hero.Hp} starlight={p.Hero.SalaryNum}";
