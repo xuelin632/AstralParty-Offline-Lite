@@ -2,6 +2,8 @@
 
 [下载 1.1.23-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.23-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
+> **二次创作与来源标注**：欢迎基于本项目进行二次开发、游玩视频、演示及教程创作。如公开发布相关内容，请在简介或正文中注明原项目及链接：[AstralParty-Offline-Lite](https://github.com/xuelin632/AstralParty-Offline-Lite)（维护者：[@xuelin632](https://github.com/xuelin632)，并感谢所有贡献者）。此为社区倡议，不构成对 AGPL-3.0 的额外限制。
+
 适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
 ---
@@ -322,7 +324,8 @@
 
 ## 开源协议与声明
 
-- **本仓库开源协议**：本项目自研源码采用标准 **[GNU Affero General Public License v3.0 (GNU AGPL-3.0)](LICENSE)** 协议发布。任何基于本项目源码的修改、再分发或对外提供联机/网络服务的衍生版本，均须遵守 GNU AGPL-3.0 的署名、同协议开源及网络交互源码获取要求。
+- **本仓库开源协议**：本项目自研源码采用标准 **[GNU Affero General Public License v3.0 (GNU AGPL-3.0)](LICENSE)** 协议发布。再分发原版或修改版时须遵守适用的版权声明保留、修改标记及对应源码提供要求；修改版支持远程网络交互时，须按第 13 条向远程交互用户提供对应源码获取方式。仅供本地私人使用且未分发的修改，不因修改本身而产生公开源码的义务。
+- **历史版本授权**：自 2026 年 12 月 23 日起，本仓库此前发布的全部历史版本中，由维护者享有著作权并有权许可的自研源码，以及已取得相应授权的贡献，统一按 GNU AGPL-3.0 授权。旧版未附带 `LICENSE` 文件不影响本声明授予的许可。本声明不变更第三方组件、原游戏资源的权利，也不撤销此前已合法取得的授权。
 - **适用范围边界**：上述协议**仅适用于本仓库的自研源码**，不包含亦不授予任何原游戏客户端、美术、音效、热更新资源或配置表的再分发权利。请使用你自己的合法 Steam 游戏副本。
 - **上游与第三方组件协议**：免编译发行包附带的未修改 `CesiumLoader` 4.2.0 与六项原版辅助模组分别遵循其各自的开源协议（`CesiumLoader` 本体为 GNU AGPL-3.0，SDK 为 MIT，详情见 `Payload\Loader`），其余第三方开源依赖（`.NET`、`ASP.NET Core`、`AssetsTools.NET`、`Google.Protobuf` 等）的许可与版权声明见 `Payload\Notices`。
 
