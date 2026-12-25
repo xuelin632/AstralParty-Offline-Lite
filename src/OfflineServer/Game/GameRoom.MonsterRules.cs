@@ -12,6 +12,8 @@ public sealed partial class GameRoom
     private readonly Dictionary<long,int> _swiftUntil = new(), _pirateGrowth = new(), _phoenixDamage = new();
     private readonly HashSet<long> _lowPhoenix = new();
     private readonly Dictionary<(long,int),(int Attack,int Defense,int Until)> _timedStats = new();
+    private readonly Dictionary<long, int> _blueCurseDefPenalty = new();
+    private readonly HashSet<long> _cannonSuppressedCounters = new();
     private readonly Queue<(long Source,long Target)> _monsterChallenges = new();
     private readonly HashSet<long> _partnerLost = new();
     private int _mindLost;
@@ -33,6 +35,8 @@ public sealed partial class GameRoom
         _phoenixDamage.Clear();
         _lowPhoenix.Clear();
         _timedStats.Clear();
+        _blueCurseDefPenalty.Clear();
+        _cannonSuppressedCounters.Clear();
         _monsterChallenges.Clear();
         _resumeMonsterMove = false;
         _mindLost = 0;
@@ -80,6 +84,90 @@ public sealed partial class GameRoom
             AdjustHeroStats(p,0,-old.Defense,fx);
         RemoveBuffByIdLocked(p,10711103,fx);
         AppendAddMoveSyncEffectLocked(p,fx);
+    }
+
+    // 记录并执行青之诅咒(10091202)的难度被动校验及面板防御扣减/回退。
+    private bool TryApplyBlueCurseLocked(Player sourceMonster, Player target, int keepRounds, List<HeroAttrEffect> effects)
+    {
+        if (target?.Hero == null || target.Hero.Hp <= 0 || IsMonsterActor(target)) return false;
+        bool fromSwordSpirit = sourceMonster != null && IsMonsterActor(sourceMonster) && sourceMonster.Hero?.HeroId == 1009;
+        // 1009 刀剑灵体在 D0/D1 难度配置中无 100912 被动，禁止越权挂毒。
+        if (fromSwordSpirit && !HasMonsterPassive(sourceMonster, 100912)) return false;
+
+        int sourceSkill = fromSwordSpirit ? 100912 : (sourceMonster?.Hero?.HeroId == 1041 ? 104101 : 50037);
+        var sourceKind = sourceSkill == 50037 ? buff_source.Types.source.Unknown : buff_source.Types.source.Skill;
+
+        // 50037 诅咒之剑持有者的永久青之诅咒不被限时来源降级。
+        if (HasRelic(target, 50037) && sourceSkill != 50037) return false;
+
+        bool alreadyHas = target.Hero.Buffs.Values.Any(b => b.BuffId == 10091202);
+        PutHeroStatus(target, 10091202, sourceSkill, 1, keepRounds, effects, sourceKind);
+        if (!alreadyHas)
+        {
+            int actualDrop = Math.Min(2, Math.Max(0, target.Hero.Defense));
+            _blueCurseDefPenalty[target.Id] = actualDrop;
+            if (actualDrop > 0) AdjustHeroStats(target, 0, -actualDrop, effects);
+        }
+        return true;
+    }
+
+    private void OnBlueCurseRemovedRollbackLocked(Player target, List<HeroAttrEffect> effects)
+    {
+        if (target?.Hero == null) return;
+        if (!_blueCurseDefPenalty.Remove(target.Id, out int penalty)) return;
+        if (penalty > 0) AdjustHeroStats(target, 0, penalty, effects);
+    }
+
+    // CurrentAction 状态（10711103 嘎呜的关注、10750101 救急援助、2100901 高升炮）按持有者行动结束递减。
+    private void DecayCurrentActionMonsterAndCardStatusesOnActionEndLocked(Player actor, List<HeroAttrEffect> effects)
+    {
+        if (actor?.Hero == null) return;
+
+        var tag = actor.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == 10711103);
+        if (tag != null)
+        {
+            if (--tag.KeepRound <= 0) ConsumeTag(actor, effects);
+            else PublishStatus(actor, tag, false, effects);
+        }
+
+        var aid = actor.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == 10750101);
+        if (aid != null)
+        {
+            if (--aid.KeepRound <= 0)
+            {
+                if (_timedStats.Remove((actor.Id, 107501), out var oldAid))
+                    AdjustHeroStats(actor, -oldAid.Attack, -oldAid.Defense, effects);
+                RemoveBuffByIdLocked(actor, 10750101, effects);
+            }
+            else
+            {
+                PublishStatus(actor, aid, false, effects);
+            }
+        }
+
+        var cannon = actor.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == 2100901);
+        if (cannon != null)
+        {
+            if (--cannon.KeepRound <= 0)
+            {
+                RemoveBuffByIdLocked(actor, 2100901, effects);
+                bool restore = _cannonSuppressedCounters.Remove(actor.Id);
+                if (_waterSuppressed.Remove(actor.Id)) restore = true;
+                if (restore && actor.Hero.Hp > 0 && !actor.Hero.CanCounter)
+                {
+                    actor.Hero.CanCounter = true;
+                    effects.Add(new HeroAttrEffect
+                    {
+                        PlayerId = actor.Id,
+                        CanCounter = new HeroCounterChangeS2C { PlayerId = actor.Id, CanCounter = true }
+                    });
+                }
+            }
+            else
+            {
+                PublishStatus(actor, cannon, false, effects);
+            }
+        }
     }
 
     private void ChangeCuriosity(Player m,int change,List<HeroAttrEffect> fx)
@@ -247,7 +335,7 @@ public sealed partial class GameRoom
         {
             if(other.Hero.HeroId+unit.Hero.HeroId!=2063 || !_partnerLost.Add(other.Id)) continue;
             bool speaker=other.Hero.HeroId==1031;
-            if (speaker) PutHeroStatus(other,10311102,103111,1,0,fx);
+            if (speaker) PutHeroStatus(other,10311102,103211,0,0,fx);
             AdjustHeroStats(other,speaker?2:3,speaker?2:0,fx);
             if(speaker)
             {

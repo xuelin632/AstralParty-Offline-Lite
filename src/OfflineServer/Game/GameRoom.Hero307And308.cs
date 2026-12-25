@@ -692,10 +692,10 @@ public sealed partial class GameRoom
             return true;
         }
 
-        // Bot 玩家：智能从 3 张候选牌中选 1 张立即结算
+        // Bot 玩家：智能从 3 张候选牌中选 1 张立即结算，并检查超限弃牌
         int chosenCardId = PickBotBestDiscoverCardLocked(target, candidates);
         await ResolveHero308DiscoverSelectionLockedAsync(caster, target, skillId, chosenCardId);
-        return false;
+        return await TryPromptAbandonCardIfOverflowLockedAsync(target, () => PromptPostEffectCardNextActionLockedAsync(caster));
     }
 
     /// <summary>
@@ -746,6 +746,10 @@ public sealed partial class GameRoom
 
             await ResolveHero308DiscoverSelectionLockedAsync(caster, target, skillId, chosenCardId);
             if (Room == null || Room.State != Room.Types.State.Running) return;
+
+            // 选牌获得新牌后检查超限弃牌，避免跳过弃牌直接继续行动
+            if (await TryPromptAbandonCardIfOverflowLockedAsync(target, () => PromptPostEffectCardNextActionLockedAsync(caster)))
+                return;
 
             // 选牌结算完成后衔接本回合后续出牌/掷骰阶段（对齐官服 152224 seq=223）
             await PromptPostEffectCardNextActionLockedAsync(caster);

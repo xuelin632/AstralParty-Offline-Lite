@@ -35,7 +35,7 @@ public sealed partial class GameRoom
         if (Room.MapId == 82013) return DragonWeight(id, h.MonsterType == Hero.Types.MonsterType.PveBoss);
         if (Room.MapId == 82016) return h.ActionWeight;
         if (id == 1001) return -1;
-        if (Room.MapId == 82007 && Room.Difficulty == 3)
+        if (Room.MapId == 82007 && Room.Difficulty >= 3)
         {
             // The Wiki lists the two Sea Kings on opposite sides of the first pair
             // of elites. Use the display index within the species, never the entity ID.
@@ -77,11 +77,12 @@ public sealed partial class GameRoom
             (82014, 1037) => 60,
             (82014, 1038) => 70,
             (82014, 1039) => 80,
-            (82015, 1048 or 1049) => 10,
-            (82015, 1044) => 20,
-            (82015, 1043) => 30,
-            (82015, 1047 or 1046) => 40,
-            (82015, 1045) => 50,
+            (82015, 1043) => 40,
+            (82015, 1044) => 50,
+            // 1047/1048/1053 具体权重待补录；1047 暂与 1046 同组 80 以维持既有同组按实体 ID 排序规则
+            (82015, 1046 or 1047) => 80,
+            (82015, 1048 or 1049 or 1053) => 100,
+            (82015, 1045) => 110,
             _ => h.ActionWeight
         };
     }
@@ -92,7 +93,7 @@ public sealed partial class GameRoom
         // MonsterIndex counts within a species. Mixed ranks use the room's monotonic entity ID.
         int rank = late.Group == 2 ? late.Position : PveTypeRank(monster.Hero);
         bool mixed = (Room.MapId,rank) is (82012,40) or (82013,10 or 20 or 50) or
-            (82015,10 or 40) or (82016,10 or 20 or 50) or (82017,20);
+            (82015,80 or 100) or (82016,10 or 20 or 50) or (82017,20);
         return (late.Group, late.Batch, rank, mixed ? monster.Id : monster.Hero.MonsterIndex, monster.Id);
     }
 

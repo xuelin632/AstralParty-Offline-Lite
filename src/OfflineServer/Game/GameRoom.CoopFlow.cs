@@ -23,13 +23,13 @@ public sealed partial class GameRoom
         while (_contactFights.TryDequeue(out var hit))
         {
             var m = GetActor(hit.Monster);
-            var p = GetPlayer(hit.Target);
+            var p = GetActor(hit.Target);
             if (!_inMonsterPhase || m?.Hero?.Hp is not > 0 || p?.Hero?.Hp is not > 0 ||
                 m.Id != _actingMonsterId || m.Hero.NodeId != hit.Tile || p.Hero.NodeId != hit.Tile ||
                 IsFloating(p) || IsAlanaIronMaidenActiveLocked(p) ||
                 p.Hero.Buffs.Values.Any(b => b.BuffId == 1270202)) continue;
-            if (RequiresCrime(m) && GetActorCrimeStacksLocked(p) == 0) continue;
-            await StartFightLockedAsync(m, p, allowCounter: HasMosesWeakness(m, p));
+            if (!IsMonsterActor(p) && RequiresCrime(m) && GetActorCrimeStacksLocked(p) == 0) continue;
+            await StartFightLockedAsync(m, p, allowCounter: !IsMonsterActor(p) && HasMosesWeakness(m, p));
             return true;
         }
         return false;

@@ -117,6 +117,7 @@ public sealed partial class GameRoom
             var clearFx = new List<HeroAttrEffect>();
             foreach (var mon in oldMonsters)
             {
+                RestoreTermPenaltyForMonsterLocked(mon, clearFx);
                 ChangeMonsterHp(mon, 0, clearFx);
             }
             if (clearFx.Count > 0)

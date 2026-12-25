@@ -57,7 +57,7 @@ public sealed partial class OfflineController : ModBase
     };
 
     public override string Name => "离线单机模式重定向";
-    public override string Version => "1.1.23";
+    public override string Version => "1.1.24";
     public override string Author => "AstralParty-Offline";
     public override string Description => "将游戏服务器重定向至本地离线服务端，跳过官服 SDK 校验并自动导出静态配置表。";
 
@@ -102,6 +102,7 @@ public sealed partial class OfflineController : ModBase
     {
         _lastSceneName = scene.name ?? "";
         Log.Info($"场景已加载: {_lastSceneName}");
+        if (mode == LoadSceneMode.Single) ResetBattleHudOverlay();
         EnforceOfflineEndpoints();
 
         if (string.Equals(_lastSceneName, "Login", StringComparison.OrdinalIgnoreCase))
@@ -126,6 +127,8 @@ public sealed partial class OfflineController : ModBase
     {
         try { RefreshBattleExit(); }
         catch (Exception ex) { Log.Warn("局内菜单更新失败 " + ex.Message); }
+        try { UpdateBattleHudOverlay(); }
+        catch { }
         // 每 0.25 秒检查一次，避免每帧产生多余开销
         float now = UnityTime.RealtimeSinceStartup;
         if (now < _nextTickTime) return;

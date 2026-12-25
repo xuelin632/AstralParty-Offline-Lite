@@ -55,7 +55,7 @@ public sealed partial class GameRoom
             118 => IsPveRoom ? ally : enemy,
             120 => enemy && (IsPveRoom || range > 6 && !IsAlanaIronMaidenActiveLocked(t)),
             122 => req.SkillId == 12203 ? req.TargetNodeIds.Count == 0 || Node(3)
-                : h.Cards.Count >= 2 && SkillEnemies(p).Any(x => _board.GetDistance(h.NodeId, x.Hero.NodeId) <= 6),
+                : h.Cards.Count >= 2 && SkillEnemies(p).Any(x => !IsPveRoom || _board.GetDistance(h.NodeId, x.Hero.NodeId) <= 6),
             126 => IsPveRoom || SkillEnemies(p).Any(x => _board.GetDistance(h.NodeId, x.Hero.NodeId) <= 4),
             123 or 303 or 308 => !IsPveRoom || ally,
             124 => person && t != p,
@@ -173,7 +173,7 @@ public sealed partial class GameRoom
             ChangeFocus(p, -2, effects);
             foreach (var m in SkillEnemies(p).Where(m => m.Id != primary.Id &&
                 _board.GetDistance(p.Hero.NodeId, m.Hero.NodeId) <= 2).ToArray())
-                ApplyHero307SkillDamageHitLocked(p, m, damage * 88 / 100, 0, effects, killed);
+                ApplyHero307SkillDamageHitLocked(p, m, (int)Math.Round(damage * 0.88, MidpointRounding.AwayFromZero), 0, effects, killed);
         }
     }
 

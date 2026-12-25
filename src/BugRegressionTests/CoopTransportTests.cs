@@ -1,5 +1,6 @@
 // Adapted from @YouBaoWW’s cooperative mode regression cases.
 using OfflineServer.Game;
+using OfflineServer.Protocol;
 using party.model;
 using party.protocol;
 
@@ -112,6 +113,14 @@ internal static partial class Program
         else
         {
             await TravelCard(f, new UseEffectCardC2S { CardId = 21034, TargetIds = { mob.Id } });
+            var ask = f.Sink.Pushes.OfType<PredictActionS2C>()
+                .SelectMany(x => x.Actions)
+                .Where(x => x.Id == CmdIds.AskBattleC2S)
+                .Select(x => AskBattleC2S.Parser.ParseFrom(x.Data))
+                .LastOrDefault();
+            Require(ask != null && ask.IsPursuit && ask.AskPlayerId == mob.Id && Get<bool>(f.Game, "_libAssaultChallengeReturnToTurnPrompt"),
+                "assault should prompt pursuit battle and resume the turn afterwards");
+            await f.Game.HandleAskBattleAsync(21034, new AskBattleC2S { AskPlayerId = mob.Id, IsBattle = true, IsPursuit = true }, f.Player.Id);
             Require(Get<object>(f.Game, "_battle") != null && Get<bool>(f.Game, "_libAssaultChallengeReturnToTurnPrompt"),
                 "assault should start combat and resume the turn afterwards");
         }
@@ -157,8 +166,13 @@ internal static partial class Program
         if (satellite) await GiveChips(f, 50066);
         await PlayChipCard(f, 21034, target);
         bool valid = distance <= (satellite ? 9 : 6);
+        var ask = f.Sink.Pushes.OfType<PredictActionS2C>()
+            .SelectMany(x => x.Actions)
+            .Where(x => x.Id == CmdIds.AskBattleC2S)
+            .Select(x => AskBattleC2S.Parser.ParseFrom(x.Data))
+            .LastOrDefault();
         Require(p.Hero.NodeId == (valid ? dest : 0) && Cards(p).Contains(21034) != valid &&
-            (Get<object>(f.Game, "_battle") != null) == valid, "assault range or target substitution");
+            (ask != null && ask.IsPursuit && ask.AskPlayerId == target.Id) == valid, "assault range or target substitution");
     }
 
     private static async Task TransportInvalid()

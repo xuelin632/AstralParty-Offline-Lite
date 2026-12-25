@@ -63,8 +63,10 @@ internal static partial class Program
             await Call(g,"PlaceLandTrapLockedAsync",i,2300,ally.Id);
             await Call(g,"GatherGourdAsync",p);
             await Call(g,"GatherGourdAsync",p);
-            Require(job.Targets[0].TargetNum==Math.Max(4-i,0)&&p.Hero.Attack==before+i,"gourd counted incorrectly");
+            Require(job.Targets[0].TargetNum==4-i&&job.MissionState==MapMission.Types.State.Accept&&p.Hero.Attack==before+i,"gourd counted incorrectly");
         }
+        await Call(g,"DragonObjective",p.Id);
+        await Call(g,"DragonObjective",p.Id);
         Require(job.MissionState==MapMission.Types.State.Complete&&p.Hero.SelectRelics.ContainsKey(50059)&&b.Hero.Hp==hp-b.Hero.MaxHp/5,"gourd reward not exactly once");
     }
     private static async Task Map18Scales()
@@ -77,7 +79,9 @@ internal static partial class Program
             Invoke(g,"ScaleUp",boss,1,new List<HeroAttrEffect>());
             await Call(g,"CheckVictoryLockedAsync");
         }
-        Require(boss.Hero.Attack==a&&boss.Hero.Defense==d&&Status(boss,10271101)==null&&
+        Require(g.Room.MapMissions.Single(t=>t.MissionId==320570).MissionState==MapMission.Types.State.Accept,"scale mission settled before round end");
+        await Call(g,"DragonObjective",0L);
+        Require(boss.Hero.Attack==a&&boss.Hero.Defense==d&&Status(boss,10271101)?.Progress==0&&
             f.Player.Hero.SelectRelics.ContainsKey(50058),"scale mission or rollback failed");
     }
     private static async Task Map18Plant()

@@ -35,14 +35,31 @@ public sealed partial class GameRoom
     private async Task UpdateSwordMissionsAsync(Player builder)
     {
         if (Room.MapId != 82017) return;
+        int built = PlantCount();
         foreach (var mission in Room.SwordMissions)
         {
-            if (mission.State != SwordMission.Types.State.Accept || mission.Targets.Count == 0 ||
-                PlantCount() < mission.Targets[0].TargetNum) continue;
-            mission.State = SwordMission.Types.State.Complete;
+            if (mission.State != SwordMission.Types.State.Accept || mission.Targets.Count == 0) continue;
+            int goal = mission.SwordMissionId switch
+            {
+                1001 => 6,
+                1002 => 10,
+                _ => -1
+            };
+            if (goal < 0) continue;
+            int remaining = Math.Max(0, goal - built);
+            bool changed = mission.Targets[0].TargetNum != remaining;
+            mission.Targets[0].TargetNum = remaining;
+            if (remaining == 0)
+            {
+                mission.State = SwordMission.Types.State.Complete;
+            }
+            else if (!changed)
+            {
+                continue;
+            }
             await _sink.SendPushAsync(CmdIds.SwordMissionNotifyS2C,
                 new SwordMissionNotifyS2C { Mission = mission.Clone(), PlayerId = builder.Id });
-            if (mission.SwordMissionId != 1002) continue;
+            if (remaining != 0 || mission.SwordMissionId != 1002) continue;
             var fx = new List<HeroAttrEffect>();
             PutHeroStatus(builder, 8000002, 30000, 0, 0, fx, buff_source.Types.source.Build);
             await PushHeroAttrsLockedAsync(builder.Id, CauseOrigin.Types.source.Building, 30000, fx);
@@ -125,6 +142,52 @@ public sealed partial class GameRoom
         }
     }
 
+    // 圣剑英雄专用伤害路径：不附带侵蚀，伤害类型对齐官服实录 DamageType=8
+    private void DealSwordHeroHitLocked(Player caster, Player victim, int baseDamage, List<HeroAttrEffect> effects, List<Player> killedMonsters)
+    {
+        if (victim?.Hero == null || victim.Hero.Hp <= 0 || baseDamage <= 0) return;
+        int extraBonus = GetNewRelicAllDamageBonusLocked(caster, victim, recordUsage: true);
+        int dmg = baseDamage + GetHero308CourageDamageBonusLocked(caster) + extraBonus;
+        dmg = ApplyDirectDamageModsLocked(victim, dmg, effects);
+        if (dmg <= 0) return;
+
+        int ori = victim.Hero.Hp;
+        int committedDamage = CommitMonsterDamage(victim, dmg, effects);
+        victim.Hero.Hp = Math.Max(0, ori - committedDamage);
+        int realDmg = ori - victim.Hero.Hp;
+        _playerDamage[caster.Id] = _playerDamage.GetValueOrDefault(caster.Id) + realDmg;
+
+        effects.Add(new HeroAttrEffect
+        {
+            PlayerId = victim.Id,
+            Hp = new HeroHpChangeS2C
+            {
+                PlayerId = victim.Id,
+                ChangeHp = IsPveRoom ? -committedDamage : -dmg,
+                OriHp = ori,
+                CurrHp = victim.Hero.Hp,
+                RealChangeHp = -realDmg,
+                RealHp = victim.Hero.Hp,
+                MaxHp = victim.Hero.MaxHp,
+                DamageType = 8,
+                Killer = caster.Id
+            }
+        });
+
+        if (victim.Hero.Hp == 0)
+        {
+            HandleHeroKilledLocked(caster, victim, effects);
+            if (IsMonsterActor(victim) && !killedMonsters.Contains(victim))
+            {
+                killedMonsters.Add(victim);
+            }
+        }
+        else if (realDmg > 0)
+        {
+            TryTriggerDamagedPassiveLocked(victim, effects);
+        }
+    }
+
     private async Task SwordHeroEndAsync(Player p)
     {
         if (Room.MapId != 82017 || p.Hero?.Hp is not > 0 || _lastSwordPulse == Room.Round) return;
@@ -135,7 +198,7 @@ public sealed partial class GameRoom
         var fx = new List<HeroAttrEffect>();
         var killed = new List<Player>();
         foreach (var m in LivingMonsters().Where(m => Distance(p, m) is >= 0 and <= 4).ToArray())
-            DealChipHit(p, m, amount, fx, killed);
+            DealSwordHeroHitLocked(p, m, amount, fx, killed);
         if (fx.Count > 0) await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.HeroBuff, sword.UniqueId, fx);
         foreach (var m in killed.Distinct()) await OnMonsterKilledInPveLockedAsync(p, m);
     }

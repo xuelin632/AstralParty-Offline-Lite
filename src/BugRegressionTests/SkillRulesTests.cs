@@ -196,15 +196,18 @@ internal static partial class Program
                 Require(Buff(p, 1131201) == 5, "Focus cap");
                 other.Hero.NodeId = 2;
                 await Call(g, "ResolveFocusStrike", p, enemy, 10, effects, new List<Player>());
-                Require(other.Hero.Hp == 12 && Buff(p, 1131201) == 3, "Only two extra stacks are spent on impact");
+                Require(other.Hero.Hp == 11 && Buff(p, 1131201) == 3, "Only two extra stacks are spent on impact");
                 await Call(g, "FinishChallengeAsync", p, enemy);
-                Require(other.Hero.Hp == 12 && Buff(p, 1131201) == 2, "Focus splash");
+                Require(other.Hero.Hp == 11 && Buff(p, 1131201) == 2, "Focus splash");
                 break;
             case 114:
                 enemy.Hero.Hp = 10;
                 await Cast(f, target: enemy.Id);
                 await Call(g, "ProcessTurnStartBuffsLockedAsync", enemy);
                 await Call(g, "ProcessTurnStartBuffsLockedAsync", enemy);
+                Require(enemy.Hero.Hp == 10, "Destiny must not expire on turn start");
+                Invoke(g, "DecayLanDestinyOnActionEndLocked", enemy, new List<HeroAttrEffect>());
+                Invoke(g, "DecayLanDestinyOnActionEndLocked", enemy, new List<HeroAttrEffect>());
                 Require(enemy.Hero.Hp == 14, "Expired vulnerability");
                 break;
             case 118:

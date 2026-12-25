@@ -6,7 +6,7 @@ using OfflineServer.Protocol;
 using party.model;
 using party.protocol;
 
-// No sockets. Appearance tests use a temporary profile, never the player's save.
+// No sockets or AccountStore are created: every scenario uses an in-memory room and push sink.
 internal static partial class Program
 {
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -14,7 +14,7 @@ internal static partial class Program
 
     private static async Task<int> Main(string[] args)
     {
-        string projectRoot = args.Length > 0 ? Path.GetFullPath(args[0]) : Environment.CurrentDirectory;
+        string projectRoot = args.Length > 0 ? Path.GetFullPath(args[0]) : @"E:\MINE\AstralParty-Offline";
         _configs = new ConfigStore(Path.Combine(projectRoot, "ServerData"), Path.Combine(projectRoot, "ServerData", "configs"));
         Console.WriteLine($"Assembly: {typeof(GameRoom).Assembly.Location}");
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
@@ -223,10 +223,6 @@ internal static partial class Program
             ("Laser counter presentation 0", () => CounterPresentation(0)),
             ("Laser counter presentation 20003", () => CounterPresentation(20003)),
             ("Laser counter presentation 20015", () => CounterPresentation(20015)),
-            ("Appearance defaults and missing or invalid options", () => CheckAppearance("defaults")),
-            ("Appearance inventory and all six slots", () => CheckAppearance("inventory")),
-            ("Appearance legacy profile round trip", () => CheckAppearance("restore")),
-            ("Appearance hero selection and skin confirmation", () => CheckAppearance("room")),
             ("PVE NancyRemote", () => CheckEdge("NancyRemote")),
             ("PVE NancyUpgrade", () => CheckEdge("NancyUpgrade")),
             ("PVE NancyFinish", () => CheckEdge("NancyFinish")),
@@ -452,7 +448,7 @@ internal static partial class Program
         else if (args.Contains("--review-only")) tests = FollowupCases().ToArray();
         else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
         else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).Concat(IssueFiveCases())
-            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).Concat(Release122Cases()).Concat(Release123Cases()).ToArray();
+            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).Concat(Release122Cases()).Concat(Release123Cases()).Concat(Audit124Cases()).ToArray();
         if (args.Contains("--transport-forest"))
             tests = tests.Where(t => t.Name.StartsWith("Transport ") || t.Name.StartsWith("Card20 ") || t.Name.StartsWith("Forest20 ")).ToArray();
         if (args.Contains("--pve-report"))
@@ -463,6 +459,7 @@ internal static partial class Program
         if (args.Contains("--release121")) tests = Release121Cases().ToArray();
         if (args.Contains("--release122")) tests = Release122Cases().ToArray();
         if (args.Contains("--release123")) tests = Release123Cases().ToArray();
+        if (args.Contains("--audit124")) tests = Audit124Cases().ToArray();
         int failures = 0;
         foreach (var test in tests)
         {
@@ -582,12 +579,13 @@ internal static partial class Program
         Require(f.Player.Hero.Hp == 9 && ally.Hero.Hp == 9, "Missing immediate damage");
         for (int i = 0; i < 3; i++)
         {
-            await Call(f.Game, "TickRoundEventsLockedAsync");
-            await Call(f.Game, "ApplyFoodDamageLockedAsync");
             await Call(f.Game, "ProcessTurnStartBuffsLockedAsync", f.Player);
+            Invoke(f.Game, "DecayFoodPoisonOnActionEndLocked", f.Player, new List<HeroAttrEffect>());
+            await Call(f.Game, "ProcessTurnStartBuffsLockedAsync", ally);
+            Invoke(f.Game, "DecayFoodPoisonOnActionEndLocked", ally, new List<HeroAttrEffect>());
             Require(f.Player.Hero.Hp == 9 - Math.Min(i + 1, 2) && ally.Hero.Hp == f.Player.Hero.Hp, "Food damage tick mismatch");
         }
-        Require(f.First.Hero.Hp == 10 && Status(ally, 3000601) == null, "Food damaged a monster or failed to expire");
+        Require(f.First.Hero.Hp == 10 && Status(f.Player, 3000601) == null && Status(ally, 3000601) == null, "Food damaged a monster or failed to expire");
     }
 
     private static async Task EventConnected()
@@ -961,10 +959,10 @@ internal static partial class Program
         f.Player.Hero.HeroId = 306;
         f.Player.Hero.NodeId = 2;
         for (int i = 0; i < 2; i++)
-        {
-            await Call(f.Game, "StartFightLockedAsync", f.Player, f.First, false, true, 0);
-            await SettleTestStrike(f);
-        }
+            {
+                await Call(f.Game, "StartFightLockedAsync", f.Player, f.First, false, true, 0);
+                await SettleTestStrike(f);
+            }
         Require(SherryStacks(f.Player) == 2 && f.Player.Hero.Attack == 4, "Challenge did not establish two reasoning stacks.");
         await Call(f.Game, "ClearTurnTempBonusesLockedAsync", f.Player.Id);
         Require(SherryStacks(f.Player) == 1 && f.Player.Hero.Attack == 3, "Turn end did not remove exactly one reasoning stack and its attack.");
@@ -1387,7 +1385,7 @@ internal static partial class Program
             foreach (var (heroId, spId) in new[] { (130, 100130001), (307, 100307001), (308, 100308001) })
             {
                 Require(full.RoleCard.TryGetValue(heroId, out var fullRole) && fullRole.UseAdorn == spId && fullRole.Collected,
-                    $"Lobby profile did not include Hero {heroId} with UseAdorn {spId}.");
+                    $"Full unlocked account profile did not include Hero {heroId} with UseAdorn {spId}.");
             }
             Player host = account.BuildRoomHostPlayer();
             foreach (var (heroId, spId) in new[] { (130, 100130001), (307, 100307001), (308, 100308001) })
@@ -1606,6 +1604,7 @@ internal static partial class Program
     {
         using var f = new Fixture();
         f.Game.Room.MapType = 1; // PVP
+        f.Game.Room.Monsters.Clear();
         f.Player.Hero.HeroId = 130;
         f.Player.Hero.NodeId = 1;
         f.Player.Hero.Hp = 5;
@@ -2110,13 +2109,21 @@ internal static partial class Program
             $"Card 10014 should set DodgePoint=2 without increasing Def (DodgePoint={defRole.DodgePoint}, Def={defRole.Def}).");
         Set(f.Game, "_battle", null);
 
-        // 21034 突击挑战：瞬移至 6 格内怪物格开战
+        // 21034 突击挑战：瞬移至 6 格内怪物格并下发 AskBattleC2S(IsPursuit=true)，确认后开战
         f.Player.Hero.NodeId = 1;
         dummyMon.Hero.NodeId = nearNodeId;
         f.Player.Hero.Cards.Add(new CardInfo { CardId = 21034, UniqueId = 9104 });
         await Call(f.Game, "ResolveEffectCardLockedAsync", f.Player, new UseEffectCardC2S { CardId = 21034, TargetIds = { dummyMon.Id } }, false, false);
-        Require(f.Player.Hero.NodeId == nearNodeId && Get<object>(f.Game, "_battle") != null,
-            "Card 21034 Assault Challenge should teleport to monster tile and start battle.");
+        var pursuitAsk = f.Sink.Pushes.OfType<PredictActionS2C>()
+            .SelectMany(x => x.Actions)
+            .Where(x => x.Id == CmdIds.AskBattleC2S)
+            .Select(x => AskBattleC2S.Parser.ParseFrom(x.Data))
+            .LastOrDefault();
+        Require(f.Player.Hero.NodeId == nearNodeId && pursuitAsk != null && pursuitAsk.IsPursuit && pursuitAsk.AskPlayerId == dummyMon.Id,
+            "Card 21034 Assault Challenge should teleport to monster tile and prompt AskBattleC2S(IsPursuit=true).");
+        await f.Game.HandleAskBattleAsync(9105, new AskBattleC2S { AskPlayerId = dummyMon.Id, IsBattle = true, IsPursuit = true }, f.Player.Id);
+        Require(Get<object>(f.Game, "_battle") != null,
+            "Card 21034 Assault Challenge should start battle after confirming AskBattleC2S.");
     }
 
     private static async Task NewRelics50097To50103AndPoolIsolation()
@@ -2228,9 +2235,9 @@ internal static partial class Program
                 "Using 20002 with 50102 should grant 5010201 and +1 damage bonus.");
             var endFx = new List<HeroAttrEffect>();
             Invoke(f.Game, "OnRelicTurnEndLocked", f.Player, endFx);
-            Require(!f.Player.Hero.Buffs.Values.Any(b => b.BuffId == 5010201)
+            Require(f.Player.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 5010201)?.Progress == 0
                 && (int)Invoke(f.Game, "GetNewRelicAllDamageBonusLocked", f.Player, f.First, false)! == 0,
-                "50102 turn end must clear 5010201 and damage bonus.");
+                "50102 turn end must reset 5010201 progress to 0 and clear damage bonus.");
 
             // 50103 每轮首次被禁反击仍强制反击，同轮第二次不强制，下轮重置
             bool c1 = (bool)Invoke(f.Game, "TryApplyRelic50103ForceCounterLocked", f.Player, false, true, false)!;

@@ -21,6 +21,16 @@ public sealed partial class GameRoom
     private readonly Dictionary<long, int> _hero304DorotheaStacks = new();
     private int _asymmetricalDeliveredGifts;
     private int _asymmetricalDefenderKills;
+    private bool _asymmetricalSpeedRoundTriggered;
+    private long _asymmetricalDefenderId;
+    private int _asymmetricalGuardCdFix;
+    private int _asymmetricalGuardExtraUseCard;
+    private readonly Dictionary<long, int> _luckyStarDamageDealt = new();
+    private readonly Dictionary<long, int> _luckyStarDiceOnes = new();
+    private readonly Dictionary<long, int> _luckyStarDeaths = new();
+    private readonly Dictionary<long, int> _luckyStarCardsGained = new();
+    private readonly Dictionary<long, int> _luckyStarTrapsHit = new();
+    private readonly HashSet<int> _luckyStarPoorAwardedRounds = new();
 
     private void ResetBossAndModesStateLocked()
     {
@@ -29,6 +39,16 @@ public sealed partial class GameRoom
         _hero304DorotheaStacks.Clear();
         _asymmetricalDeliveredGifts = 0;
         _asymmetricalDefenderKills = 0;
+        _asymmetricalSpeedRoundTriggered = false;
+        _asymmetricalDefenderId = 0;
+        _asymmetricalGuardCdFix = 0;
+        _asymmetricalGuardExtraUseCard = 0;
+        _luckyStarDamageDealt.Clear();
+        _luckyStarDiceOnes.Clear();
+        _luckyStarDeaths.Clear();
+        _luckyStarCardsGained.Clear();
+        _luckyStarTrapsHit.Clear();
+        _luckyStarPoorAwardedRounds.Clear();
     }
 
     // ==================== 1. Boss 与精英怪物真实主动技能引擎 ====================
@@ -88,7 +108,8 @@ public sealed partial class GameRoom
             int d = ApplyDirectDamageModsLocked(victim, FirewallDamage(monster, victim, rawDmg), effects);
             if (d <= 0) return;
             int ori = victim.Hero.Hp;
-            victim.Hero.Hp = Math.Max(0, ori - d);
+            int minHp = HasMonsterPassive(monster, 100312) && ori > 1 ? 1 : 0;
+            victim.Hero.Hp = Math.Max(minHp, ori - d);
             int realDmg = ori - victim.Hero.Hp;
             if (victim.Hero.Hp == 0) victim.Hero.ReviveRoundNum = 2;
             effects.Add(new HeroAttrEffect
@@ -223,7 +244,7 @@ public sealed partial class GameRoom
             case 104101:
             {
                 var t = alivePlayers.Where(p => Layers(p, 10091202) == 0).OrderBy(_ => Random.Shared.Next()).FirstOrDefault();
-                if (t != null) PutHeroStatus(t, 10091202, skillId, 1, 2, effects);
+                if (t != null) TryApplyBlueCurseLocked(monster, t, 2, effects);
                 int layers = Layers(monster, 10410101) + alivePlayers.Count(p => Layers(p, 10091202) > 0);
                 if (layers >= 5)
                 {
@@ -255,6 +276,11 @@ public sealed partial class GameRoom
         }
 
         _monsterSkillCd[monster.Id] = nextCd - 1;
+        OnTerm60114BossCastSkillLocked(monster, effects);
+        if (monster.Hero.MonsterType is Hero.Types.MonsterType.PveBoss or Hero.Types.MonsterType.Boss)
+        {
+            OnTerm60015BossCastSkillLocked(effects);
+        }
         if (skillId > 0)
         {
             var skillPush = new UseEffectCardS2C { PlayerId = monster.Id, UseSkill = true, SkillId = skillId };
@@ -268,9 +294,35 @@ public sealed partial class GameRoom
         }
         if (summonBatch.Count > 0)
         {
-            await SpawnMonstersBatchLockedAsync(summonBatch, "Boss召唤");
+            await SpawnBossSummonsBatchLockedAsync(summonBatch, "Boss召唤");
         }
         return true;
+    }
+
+    // 批量召唤统一当轮入队并分段推送；CreateMonsterActor 已应用全局攻防强化，绝不重复叠加。
+    private async Task SpawnBossSummonsBatchLockedAsync(List<(int MonsterId, int Count)> spawns, string reasonTag)
+    {
+        foreach (var (monId, count) in spawns)
+        {
+            bool isBoss = _configs.Monster?.InfoDict.TryGetValue(monId, out var mc) == true && mc.MonsterType == MonsterType.Boss;
+            if (isBoss && Room.Monsters.Any(m => m.Hero?.HeroId == monId && m.Hero.Hp > 0)) continue;
+
+            int actualCount = isBoss ? Math.Min(1, count) : count;
+            if (actualCount <= 0) continue;
+
+            var nodes = PickFreeMonsterSpawnNodes(actualCount);
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                var summoned = CreateMonsterActor(monId, nodes[i]);
+                if (summoned == null) continue;
+                if (IsLibrary82016Room) InitLibrary82016MonsterSpawnStateLocked(summoned);
+                Room.Monsters.Add(summoned);
+                RegisterLateMonster(summoned);
+                if (isBoss) _bossSpawned = true;
+                Console.WriteLine($"[PVE/{reasonTag}] 刷新怪物: {summoned.Nick}(Cfg={summoned.Hero.HeroId}, Type={summoned.Hero.MonsterType}, HP={summoned.Hero.Hp}, ATK={summoned.Hero.Attack}, DEF={summoned.Hero.Defense}) @ 格子 {nodes[i]}");
+                await PublishMonsterSpawnLockedAsync(summoned);
+            }
+        }
     }
 
     // ==================== 2. PVE 队友同格连携追击 (ChainAttacker) ====================
@@ -482,10 +534,21 @@ public sealed partial class GameRoom
     private void InitSpecialModeRulesOnMatchStartLocked()
     {
         if (Room == null) return;
+        var initFx = new List<HeroAttrEffect>();
 
-        // A. 非对称模式 (Mode=7)：1v3 阵营划分（Slot 0 为守卫方 TeamId=2 强化属性，其余 3 人为挑战方 TeamId=1 抢夺礼物）
+        // A. 非对称模式 (Mode=7)：1v3 阵营划分，严格按 GameMode.ChristmasParams 强化守卫
         if (Room.MapType == 7)
         {
+            var cp = _configs.GetGameModeChristmasParams();
+            int guardBuffId = cp.Count > 0 ? cp[0] : 10003;
+            int guardMaxHpAdd = cp.Count > 1 ? cp[1] : 12;
+            int guardAtkAdd = cp.Count > 2 ? cp[2] : 1;
+            int guardDefAdd = cp.Count > 3 ? cp[3] : 1;
+            int guardUseCardAdd = cp.Count > 4 ? cp[4] : 1;
+            int guardCdFix = cp.Count > 5 ? cp[5] : -1;
+            int guardCard1 = cp.Count > 8 ? cp[8] : 20025;
+            int guardCard2 = cp.Count > 9 ? cp[9] : 20026;
+
             for (int i = 0; i < Room.Players.Count; i++)
             {
                 var p = Room.Players[i];
@@ -494,59 +557,353 @@ public sealed partial class GameRoom
                 p.Hero.TeamId = isDefender ? 2 : 1;
                 if (isDefender)
                 {
-                    p.Hero.MaxHp += 6;
+                    _asymmetricalDefenderId = p.Id;
+                    _asymmetricalGuardCdFix = guardCdFix;
+                    _asymmetricalGuardExtraUseCard = guardUseCardAdd;
+                    p.Hero.MaxHp += guardMaxHpAdd;
                     p.Hero.Hp = p.Hero.MaxHp;
-                    p.Hero.Attack += 1;
+                    p.Hero.Attack += guardAtkAdd;
+                    p.Hero.Defense += guardDefAdd;
+                    p.Hero.UseCardMaxNum = Math.Min(MaxUseCardNumCap, p.Hero.UseCardMaxNum + guardUseCardAdd);
+                    if (guardBuffId > 0)
+                        PutHeroStatus(p, guardBuffId, guardBuffId, 1, 0, initFx, buff_source.Types.source.GameMode);
+                    if (guardCard1 > 0) p.Hero.Cards.Add(CreateCardInfo(guardCard1));
+                    if (guardCard2 > 0) p.Hero.Cards.Add(CreateCardInfo(guardCard2));
                 }
             }
-            Console.WriteLine("[Mode/Asymmetrical] 非对称 1v3 阵营初始化完成：1 号位守卫强化 +6HP/+1ATK");
+            Console.WriteLine($"[Mode/Asymmetrical] 非对称 1v3 阵营初始化完成：守卫 Buff={guardBuffId} +{guardMaxHpAdd}HP/+{guardAtkAdd}ATK/+{guardDefAdd}DEF/出牌+{guardUseCardAdd}/CD{guardCdFix}");
         }
 
-        // B. 幸运星模式 (Mode=11)：为每位玩家初始化幸运星积分与任务
+        // B. 合作练习模式 (Mode=9)：按 GameMode.Buffs（默认 [10007]）全员挂载强化 Buff
+        if (Room.MapType == 9)
+        {
+            var buffs = _configs.GetGameModeBuffs(Room.MapType);
+            IEnumerable<int> modeBuffs = buffs.Count > 0 ? buffs : new[] { 10007 };
+            foreach (var p in Room.Players.Where(x => x.Hero != null))
+            {
+                foreach (int buffId in modeBuffs)
+                {
+                    PutHeroStatus(p, buffId, buffId, 1, 0, initFx, buff_source.Types.source.GameMode);
+                    if (buffId == 10007)
+                    {
+                        p.Hero.Attack += 2;
+                        p.Hero.Defense += 2;
+                    }
+                }
+            }
+            Console.WriteLine($"[Mode/PracticePve] 合作练习模式开局 Buff 已挂载: [{string.Join(",", modeBuffs)}]");
+        }
+
+        // C. 幸运星模式 (Mode=11)：2v2 阵营划分（TeamId=10/11）并初始化 41001–41008 任务
         if (Room.MapType == 11)
         {
             Room.GameLuckyStar.Clear();
-            foreach (var p in Room.Players.Where(x => x.Hero != null))
+            Room.GameLuckyStar[10] = 0;
+            Room.GameLuckyStar[11] = 0;
+            for (int i = 0; i < Room.Players.Count; i++)
             {
-                Room.GameLuckyStar[p.Hero.TeamId] = 0;
+                var p = Room.Players[i];
+                if (p.Hero == null) continue;
+                p.Hero.TeamId = (i % 2 == 0) ? 10 : 11;
             }
-            Console.WriteLine("[Mode/LuckyStar] 幸运星模式团队积分初始化完成");
+            InitLuckyStarMissionsLocked();
+            Console.WriteLine("[Mode/LuckyStar] 幸运星 2v2 阵营(10/11)、积分与任务初始化完成");
         }
 
-        // C. 异变运动会 3 人本 (Mode=12)：自动挂载 2 条 Mutator.bin 异变词条并应用增益/加强
-        if (Room.MapType == 12 && _configs.Mutator != null && _configs.Mutator.Infos.Count > 0)
+        // D. 畸变词条初始化：依据地图配置 ExtraModes 含 Mutator 或 MutatorPool > 0（兼容 82012/83001/83002/83003）
+        bool enableMutator = _configs.Mutator != null && _configs.Mutator.Infos.Count > 0 &&
+                             (_configs.MapSupportsMutator(Room.MapId, Room.MapDifficultyId, Room.Difficulty) || Room.MapType == 12);
+        if (enableMutator)
         {
-            Room.RoomTerms.Clear();
-            var diff = _configs.GetMapDifficultyItem(Room.MapId,Room.MapDifficultyId,Room.Difficulty);
-            IEnumerable<MutatorInfoConfigure> pool = _configs.Mutator.Infos;
-            if (diff != null && _configs.Mutator.PoolDict.TryGetValue(diff.MutatorPool, out var allowed))
-            {
-                var ids = allowed.MutatorPoolConfigureItems.Select(x => x.MutatorId).ToHashSet();
-                pool = pool.Where(m => ids.Contains(m.Id));
-            }
-            var picked = pool.OrderBy(_ => Random.Shared.Next()).Take(2).ToList();
-            foreach (var mt in picked)
-            {
-                Room.RoomTerms.Add(mt.Id);
-            }
-            // 异变全局效果：所有英雄出牌上限 +1、初始攻击 +1
-            foreach (var p in Room.Players.Where(x => x.Hero != null))
-            {
-                p.Hero.Attack += 1;
-                p.Hero.UseCardMaxNum = GetPlayerUseCardMaxNum(p);
-            }
+            SelectInitialRoomTermsByComposeLocked();
+            InitTermStartRoundTrackingLocked();
+            ApplyOpeningTermEffectsLocked(initFx);
             Console.WriteLine($"[Mode/Mutator] 异变词条已生效: [{string.Join(",", Room.RoomTerms)}]");
         }
-        if (IsPveRoom && Room.MapId is 83001 or 83002 or 83003)
-            foreach (var p in Room.Players.Where(p=>p.Hero!=null))
-                PutHeroStatus(p,10012,106511,Mind(p),0,new List<HeroAttrEffect>());
+
+        // E. 仅 83003 初始化【心智】10012，且初始层数严格由主题词条决定（60111→2, 60112→1, 60113→2, 60114→3）
+        if (IsPveRoom && Room.MapId == 83003)
+        {
+            int initMind = GetInitialMindStacksForRoomTerms();
+            foreach (var p in Room.Players.Where(x => x.Hero != null))
+            {
+                _actorMindStacks[p.Id] = initMind;
+                PutHeroStatus(p, 10012, 106511, initMind, 0, initFx);
+            }
+            // 主题词条开局筹码发放：60112 → 50072（电击枪），60114 → 50077（原初意识）
+            // 需在心智初值写入后发放，避免 50077 在初始同步阶段误触加血/加攻。
+            if (Room.RoomTerms.Contains(60112))
+            {
+                foreach (var p in Room.Players.Where(x => x.Hero != null))
+                {
+                    if (HasRelic(p, 50072)) continue;
+                    p.Hero.SelectRelics[50072] = true;
+                    ApplyFullRelicAcquireLocked(p, 50072, initFx);
+                    if (initMind >= 3) AdjustHeroStats(p, 2, 2, initFx);
+                }
+            }
+            if (Room.RoomTerms.Contains(60114))
+            {
+                foreach (var p in Room.Players.Where(x => x.Hero != null))
+                {
+                    if (HasRelic(p, 50077)) continue;
+                    p.Hero.SelectRelics[50077] = true;
+                    ApplyFullRelicAcquireLocked(p, 50077, initFx);
+                }
+            }
+            Console.WriteLine($"[Mode/83003] 心智初始化完成：初值={initMind}（词条=[{string.Join(",", Room.RoomTerms)}]）");
+        }
+
         if (IsPveRoom) AddTermSpawns();
+    }
+
+    private void SelectInitialRoomTermsByComposeLocked()
+    {
+        Room.RoomTerms.Clear();
+        var diff = _configs.GetMapDifficultyItem(Room.MapId, Room.MapDifficultyId, Room.Difficulty);
+        var mutatorCfg = _configs.Mutator;
+        if (mutatorCfg == null) return;
+
+        List<MutatorInfoConfigure> poolList;
+        if (diff != null && diff.MutatorPool > 0 && mutatorCfg.PoolDict.TryGetValue(diff.MutatorPool, out var allowed))
+        {
+            var ids = allowed.MutatorPoolConfigureItems.Select(x => x.MutatorId).ToHashSet();
+            poolList = mutatorCfg.Infos.Where(m => ids.Contains(m.Id)).ToList();
+        }
+        else
+        {
+            poolList = mutatorCfg.Infos.ToList();
+        }
+
+        if (poolList.Count == 0) return;
+
+        // 按官方 PoolComposes 规则查找：优先 poolId * 10 + (diff.Index + 1)，再退回 poolId * 10 + 1 / poolId。
+        MutatorPoolComposeConfigure composeCfg = null;
+        if (diff != null && diff.MutatorPool > 0)
+        {
+            int[] candidateComposeIds =
+            {
+                diff.MutatorPool * 10 + (diff.Index + 1),
+                diff.MutatorPool * 10 + 1,
+                diff.MutatorPool
+            };
+            if (Room.MapId == 82012 && diff.Index == 4)
+            {
+                candidateComposeIds = new[] { 12051, 12011, diff.MutatorPool * 10 + 1 };
+            }
+            foreach (int cid in candidateComposeIds)
+            {
+                if (mutatorCfg.PoolComposeDict.TryGetValue(cid, out var found) &&
+                    found.MutatorPoolComposeConfigureItems.Count > 0)
+                {
+                    composeCfg = found;
+                    break;
+                }
+            }
+        }
+
+        var chosen = new List<int>();
+        if (composeCfg != null)
+        {
+            var items = composeCfg.MutatorPoolComposeConfigureItems;
+            var pickedCompose = items[Random.Shared.Next(items.Count)];
+            foreach (var slotType in pickedCompose.ComposeTypes)
+            {
+                var candidates = poolList
+                    .Where(m => !chosen.Contains(m.Id) && m.MutatorType.Contains(slotType))
+                    .ToList();
+                if (candidates.Count == 0) continue;
+                chosen.Add(candidates[Random.Shared.Next(candidates.Count)].Id);
+            }
+        }
+        else
+        {
+            chosen.AddRange(poolList.OrderBy(_ => Random.Shared.Next()).Take(2).Select(m => m.Id));
+        }
+
+        // 确保 83003 必定包含 1 条主题词条（60111–60114）。
+        if (Room.MapId == 83003 && !chosen.Any(id => id is >= 60111 and <= 60114))
+        {
+            var themeCandidates = poolList.Where(m => m.Id is >= 60111 and <= 60114).ToList();
+            if (themeCandidates.Count == 0)
+                themeCandidates = mutatorCfg.Infos.Where(m => m.Id is >= 60111 and <= 60114).ToList();
+            if (themeCandidates.Count > 0)
+                chosen.Insert(0, themeCandidates[Random.Shared.Next(themeCandidates.Count)].Id);
+        }
+
+        foreach (int id in chosen.Distinct())
+        {
+            Room.RoomTerms.Add(id);
+        }
+    }
+
+    private int GetInitialMindStacksForRoomTerms()
+    {
+        if (Room == null) return 3;
+        if (Room.RoomTerms.Contains(60114)) return 3;
+        if (Room.RoomTerms.Contains(60112)) return 1;
+        if (Room.RoomTerms.Contains(60111)) return 2;
+        if (Room.RoomTerms.Contains(60113)) return 2;
+        return 3;
+    }
+
+    private bool IsRelic50072ThresholdActive(Player p) =>
+        p?.Hero != null && HasRelic(p, 50072) && Mind(p) >= 3;
+
+    private void OnEliteKilledForTermAndRelicLocked(Player killer, Player monster, List<HeroAttrEffect> fx)
+    {
+        if (killer?.Hero == null || monster?.Hero == null || IsMonsterActor(killer)) return;
+        if (!HasRelic(killer, 50072)) return;
+        if (monster.Hero.MonsterType is not (Hero.Types.MonsterType.PveEliteMonster or Hero.Types.MonsterType.PveBoss or Hero.Types.MonsterType.Boss))
+            return;
+        int beforeMind = Mind(killer);
+        ChangeMindStacksLocked(killer, 1, fx);
+        int afterMind = Mind(killer);
+        if (beforeMind < 3 && afterMind >= 3)
+            AdjustHeroStats(killer, 2, 2, fx);
+    }
+
+    private (int AttackerWinScore, int DefenderWinRound, int AttackerReviveRound, int SpeedRound) GetAsymmetricalWinConfig()
+    {
+        var cfg = _configs.GetAsymmetricalBattleConfig();
+        if (cfg != null)
+        {
+            return (
+                cfg.AsymmetricalAttackerWinScore > 0 ? cfg.AsymmetricalAttackerWinScore : 7,
+                cfg.AsymmetricalDefenderWinRound > 0 ? cfg.AsymmetricalDefenderWinRound : 12,
+                cfg.AsymmetricalAttackerReviveRound > 0 ? cfg.AsymmetricalAttackerReviveRound : 3,
+                cfg.AsymmetricalSpeedRound > 0 ? cfg.AsymmetricalSpeedRound : 7
+            );
+        }
+        return (7, 12, 3, 7);
+    }
+
+    private int GetAsymmetricalGuardCdFixLocked(Player player) =>
+        Room?.MapType == 7 && player?.Hero?.TeamId == 2 && player.Id == _asymmetricalDefenderId
+            ? _asymmetricalGuardCdFix
+            : 0;
+
+    private int GetAsymmetricalGuardExtraUseCardLocked(Player player) =>
+        Room?.MapType == 7 && player?.Hero?.TeamId == 2 && player.Id == _asymmetricalDefenderId
+            ? _asymmetricalGuardExtraUseCard
+            : 0;
+
+    private async Task GrantAsymmetricalGuardRoundSupplyLockedAsync()
+    {
+        if (Room?.MapType != 7) return;
+        var guard = Room.Players.FirstOrDefault(p => p.Hero != null && p.Hero.TeamId == 2);
+        if (guard == null) return;
+        var cp = _configs.GetGameModeChristmasParams();
+        int goldPerRound = cp.Count > 6 ? cp[6] : 3;
+        int cardInterval = cp.Count > 7 ? Math.Max(1, cp[7]) : 3;
+        int card1 = cp.Count > 8 ? cp[8] : 20025;
+        int card2 = cp.Count > 9 ? cp[9] : 20026;
+
+        var fx = new List<HeroAttrEffect>();
+        if (goldPerRound > 0)
+        {
+            int ori = guard.Hero.Gold;
+            guard.Hero.Gold += goldPerRound;
+            fx.Add(new HeroAttrEffect { PlayerId = guard.Id, Gold = new HeroGoldChangeS2C { PlayerId = guard.Id, ChangeGold = goldPerRound, OriGold = ori, CurrGold = guard.Hero.Gold } });
+        }
+        if (Room.Round > 1 && (Room.Round - 1) % cardInterval == 0)
+        {
+            int cardToGive = ((Room.Round - 1) / cardInterval) % 2 == 1 ? card1 : card2;
+            if (cardToGive > 0)
+            {
+                guard.Hero.Cards.Add(CreateCardInfo(cardToGive));
+                fx.Add(BuildCardChangeEffect(guard.Id, guard.Hero));
+            }
+        }
+        if (fx.Count > 0)
+            await PushHeroAttrsLockedAsync(guard.Id, CauseOrigin.Types.source.RoundAward, 0, fx);
+    }
+
+    private async Task TryTriggerAsymmetricalSpeedRoundLockedAsync()
+    {
+        if (Room?.MapType != 7 || _asymmetricalSpeedRoundTriggered) return;
+        var (_, _, _, speedRound) = GetAsymmetricalWinConfig();
+        if (Room.Round < speedRound) return;
+        _asymmetricalSpeedRoundTriggered = true;
+        await _sink.SendPushAsync(CmdIds.MapEventS2C, new MapEventS2C { EventId = 32034 });
+
+        var cfg = _configs.GetAsymmetricalBattleConfig();
+        var guard = Room.Players.FirstOrDefault(p => p.Hero != null && p.Hero.TeamId == 2);
+        if (guard?.Hero != null && cfg?.SpeedRoundAttrUp.Count >= 3)
+        {
+            var fx = new List<HeroAttrEffect>();
+            int hpUp = cfg.SpeedRoundAttrUp[0];
+            int atkUp = cfg.SpeedRoundAttrUp[1];
+            int defUp = cfg.SpeedRoundAttrUp[2];
+            if (hpUp > 0)
+            {
+                int ori = guard.Hero.Hp;
+                guard.Hero.MaxHp += hpUp;
+                if (guard.Hero.Hp > 0) guard.Hero.Hp = Math.Min(guard.Hero.MaxHp, guard.Hero.Hp + hpUp);
+                fx.Add(new HeroAttrEffect { PlayerId = guard.Id, Hp = new HeroHpChangeS2C { PlayerId = guard.Id, ChangeHp = guard.Hero.Hp - ori, OriHp = ori, CurrHp = guard.Hero.Hp, RealChangeHp = guard.Hero.Hp - ori, RealHp = guard.Hero.Hp, MaxHp = guard.Hero.MaxHp } });
+            }
+            if (atkUp != 0 || defUp != 0) AdjustHeroStats(guard, atkUp, defUp, fx);
+            if (fx.Count > 0) await PushHeroAttrsLockedAsync(guard.Id, CauseOrigin.Types.source.MapEvent, 32034, fx);
+        }
+        Console.WriteLine($"[Mode/Asymmetrical] 第 {Room.Round} 轮触发【最终冲刺】32034");
+    }
+
+    private void OnAsymmetricalBattleResolvedLocked(Player attacker, Player defender, bool defenderKilled, List<HeroAttrEffect> fx)
+    {
+        if (Room?.MapType != 7 || attacker?.Hero == null || defender?.Hero == null) return;
+        // 守卫攻击或击倒捣蛋鬼时，抢夺对方全部携带礼物。
+        if (attacker.Hero.TeamId == 2 && defender.Hero.TeamId == 1 && defender.Hero.SpecialScore > 0)
+        {
+            int stolen = defender.Hero.SpecialScore;
+            int defOri = defender.Hero.SpecialScore;
+            defender.Hero.SpecialScore = 0;
+            int atkOri = attacker.Hero.SpecialScore;
+            attacker.Hero.SpecialScore += stolen;
+            fx.Add(new HeroAttrEffect { PlayerId = defender.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = defender.Id, ChangeScore = -stolen, OriScore = defOri, CurrScore = 0 } });
+            fx.Add(new HeroAttrEffect { PlayerId = attacker.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = attacker.Id, ChangeScore = stolen, OriScore = atkOri, CurrScore = attacker.Hero.SpecialScore } });
+        }
+        if (defenderKilled && defender.Hero.TeamId == 2 && defender.Hero.SpecialScore > 0)
+        {
+            int lost = defender.Hero.SpecialScore;
+            defender.Hero.SpecialScore = 0;
+            fx.Add(new HeroAttrEffect { PlayerId = defender.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = defender.Id, ChangeScore = -lost, OriScore = lost, CurrScore = 0 } });
+        }
+    }
+
+    private bool OnAsymmetricalPlayerKilledLocked(Player killer, Player victim, List<HeroAttrEffect> fx)
+    {
+        if (Room?.MapType != 7 || victim?.Hero == null) return false;
+        var (_, _, reviveRound, _) = GetAsymmetricalWinConfig();
+        if (victim.Hero.TeamId == 1)
+        {
+            victim.Hero.ReviveRoundNum = reviveRound;
+            if (victim.Hero.SpecialScore > 0)
+            {
+                int lost = victim.Hero.SpecialScore;
+                victim.Hero.SpecialScore = 0;
+                fx.Add(new HeroAttrEffect { PlayerId = victim.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = victim.Id, ChangeScore = -lost, OriScore = lost, CurrScore = 0 } });
+            }
+            if (killer?.Hero?.TeamId == 2)
+                _asymmetricalDefenderKills++;
+            bool allAttackersDown = Room.Players
+                .Where(p => p.Hero != null && p.Hero.TeamId == 1)
+                .All(p => p.Hero.Hp <= 0);
+            return allAttackersDown;
+        }
+        if (victim.Hero.TeamId == 2 && victim.Hero.SpecialScore > 0)
+        {
+            int lost = victim.Hero.SpecialScore;
+            victim.Hero.SpecialScore = 0;
+            fx.Add(new HeroAttrEffect { PlayerId = victim.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = victim.Id, ChangeScore = -lost, OriScore = lost, CurrScore = 0 } });
+        }
+        return false;
     }
 
     private async Task ResolveAsymmetricalGiftLandLockedAsync(Player player, MapNodeData node)
     {
         if (player?.Hero == null) return;
-        int gain = Room.Round >= 10 ? 2 : 1;
+        var (_, _, _, speedRound) = GetAsymmetricalWinConfig();
+        int gain = Room.Round >= speedRound ? 2 : 1;
         if (player.Hero.TeamId == 1)
         {
             int ori = player.Hero.SpecialScore;
@@ -561,9 +918,24 @@ public sealed partial class GameRoom
             });
             Console.WriteLine($"[Mode/Asymmetrical] 挑战方 {player.Nick} 收集 {gain} 份礼物（当前持有={player.Hero.SpecialScore}）");
         }
+        else if (player.Hero.SpecialScore > 0)
+        {
+            // 守卫踩礼物格且携带抢夺礼物时，归还/销毁所持礼物。
+            int returned = player.Hero.SpecialScore;
+            player.Hero.SpecialScore = 0;
+            await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Land, node.Id, new[]
+            {
+                new HeroAttrEffect
+                {
+                    PlayerId = player.Id,
+                    SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = player.Id, ChangeScore = -returned, OriScore = returned, CurrScore = 0 }
+                }
+            });
+            Console.WriteLine($"[Mode/Asymmetrical] 守卫 {player.Nick} 踩礼物格归还 {returned} 份抢夺礼物");
+        }
         else
         {
-            // 守卫踩礼物格获得 4 星币巡逻奖励
+            // 守卫空手踩礼物格获得 4 星币巡逻奖励
             int ori = player.Hero.Gold;
             player.Hero.Gold += 4;
             await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Land, node.Id, new[]
@@ -572,6 +944,250 @@ public sealed partial class GameRoom
             });
         }
     }
+
+    private void InitLuckyStarMissionsLocked()
+    {
+        Room.LuckyStarMissionInfo.Clear();
+        var luckPool = new List<int> { 41001, 41003, 41005, 41007 };
+        var jinxPool = new List<int> { 41002, 41004, 41006, 41008 };
+        int luckCount = 2;
+        int jinxCount = 2;
+
+        if (_configs.LuckyStarBattle != null)
+        {
+            if (_configs.LuckyStarBattle.Infos.Count > 0)
+            {
+                var l = _configs.LuckyStarBattle.Infos.Where(x => x.LuckyStarMissionType == LuckyStarMissionType.Luck).Select(x => x.Id).ToList();
+                var j = _configs.LuckyStarBattle.Infos.Where(x => x.LuckyStarMissionType == LuckyStarMissionType.Jinx).Select(x => x.Id).ToList();
+                if (l.Count > 0) luckPool = l;
+                if (j.Count > 0) jinxPool = j;
+            }
+            if (_configs.LuckyStarBattle.Params.Count > 0 && _configs.LuckyStarBattle.Params[0].MissionCount.Count >= 2)
+            {
+                luckCount = Math.Max(1, _configs.LuckyStarBattle.Params[0].MissionCount[0]);
+                jinxCount = Math.Max(1, _configs.LuckyStarBattle.Params[0].MissionCount[1]);
+            }
+        }
+
+        var selected = luckPool.OrderBy(_ => Random.Shared.Next()).Take(luckCount)
+            .Concat(jinxPool.OrderBy(_ => Random.Shared.Next()).Take(jinxCount))
+            .ToList();
+
+        foreach (int teamId in new[] { 10, 11 })
+        {
+            var info = new LuckyStarMissionInfo();
+            foreach (int mid in selected)
+            {
+                info.LuckyStarMission[mid] = new LuckyStarMission
+                {
+                    DefId = mid,
+                    LuckyStarMissionState = LuckyStarMission.Types.State.Accept,
+                    Targets = { 0 }
+                };
+            }
+            Room.LuckyStarMissionInfo[teamId] = info;
+        }
+    }
+
+    private int GetLuckyStarWinScore()
+    {
+        if (_configs.LuckyStarBattle != null && _configs.LuckyStarBattle.Params.Count > 0 &&
+            _configs.LuckyStarBattle.Params[0].NeedLuckyStar > 0)
+        {
+            return _configs.LuckyStarBattle.Params[0].NeedLuckyStar;
+        }
+        return 7;
+    }
+
+    private int GetLuckyStarMissionTargetValue(int missionId)
+    {
+        if (_configs.LuckyStarBattle != null && _configs.LuckyStarBattle.InfoDict.TryGetValue(missionId, out var cfg) &&
+            cfg.MissionParam.Count > 0)
+        {
+            return cfg.MissionParam[0];
+        }
+        return missionId switch
+        {
+            41001 => 3,
+            41002 => 3,
+            41003 => 30,
+            41004 => 2,
+            41005 => 35,
+            41006 => 5,
+            41007 => 12,
+            41008 => 2,
+            _ => 1
+        };
+    }
+
+    private async Task AdvanceLuckyStarMissionLockedAsync(Player player, int missionId, int delta = 1)
+    {
+        if (Room == null || Room.MapType != 11 || player?.Hero == null || delta <= 0) return;
+        int teamId = player.Hero.TeamId;
+        if (!Room.LuckyStarMissionInfo.TryGetValue(teamId, out var teamInfo)) return;
+        if (!teamInfo.LuckyStarMission.TryGetValue(missionId, out var mission)) return;
+        if (mission.LuckyStarMissionState != LuckyStarMission.Types.State.Accept) return;
+
+        int target = GetLuckyStarMissionTargetValue(missionId);
+        int curVal = mission.Targets.Count > 0 ? mission.Targets[0] : 0;
+        int nextVal = missionId switch
+        {
+            41001 => Math.Max(curVal, player.Hero.Lv),
+            41005 => Math.Max(curVal, player.Hero.Gold),
+            41006 => Room.Round >= target ? target : curVal,
+            _ => curVal + delta
+        };
+
+        if (mission.Targets.Count == 0) mission.Targets.Add(nextVal);
+        else mission.Targets[0] = nextVal;
+
+        if (nextVal < target)
+        {
+            await _sink.SendPushAsync(CmdIds.LuckyStarMissionChangeS2C, new LuckyStarMissionChangeS2C
+            {
+                PlayerId = player.Id,
+                LuckyStarMission = mission.Clone()
+            });
+            return;
+        }
+
+        mission.LuckyStarMissionState = LuckyStarMission.Types.State.Complete;
+        int starReward = 1;
+        if (_configs.LuckyStarBattle != null && _configs.LuckyStarBattle.InfoDict.TryGetValue(missionId, out var cfg))
+            starReward = Math.Max(0, cfg.LuckyStarReward);
+        else if (missionId == 41001)
+            starReward = 3;
+
+        AdvanceLuckyStarScoreLocked(player, starReward);
+        await _sink.SendPushAsync(CmdIds.LuckyStarMissionChangeS2C, new LuckyStarMissionChangeS2C
+        {
+            PlayerId = player.Id,
+            LuckyStarMission = mission.Clone()
+        });
+
+        var fx = new List<HeroAttrEffect>();
+        switch (missionId)
+        {
+            case 41001:
+                // 权杖：仅奖励 3 颗幸运星
+                break;
+            case 41002:
+                // 缓慢：移动速度 +3
+                PutHeroStatus(player, 4100201, 41002, 1, 0, fx, buff_source.Types.source.LuckyStar);
+                AppendAddMoveSyncEffectLocked(player, fx);
+                break;
+            case 41003:
+                // 力量：获得 2 张战斗卡牌（允许超上限）
+                DrawCardsAllowOverflowLocked(player, 2, CardType.Attack);
+                fx.Add(BuildCardChangeEffect(player.Id, player.Hero));
+                break;
+            case 41004:
+                // 忍耐：防御力 +3
+                PutHeroStatus(player, 4100401, 41004, 1, 0, fx, buff_source.Types.source.LuckyStar);
+                AdjustHeroStats(player, 0, 3, fx);
+                break;
+            case 41005:
+                // 财富：生命值上限 +2，立刻恢复满生命值
+                PutHeroStatus(player, 4100501, 41005, 1, 0, fx, buff_source.Types.source.LuckyStar);
+                {
+                    int ori = player.Hero.Hp;
+                    player.Hero.MaxHp += 2;
+                    player.Hero.Hp = player.Hero.MaxHp;
+                    fx.Add(new HeroAttrEffect { PlayerId = player.Id, Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = player.Hero.Hp - ori, OriHp = ori, CurrHp = player.Hero.Hp, RealChangeHp = player.Hero.Hp - ori, RealHp = player.Hero.Hp, MaxHp = player.Hero.MaxHp } });
+                }
+                break;
+            case 41006:
+                // 贫穷：立刻获得 10 星币
+                PutHeroStatus(player, 4100601, 41006, 1, 0, fx, buff_source.Types.source.LuckyStar);
+                {
+                    int ori = player.Hero.Gold;
+                    player.Hero.Gold += 10;
+                    fx.Add(new HeroAttrEffect { PlayerId = player.Id, Gold = new HeroGoldChangeS2C { PlayerId = player.Id, ChangeGold = 10, OriGold = ori, CurrGold = player.Hero.Gold } });
+                }
+                break;
+            case 41007:
+                // 智慧：出牌数 +1
+                PutHeroStatus(player, 4100701, 41007, 1, 0, fx, buff_source.Types.source.LuckyStar);
+                player.Hero.UseCardMaxNum = Math.Min(MaxUseCardNumCap, player.Hero.UseCardMaxNum + 1);
+                fx.Add(new HeroAttrEffect { PlayerId = player.Id, UseCardNum = new HeroUseCardNumChangeS2C { PlayerId = player.Id, UseCardNum = Math.Max(0, player.Hero.UseCardMaxNum - _turnCardUsedCount.GetValueOrDefault(player.Id)), UseCardMaxNum = player.Hero.UseCardMaxNum } });
+                break;
+            case 41008:
+                // 霉运：受到伤害 -1，主动技能冷却缩减 1
+                PutHeroStatus(player, 4100801, 41008, 1, 0, fx, buff_source.Types.source.LuckyStar);
+                ReduceHeroSkillCdLocked(player, 1, fx);
+                break;
+        }
+        if (fx.Count > 0)
+            await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.LuckyStar, missionId, fx);
+    }
+
+    private async Task CheckLuckyStarRoundStartMissionsLockedAsync()
+    {
+        if (Room == null || Room.MapType != 11) return;
+        if (Room.Round == 5 && _luckyStarPoorAwardedRounds.Add(5))
+        {
+            var alive = Room.Players.Where(p => p.Hero != null).ToList();
+            if (alive.Count > 0)
+            {
+                int minGold = alive.Min(p => p.Hero.Gold);
+                var poorest = alive.Where(p => p.Hero.Gold == minGold).ToList();
+                var chosen = poorest[Random.Shared.Next(poorest.Count)];
+                await AdvanceLuckyStarMissionLockedAsync(chosen, 41006, 1);
+            }
+        }
+        foreach (var p in Room.Players.Where(x => x.Hero != null))
+        {
+            if (p.Hero.Gold >= 35)
+                await AdvanceLuckyStarMissionLockedAsync(p, 41005, 1);
+        }
+    }
+
+    private Task OnLuckyStarPlayerDamagedLockedAsync(Player attacker, int damage)
+    {
+        if (Room?.MapType != 11 || attacker?.Hero == null || damage <= 0) return Task.CompletedTask;
+        _luckyStarDamageDealt[attacker.Id] = _luckyStarDamageDealt.GetValueOrDefault(attacker.Id) + damage;
+        return AdvanceLuckyStarMissionLockedAsync(attacker, 41003, damage);
+    }
+
+    private Task OnLuckyStarDiceRolledLockedAsync(Player player, int diceValue)
+    {
+        if (Room?.MapType != 11 || player?.Hero == null || diceValue != 1) return Task.CompletedTask;
+        _luckyStarDiceOnes[player.Id] = _luckyStarDiceOnes.GetValueOrDefault(player.Id) + 1;
+        return AdvanceLuckyStarMissionLockedAsync(player, 41002, 1);
+    }
+
+    private Task OnLuckyStarPlayerDiedLockedAsync(Player victim)
+    {
+        if (Room?.MapType != 11 || victim?.Hero == null) return Task.CompletedTask;
+        _luckyStarDeaths[victim.Id] = _luckyStarDeaths.GetValueOrDefault(victim.Id) + 1;
+        return AdvanceLuckyStarMissionLockedAsync(victim, 41004, 1);
+    }
+
+    private Task OnLuckyStarCardGainedLockedAsync(Player player, int count = 1)
+    {
+        if (Room?.MapType != 11 || player?.Hero == null || count <= 0) return Task.CompletedTask;
+        _luckyStarCardsGained[player.Id] = _luckyStarCardsGained.GetValueOrDefault(player.Id) + count;
+        return AdvanceLuckyStarMissionLockedAsync(player, 41007, count);
+    }
+
+    private Task OnLuckyStarTrapOrBadLandHitLockedAsync(Player player)
+    {
+        if (Room?.MapType != 11 || player?.Hero == null) return Task.CompletedTask;
+        _luckyStarTrapsHit[player.Id] = _luckyStarTrapsHit.GetValueOrDefault(player.Id) + 1;
+        return AdvanceLuckyStarMissionLockedAsync(player, 41008, 1);
+    }
+
+    private int GetLuckyStarMoveBonusLocked(Player player) =>
+        Room?.MapType == 11 && player?.Hero != null && HasStatus(player, 4100201) ? 3 : 0;
+
+    private int GetLuckyStarExtraUseCardLocked(Player player) =>
+        Room?.MapType == 11 && player?.Hero != null && HasStatus(player, 4100701) ? 1 : 0;
+
+    private int GetLuckyStarDamageReductionLocked(Player player) =>
+        Room?.MapType == 11 && player?.Hero != null && HasStatus(player, 4100801) ? 1 : 0;
+
+    private int GetLuckyStarCdFixLocked(Player player) =>
+        Room?.MapType == 11 && player?.Hero != null && HasStatus(player, 4100801) ? -1 : 0;
 
     private void AdvanceLuckyStarScoreLocked(Player player, int stars)
     {

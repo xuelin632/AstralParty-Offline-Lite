@@ -42,12 +42,15 @@ private int collected, dragonMilestone;
             fx.Add(BuildCardChangeEffect(p.Id, p.Hero));
         }
         if (fx.Count>0) await PushHeroAttrsLockedAsync(p.Id,CauseOrigin.Types.source.Skill,202711,fx);
-        if (Room.CampId==2027) await DragonObjective(p.Id);
+        if (Room.CampId==2027) await UpdateDragonObjectiveProgressAsync(p.Id);
     }
 
     // 320560 counts the real pickup objects. 320570 reads the boss's live scale count.
-    // Commit completion before broadcasting rewards to avoid a second grant on reentry.
-    private async Task DragonObjective(long collector=0)
+    // Round-end calls settle and grant rewards; mid-round calls only track progress (allowing negative overshoot).
+    private Task DragonObjective(long collector=0) => DragonObjectiveCoreAsync(collector, settle: true);
+    private Task UpdateDragonObjectiveProgressAsync(long collector=0) => DragonObjectiveCoreAsync(collector, settle: false);
+
+    private async Task DragonObjectiveCoreAsync(long collector, bool settle)
     {
         if (Room.MapId!=82013 || Room.CampId is not (2026 or 2027) || dragonMilestone!=0) return;
         bool scales=Room.CampId==2026;
@@ -58,17 +61,29 @@ private int collected, dragonMilestone;
             !_configs.PVEMission.InfoDict.TryGetValue(job,out var row) ||
             row.MissionParam.Count==0 || row.RewardParam.Count<3) return;
         int have=scales?Layers(boss,10271101):collected;
-        int left=Math.Max(0,row.MissionParam[0]-have);
-        if (left>0 && left==q.Targets[0].TargetNum) return;
+        int left=row.MissionParam[0]-have;
+        bool progressChanged = left != q.Targets[0].TargetNum;
+        if (!settle)
+        {
+            if (!progressChanged) return;
+            q.Targets[0].TargetNum=left;
+            if (collector>0) q.LastProgressPlayerId=collector;
+            await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission=q.Clone() });
+            return;
+        }
+        if (left > 0)
+        {
+            if (!progressChanged) return;
+            q.Targets[0].TargetNum=left;
+            if (collector>0) q.LastProgressPlayerId=collector;
+            await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission=q.Clone() });
+            return;
+        }
         q.Targets[0].TargetNum=left;
         if (collector>0) q.LastProgressPlayerId=collector;
-        if (left==0)
-        {
-            dragonMilestone=job;
-            q.MissionState=MapMission.Types.State.Complete;
-        }
+        dragonMilestone=job;
+        q.MissionState=MapMission.Types.State.Complete;
         await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission=q.Clone() });
-        if (left!=0) return;
 
         // 金鳞 task 320570 publishes each fixed reward before scaling down the boss.
         if (scales)
@@ -88,7 +103,8 @@ private int collected, dragonMilestone;
             if (stacks>0)
             {
                 AdjustHeroStats(boss,-stacks,-stacks,fx);
-                RemoveBuffByIdLocked(boss,10271101,fx);
+                // 保留金鳞原 Buff 实例并更新进度为 0，对齐官服协议。
+                PutHeroStatus(boss,10271101,102711,0,0,fx);
             }
         }
         else ClearChainArmor(boss,fx);
@@ -96,8 +112,14 @@ private int collected, dragonMilestone;
         ChangeMonsterHp(boss,boss.Hero.Hp-loss,fx);
         await PushHeroAttrsLockedAsync(boss.Id,CauseOrigin.Types.source.Mission,job,fx);
         foreach (var member in Room.Players)
+        {
             if (!scales && member.Hero!=null && !HasRelic(member,row.RewardParam[1]))
+            {
+                await _sink.SendPushAsync(CmdIds.SelectRelicS2C,
+                    new SelectRelicS2C { PlayerId = member.Id, RelicId = row.RewardParam[1] });
                 await GrantAndApplyRelicLockedAsync(member,row.RewardParam[1]);
+            }
+        }
         if (boss.Hero.Hp<=0) await OnMonsterKilledInPveLockedAsync(null,boss);
     }
 
@@ -111,6 +133,7 @@ private int collected, dragonMilestone;
         foreach(var pair in _timedStats.Where(x=>x.Value.Until<=Room.Round).ToArray())
         {
             var (actor,source)=pair.Key;
+            if (source is 10711103 or 107501) continue;
             var p=GetActor(actor);
             if (p?.Hero!=null)
             {
@@ -125,20 +148,28 @@ private int collected, dragonMilestone;
             }
             _timedStats.Remove(pair.Key);
         }
-        if(Room.Round==5 && LivingMonsters().Any(m=>HasMonsterPassive(m,106112)) &&
+        if (Room.Round==5 && LivingMonsters().Any(m=>HasMonsterPassive(m,106112)) &&
             _configs.Mutator!=null && _configs.GetMapDifficultyItem(Room.MapId,Room.MapDifficultyId,Room.Difficulty) is {} diff &&
             _configs.Mutator.PoolDict.TryGetValue(diff.MutatorPool,out var pool))
         {
-            var term=pool.MutatorPoolConfigureItems.Where(t=>!Room.RoomTerms.Contains(t.MutatorId))
+            // 排除主题专属词条（Special1/Special2/Special4）并广播 RoomRoundAddTermS2C（cmdID 1110）。
+            var term=pool.MutatorPoolConfigureItems
+                .Where(t=>!Room.RoomTerms.Contains(t.MutatorId) &&
+                    (!_configs.Mutator.InfoDict.TryGetValue(t.MutatorId,out var info) ||
+                     !info.MutatorType.Any(mt=>mt is MutatorType.Special1 or MutatorType.Special2 or MutatorType.Special4)))
                 .OrderBy(_=>Random.Shared.Next()).FirstOrDefault();
             if(term!=null)
             {
                 Room.RoomTerms.Add(term.MutatorId);
-                foreach(var p in Room.Players.Where(p=>p.Hero!=null))
-                {
-                    AdjustHeroStats(p,1,0,fx);
-                    p.Hero.UseCardMaxNum=GetPlayerUseCardMaxNum(p);
-                }
+                await _sink.SendPushAsync(CmdIds.RoomRoundAddTermS2C, new RoomRoundAddTermS2C { TermIds = { term.MutatorId } });
+                // 60008 由 ProcessTermRoundAsync 按 _barrelTermAddedRound 统一刷桶并防连刷，避免同轮双刷。
+                if (term.MutatorId == 60008 && _barrelTermAddedRound < 0)
+                    _barrelTermAddedRound = Room.Round;
+                else
+                    AddTermSpawns();
+                ApplyOpeningTermEffectsLocked(fx);
+                if (term.MutatorId == 60113)
+                    foreach (var rf in LivingMonsters(1061)) EnhanceRefereeForTerm60113Locked(rf, fx);
             }
         }
         await ProcessTermRoundAsync(hadBarrelTerm, fx);
@@ -165,6 +196,8 @@ private int collected, dragonMilestone;
                 int n=Math.Min(4,Math.Max(0,p.Hero.Gold));
                 AddEdgeGold(p,-n,fx);
                 AddEdgeGold(m,n,fx);
+                // CORE-41: 1001 小偷累计偷币同步 10701102（来源 100111）
+                if (n > 0) PutHeroStatus(m, 10701102, 100111, Layers(m, 10701102) + n, 0, fx);
             }
             if(HasMonsterPassive(m,104011)) DealMonsterHit(m,p,2,fx);
         }
@@ -211,7 +244,49 @@ private int collected, dragonMilestone;
             ChangeMonsterHp(m,h.Hp-lost,fx);
             PhoenixLoss(m,lost,fx);
         }
-        if(Has(106511) && Room.Round%3==0) await SpawnAtAsync(1066,h.NodeId);
+        if (Has(104211))
+        {
+            // 104211 在自身回合开始时对 3 格内玩家施加赤红之毒。
+            var poison = new List<HeroAttrEffect>();
+            foreach (var p in players.Where(p => Distance(m, p) <= 3))
+                PutHeroStatus(p, 10081102, 104211, 1, 3, poison);
+            if (poison.Count > 0)
+                await PushHeroAttrsLockedAsync(m.Id, CauseOrigin.Types.source.Skill, 104211, poison);
+        }
+        if (Has(106511) && Room.Round % 3 == 0)
+        {
+            var airship = await SpawnAtAsync(1066, h.NodeId);
+            if (airship?.Hero != null)
+            {
+                int bonusHp = _mindLost * 2;
+                int analysis = AnalysisStats(_mindLost);
+                var spawnFx = new List<HeroAttrEffect>();
+                if (bonusHp > 0)
+                {
+                    int oldHp = airship.Hero.Hp;
+                    airship.Hero.MaxHp += bonusHp;
+                    airship.Hero.Hp += bonusHp;
+                    spawnFx.Add(new HeroAttrEffect
+                    {
+                        PlayerId = airship.Id,
+                        Hp = new HeroHpChangeS2C
+                        {
+                            PlayerId = airship.Id,
+                            OriHp = oldHp,
+                            CurrHp = airship.Hero.Hp,
+                            MaxHp = airship.Hero.MaxHp,
+                            ChangeHp = bonusHp,
+                            RealChangeHp = bonusHp,
+                            RealHp = airship.Hero.Hp
+                        }
+                    });
+                }
+                if (analysis > 0) AdjustHeroStats(airship, analysis, analysis, spawnFx);
+                if (_mindLost >= 9) SyncMonsterSpeed(airship, spawnFx);
+                if (spawnFx.Count > 0)
+                    await PushHeroAttrsLockedAsync(m.Id, CauseOrigin.Types.source.Skill, 106511, spawnFx);
+            }
+        }
         if(fx.Count>0) await PushHeroAttrsLockedAsync(m.Id,CauseOrigin.Types.source.Skill,0,fx);
     }
 
@@ -221,7 +296,26 @@ private int collected, dragonMilestone;
         bool Has(int id)=>HasMonsterPassive(m,id);
         if(Has(102611)) ClearChainArmor(m,fx);
         if(Has(104011)) CountDownModification(m,fx);
-        if(Has(104611)) ChangeMonsterHp(m,h.Hp+2,fx);
+        if (Has(104611))
+        {
+            // 满血时同样记录 ChangeHp=2/RealChangeHp=2，10460101 叠层由 PushHeroAttrsLockedAsync -> OnHealingLocked 统一推进避免重复叠加。
+            int oldHp = h.Hp;
+            h.Hp = Math.Clamp(oldHp + 2, 0, h.MaxHp);
+            fx.Add(new HeroAttrEffect
+            {
+                PlayerId = m.Id,
+                Hp = new HeroHpChangeS2C
+                {
+                    PlayerId = m.Id,
+                    OriHp = oldHp,
+                    CurrHp = h.Hp,
+                    MaxHp = h.MaxHp,
+                    ChangeHp = 2,
+                    RealChangeHp = 2,
+                    RealHp = h.Hp
+                }
+            });
+        }
         if(Has(101911) && !_drankTea.Remove(m.Id))
         {
             int loss=LimitBranchDamage(m,h.MaxHp/10);
@@ -237,6 +331,21 @@ private int collected, dragonMilestone;
                 foreach(var p in targets) _monsterChallenges.Enqueue((m.Id,p.Id));
             if(Has(107711) && targets.Count>0 && LivingMonsters(1018).FirstOrDefault() is Player boss)
                 ChangeMonsterHp(boss,boss.Hero.Hp+5*targets.Count,fx);
+        }
+        // 疾驰 10430101 改为在受加速怪物自身行动结束时递减 KeepRound。
+        var swift = h.Buffs.Values.FirstOrDefault(b => b.BuffId == 10430101);
+        if (swift != null)
+        {
+            if (--swift.KeepRound <= 0)
+            {
+                _swiftUntil.Remove(m.Id);
+                RemoveBuffByIdLocked(m, 10430101, fx);
+                SyncMonsterSpeed(m, fx);
+            }
+            else
+            {
+                PublishStatus(m, swift, false, fx);
+            }
         }
     }
 

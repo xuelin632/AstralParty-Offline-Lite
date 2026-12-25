@@ -28,7 +28,7 @@ internal static partial class Program
         p.Hero.Hp = 6;
         var fx = new List<HeroAttrEffect>();
         await Call(g, "CastMapMonsterAsync", bird, 104601, new List<Player>{p}, fx, (Action<Player,int>)((_,_)=>{}));
-        Require(Buff(p,10460101)==1 && Buff(bird,10460101)==1, "No initial feather pair");
+        Require(Status(p,10460101)!=null && Buff(p,10460101)==0 && Status(bird,10460101)!=null && Buff(bird,10460101)==0, "No initial feather pair");
         await PlayChipCard(f,20002,p);
         int own=Buff(p,10460101), their=Buff(bird,10460101);
         int baseline=defending?p.Hero.Defense:p.Hero.Attack;
@@ -37,7 +37,7 @@ internal static partial class Program
         int delta=(defending?battle.Defender.InitDef:battle.Attacker.InitAtk)-baseline;
         string report=$"map=82015 id=10460101 defending={defending} hp=6->{p.Hero.Hp} stacks={own}/{their} bonus={delta} expected=2";
         Console.WriteLine("OBS "+report);
-        Require(p.Hero.Hp==8 && own==2 && their==1 && delta==2,report);
+        Require(p.Hero.Hp==8 && own==1 && their==0 && delta==2,report);
     }
 
     private static async Task GardenWarmthAudit()

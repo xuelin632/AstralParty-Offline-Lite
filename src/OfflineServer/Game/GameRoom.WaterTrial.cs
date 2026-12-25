@@ -56,26 +56,31 @@ public sealed partial class GameRoom
         if (!IsWaterTrial || !IsMonsterActor(monster)) return;
         ClearShell(monster, fx);
         int courage = Layers(monster, 10131101);
-        int aura = Layers(monster, 10150101);
+        // CORE-48: 兼容独立多实例(Progress=0 计 1 层)与测试注入叠层实例(Progress>0 计 Progress 层)
+        var auraBuffs = monster.Hero.Buffs.Values.Where(b => b.BuffId == 10150101).ToList();
+        int aura = auraBuffs.Sum(b => Math.Max(1, b.Progress));
         if (courage > 0 || aura > 0) AdjustHeroStats(monster, -courage-aura, -aura, fx);
         RemoveBuffByIdLocked(monster, 10131101, fx);
-        RemoveBuffByIdLocked(monster, 10150101, fx);
+        while (RemoveBuffByIdLocked(monster, 10150101, fx)) { }
         if (monster.Hero.CanCounter) _waterSuppressed.Add(monster.Id);
     }
 
     private void RestoreWaterCounters(List<HeroAttrEffect> fx)
     {
-        foreach (var actor in Room.Players.Concat(Room.Monsters))
-            RemoveBuffByIdLocked(actor, 2100901, fx);
-        foreach (long id in _waterSuppressed)
+        foreach (long id in _waterSuppressed.ToArray())
         {
             var m = GetActor(id);
-            if (m?.Hero?.Hp is not > 0) continue;
+            if (m?.Hero?.Hp is not > 0)
+            {
+                _waterSuppressed.Remove(id);
+                continue;
+            }
+            if (HasStatus(m, 2100901)) continue;
+            _waterSuppressed.Remove(id);
             m.Hero.CanCounter = true;
             fx.Add(new HeroAttrEffect { PlayerId = id, CanCounter = new HeroCounterChangeS2C
                 { PlayerId = id, CanCounter = true } });
         }
-        _waterSuppressed.Clear();
     }
 
     private void InitWaterPair()
@@ -96,6 +101,23 @@ public sealed partial class GameRoom
         if (amount <= 0 || target?.Hero?.Hp is not > 0 || !IsMonsterActor(target)) return amount;
         if (!previewed) amount = PreviewMonsterDamage(target, amount);
         if (amount <= 0) return 0;
+        // 统一单点接入 82016 看守(1068)累计受伤解限（覆盖普攻、效果牌、技能、筹码、召唤物、冲撞等全来源，且仅在未致死时计数）
+        if (target.Hero.Hp > amount)
+            OnLibrary82016ActorDamagedLocked(target, amount, effects);
+        // CORE-46: 1071 孩子王嘎呜受伤后若落入 60% 以下阈值，立刻同步 CanCounter=true
+        if (HasMonsterPassive(target, 107112) && target.Hero.MaxHp > 0)
+        {
+            int nextHp = Math.Max(0, target.Hero.Hp - amount);
+            if (nextHp > 0)
+            {
+                bool shouldCounter = nextHp * 10 <= target.Hero.MaxHp * 6;
+                if (target.Hero.CanCounter != shouldCounter)
+                {
+                    target.Hero.CanCounter = shouldCounter;
+                    effects.Add(new HeroAttrEffect { PlayerId = target.Id, CanCounter = new HeroCounterChangeS2C { PlayerId = target.Id, CanCounter = shouldCounter } });
+                }
+            }
+        }
         var id = target.Hero.HeroId;
         if (id == 1055 || (id == 1014 && IsWaterTrial))
         {
@@ -127,13 +149,20 @@ public sealed partial class GameRoom
         if (_platformAttempt == Room.Round) return false;
         _platformAttempt = Room.Round;
         if (HasMonsterPassive(pad, 101415)) await MergeFrogsAsync(pad, 4);
-        if (Room.Monsters.Count(m => m.Hero?.HeroId == 1016 && m.Hero.Hp > 0) >= 3) return false;
+        pad.Hero.SkillCds[101401] = 1;
+        var cast = new UseEffectCardS2C { PlayerId = pad.Id, UseSkill = true, SkillId = 101401 };
+        cast.SkillCds[101401] = 1;
+        await _sink.SendPushAsync(OfflineServer.Protocol.CmdIds.UseEffectCardS2C, cast);
+        await _sink.SendPushAsync(OfflineServer.Protocol.CmdIds.UpdateHeroAttrS2C, new UpdateHeroAttrS2C
+        {
+            PlayerId = pad.Id,
+            Cause = new CauseOrigin { S = CauseOrigin.Types.source.Skill, Id = 101401 }
+        });
+        if (Room.Monsters.Count(m => m.Hero?.HeroId == 1016 && m.Hero.Hp > 0) >= 3) return true;
         var frog = CreateMonsterActor(1016, pad.Hero.NodeId);
-        if (frog == null) return false;
+        if (frog == null) return true;
         Room.Monsters.Add(frog);
         RegisterLateMonster(frog);
-        await _sink.SendPushAsync(OfflineServer.Protocol.CmdIds.UseEffectCardS2C,
-            new UseEffectCardS2C { PlayerId = pad.Id, UseSkill = true, SkillId = 101401 });
         await PublishMonsterSpawnLockedAsync(frog);
         return true;
     }

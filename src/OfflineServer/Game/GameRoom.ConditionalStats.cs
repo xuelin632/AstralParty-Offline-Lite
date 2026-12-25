@@ -59,6 +59,15 @@ public sealed partial class GameRoom
             AdjustHeroStats(p, atk - before.Attack, def - before.Defense, fx);
             _relicPanel[p.Id] = (atk, def);
         }
+        // CORE-28: 若先被挂青之诅咒因低防未扣满 2 点、随后因 50038 等条件加防抬高防御，在此补扣剩余欠债并记入 _blueCurseDefPenalty 以便精准回退。
+        if (h.Buffs.Values.Any(b => b.BuffId == 10091202) &&
+            _blueCurseDefPenalty.TryGetValue(p.Id, out int appliedBlueDrop) &&
+            appliedBlueDrop < 2 && h.Defense > 0)
+        {
+            int extraDrop = Math.Min(2 - appliedBlueDrop, h.Defense);
+            _blueCurseDefPenalty[p.Id] = appliedBlueDrop + extraDrop;
+            AdjustHeroStats(p, 0, -extraDrop, fx);
+        }
         // 仅同步客户端配置表中存在对应条目的筹码状态图标
         if (Has(50082) || h.Buffs.Values.Any(b => b.BuffId is 5008201 or 5008202))
         {

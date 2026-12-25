@@ -123,7 +123,7 @@ internal static partial class Program
             await Call(f.Game, "StartFightLockedAsync", f.Player, f.First, false, true, 0);
             Require(damage == (t == 0 ? 3 : 0) && Get<bool>(Value(f.Game, "_battle"), "AllowCounter") == (t == 0), "Breakthrough gating");
             await End(f);
-            Require(!(bool)Invoke(f.Game, "IsAlanaDamageImmuneLocked", f.Player) && (bool)Invoke(f.Game, "IsAlanaIronMaidenActiveLocked", f.Player), "Turn vs round");
+            Require((bool)Invoke(f.Game, "IsAlanaDamageImmuneLocked", f.Player) == (t == 10301) && (bool)Invoke(f.Game, "IsAlanaIronMaidenActiveLocked", f.Player), "Turn vs round");
             await Begin(f);
             Require(!(bool)Invoke(f.Game, "IsAlanaIronMaidenActiveLocked", f.Player), "Expired guard");
             Hit(f);
@@ -233,7 +233,7 @@ internal static partial class Program
         var bc = f.Sink.Pushes.OfType<BattleS2C>().Last().Battle;
         var card = p.Hero.Cards.First(x => x.CardId == 10012);
         Invoke(f.Game, "ApplyBattleCardEffectLocked", p, f.First, bc.Attacker, bc.Defender, true, card, _configs.Card.InfoDict[10012], 1, new List<HeroAttrEffect>());
-        Require(Status(p, 1261201)?.Progress == 0 && Status(p, 1261204)?.Progress == 0 && p.Hero.Attack == 6 && Cards(p).Contains(10013) && !Cards(p).Contains(10012), "Dragon transform");
+        Require(Status(p, 1261201)?.Progress == 0 && Status(p, 1261204)?.Progress == 0 && Status(p, 1261202) != null && p.Hero.Attack == 10 && Cards(p).Contains(10013) && !Cards(p).Contains(10012), "Dragon transform");
         var roar = p.Hero.Cards.First(x => x.CardId == 10013);
         Require(roar.BattleCost == 3, "Roar cost");
         f.First.Hero.Defense = 5;
@@ -242,6 +242,7 @@ internal static partial class Program
         f.Game.Room.Round++;
         Invoke(f.Game, "ExpireMonsterStatusesLocked", new List<HeroAttrEffect>());
         Require(f.First.Hero.Defense == 5 && (int)Invoke(f.Game, "RoarPenalty", f.First) == 0, "Roar cleanup");
+        await Call(f.Game, "FinishChallengeAsync", p, f.First);
         Set(f.Game, "_battle", null);
         p.Hero.SkillCds.Clear();
         await Cast(f);

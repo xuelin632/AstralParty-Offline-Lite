@@ -6,18 +6,25 @@ namespace OfflineServer.Game;
 
 public sealed partial class GameRoom
 {
-    private readonly HashSet<long> _saleDiscount = new();
+    private readonly Dictionary<long, int> _saleDiscount = new();
 
     private readonly Dictionary<long, int> _paidRelicPurchases = new();
 
     private void RecordRelicPurchase(Player player)
     {
         if (IsPveRoom) _paidRelicPurchases[player.Id] = _paidRelicPurchases.GetValueOrDefault(player.Id) + 1;
-        _saleDiscount.Remove(player.Id);
+        if (_saleDiscount.TryGetValue(player.Id, out int cnt))
+        {
+            if (cnt <= 1) _saleDiscount.Remove(player.Id);
+            else _saleDiscount[player.Id] = cnt - 1;
+        }
     }
 
+    private int GetRelicSaleDiscountLocked(long playerId) =>
+        _saleDiscount.TryGetValue(playerId, out int cnt) && cnt > 0 ? 5 * cnt : 0;
+
     private int RelicPriceLocked(Player player) =>
-        Math.Max(0, _configs.RelicShopPrice + 5 * _paidRelicPurchases.GetValueOrDefault(player.Id) - (_saleDiscount.Contains(player.Id) ? 5 : 0));
+        Math.Max(0, _configs.RelicShopPrice + (IsTerm60012ShopPriceFrozen() ? 0 : 5 * _paidRelicPurchases.GetValueOrDefault(player.Id)) - GetRelicSaleDiscountLocked(player.Id));
 
     private void HealWithOverflowLocked(Player player, int amount, List<HeroAttrEffect> effects)
     {
@@ -34,7 +41,10 @@ public sealed partial class GameRoom
         } });
     }
 
-    private void DealEventDamageLocked(Player player, int damage, List<HeroAttrEffect> effects)
+    private void DealEventDamageLocked(Player player, int damage, List<HeroAttrEffect> effects) =>
+        DealEventDamageWithKillerLocked(player, damage, effects, null);
+
+    private void DealEventDamageWithKillerLocked(Player player, int damage, List<HeroAttrEffect> effects, Player killer)
     {
         var h = player.Hero;
         if (h.Hp <= 0) return;
@@ -43,13 +53,19 @@ public sealed partial class GameRoom
         int before = h.Hp;
         int committedDamage = CommitMonsterDamage(player, actual, effects);
         h.Hp = Math.Max(0, before - committedDamage);
+        int realDmg = before - h.Hp;
         effects.Add(new HeroAttrEffect { PlayerId = player.Id, Hp = new HeroHpChangeS2C
         {
-            PlayerId = player.Id, ChangeHp = IsPveRoom ? -committedDamage : h.Hp - before, RealChangeHp = h.Hp - before,
-            OriHp = before, CurrHp = h.Hp, RealHp = h.Hp, MaxHp = h.MaxHp
+            PlayerId = player.Id, ChangeHp = IsPveRoom ? -committedDamage : -realDmg, RealChangeHp = -realDmg,
+            OriHp = before, CurrHp = h.Hp, RealHp = h.Hp, MaxHp = h.MaxHp,
+            Killer = h.Hp == 0 && killer != null ? killer.Id : 0
         } });
-        if (h.Hp == 0) HandleHeroKilledLocked(null, player, effects);
+        if (h.Hp == 0) HandleHeroKilledLocked(killer, player, effects);
         else TryTriggerDamagedPassiveLocked(player, effects);
+        if (realDmg > 0)
+        {
+            PropagateSoulLinkDamageLocked(player, realDmg, effects, null, killer?.Id ?? 0);
+        }
     }
 
     private static void PublishStatus(Player p, Buff b, bool inserted, List<HeroAttrEffect> effects)
@@ -93,6 +109,17 @@ public sealed partial class GameRoom
         PublishStatus(p, b, !p.Hero.Buffs.ContainsKey(b.UniqueId), effects);
     }
 
+    // 记录反击初始化前已提前叠加精密技巧(1251201)的反击方，防止战后重复叠层。
+    private readonly HashSet<long> _mosesCounterPrecisionApplied = new();
+
+    private void ApplyMosesCounterPrecisionBeforeFightBackLocked(Player counterAttacker, List<HeroAttrEffect> effects)
+    {
+        if (!IsPveRoom || counterAttacker?.Hero == null || IsMonsterActor(counterAttacker)) return;
+        if (counterAttacker.Hero.HeroId != 125 || counterAttacker.Hero.Hp <= 0) return;
+        if (!_mosesCounterPrecisionApplied.Add(counterAttacker.Id)) return;
+        ChangePrecisionLocked(counterAttacker, 1, effects);
+    }
+
     private void ConsumeRedHeatLocked(Player p, List<HeroAttrEffect> effects)
     {
         if (RemoveBuffByIdLocked(p, 3020201, effects)) ChangeBattleAttack(p, -5, effects);
@@ -103,6 +130,7 @@ public sealed partial class GameRoom
         bool isCounter, bool willCounter, List<HeroAttrEffect> effects)
     {
         ConsumeRedHeatLocked(attacker, effects);
+        bool counterPrecisionAlreadyApplied = isCounter && _mosesCounterPrecisionApplied.Remove(attacker.Id);
         if (!IsPveRoom)
         {
             if (dodged && defender.Hero.HeroId == 125)
@@ -116,7 +144,7 @@ public sealed partial class GameRoom
         }
         if (dodged && defender.Hero.HeroId == 125 && defender.Hero.Hp > 0)
             ChangePrecisionLocked(defender, 1, effects);
-        if (isCounter && attacker.Hero.HeroId == 125 && attacker.Hero.Hp > 0)
+        if (isCounter && !counterPrecisionAlreadyApplied && attacker.Hero.HeroId == 125 && attacker.Hero.Hp > 0)
             ChangePrecisionLocked(attacker, 1, effects);
         if (willCounter) return;
         if (HasMosesWeakness(attacker, defender)) RemoveBuffByIdLocked(attacker, 1250201, effects);
@@ -142,7 +170,7 @@ public sealed partial class GameRoom
         {
             if (eventId == 30209)
             {
-                _saleDiscount.Add(p.Id);
+                _saleDiscount[p.Id] = _saleDiscount.GetValueOrDefault(p.Id) + 1;
                 p.Hero.ReRollNum++;
                 effects.Add(new HeroAttrEffect { PlayerId = p.Id,
                     Reroll = new HeroReRollChangeS2C { PlayerId = p.Id, ReRollNum = p.Hero.ReRollNum } });
@@ -154,7 +182,8 @@ public sealed partial class GameRoom
                 DealEventDamageLocked(p, 1, effects);
             }
             if (p.Hero.Hp <= 0) continue;
-            GrantEventStatusLocked(p, eventId, eventId == 30202 ? 0 : 3, effects);
+            int rounds = eventId switch { 30202 => 0, 30006 => 2, _ => 3 };
+            GrantEventStatusLocked(p, eventId, rounds, effects);
         }
     }
 
@@ -204,8 +233,8 @@ public sealed partial class GameRoom
         }
     }
 
-    // 调查隐匿保留到怪物行动结束，主动挑战或倒地仍可提前解除。
-    private static bool IsRoundEventBuff(int id) => id is 3000601 or 3001201 or 1270202;
+    // 调查隐匿与 30012 保留到轮末；30006 食品安全按 CurrentAction 改为持有者回合初扣血、行动末递减。
+    private static bool IsRoundEventBuff(int id) => id is 3001201 or 1270202;
 
     private async Task TickRoundEventsLockedAsync()
     {
@@ -222,17 +251,21 @@ public sealed partial class GameRoom
         }
     }
 
-    private async Task ApplyFoodDamageLockedAsync()
+    private void ApplyFoodDamageOnTurnStartLocked(Player p, List<HeroAttrEffect> effects)
     {
-        foreach (var p in Room.Players.Where(p => p.Hero?.Hp > 0))
-        {
-            var b = p.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == 3000601 && x.KeepRound is 1 or 2);
-            if (b == null) continue;
-            var effects = new List<HeroAttrEffect>();
-            DealEventDamageLocked(p, 1, effects);
-            if (effects.Count > 0)
-                await PushHeroAttrsLockedAsync(p.Id, CauseOrigin.Types.source.HeroBuff, b.UniqueId, effects);
-        }
+        if (p?.Hero?.Hp is not > 0) return;
+        var b = p.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == 3000601 && x.KeepRound > 0);
+        if (b == null) return;
+        DealEventDamageLocked(p, 1, effects);
+    }
+
+    private void DecayFoodPoisonOnActionEndLocked(Player p, List<HeroAttrEffect> effects)
+    {
+        if (p?.Hero == null) return;
+        var b = p.Hero.Buffs.Values.FirstOrDefault(x => x.BuffId == 3000601);
+        if (b == null) return;
+        if (--b.KeepRound <= 0) RemoveBuffByIdLocked(p, 3000601, effects);
+        else PublishStatus(p, b, false, effects);
     }
 
     private void TransferMoneyBombLocked(Player from, Player to, List<HeroAttrEffect> effects)
@@ -258,12 +291,12 @@ public sealed partial class GameRoom
                 && _board.GetDistance(holder.Hero.NodeId, p.Hero.NodeId) <= 2).ToList();
             foreach (var p in targets)
             {
-                DealEventDamageLocked(p, 3, effects);
+                DealEventDamageWithKillerLocked(p, 3, effects, holder);
                 if (p.Hero.Hp == 0 && IsMonsterActor(p)) killed.Add(p);
             }
         }
         await PushHeroAttrsLockedAsync(holder.Id, CauseOrigin.Types.source.HeroBuff, bomb.UniqueId, effects);
-        foreach (var monster in killed) await OnMonsterKilledInPveLockedAsync(null, monster);
+        foreach (var monster in killed) await OnMonsterKilledInPveLockedAsync(holder, monster);
     }
 
     // 下一只怪物行动前，结算上一只怪物的行动结束效果（包含反击）。
@@ -277,6 +310,7 @@ public sealed partial class GameRoom
         if (monster?.Hero == null || monster.Hero.Hp <= 0) return;
         var effects = new List<HeroAttrEffect>();
         EndMapMonster(monster,effects);
+        DecayCurrentActionMonsterAndCardStatusesOnActionEndLocked(monster, effects);
         if (monster.Hero.MarkNum > 0) AddMarkStacksLocked(monster, -1, effects);
         if (_vulnerableTargets.TryGetValue(monster.Id, out int remaining))
         {
@@ -350,6 +384,27 @@ public sealed partial class GameRoom
         {
             GrantSkillCard(rin, IsPveRoom ? 20031 : 20030, effects);
             QueueHandLimitCheck(rin);
+        }
+    }
+
+    // 芬妮(102)被动 10211：事件结算后为房间内所有存活的 102 芬妮发放 +3 星币。
+    private void GrantEventGoldForFannyLocked(List<HeroAttrEffect> effects)
+    {
+        foreach (var fanny in Room.Players.Where(x => x.Hero?.HeroId == 102 && x.Hero.Hp > 0))
+        {
+            int ori = fanny.Hero.Gold;
+            fanny.Hero.Gold += 3;
+            effects.Add(new HeroAttrEffect
+            {
+                PlayerId = fanny.Id,
+                Gold = new HeroGoldChangeS2C
+                {
+                    PlayerId = fanny.Id,
+                    ChangeGold = 3,
+                    OriGold = ori,
+                    CurrGold = fanny.Hero.Gold
+                }
+            });
         }
     }
 
@@ -431,6 +486,7 @@ public sealed partial class GameRoom
         int id = _investigationEvent;
         ApplyInvestigationLocked(id, trigger, effects);
         GrantEventPages(effects);
+        GrantEventGoldForFannyLocked(effects);
         _investigationEvent = Math.Min(12705, id + 1);
         await _sink.SendPushAsync(CmdIds.TriggerEventS2C, BuildEventNoticeLocked(trigger.Id, id));
         await PushHeroAttrsLockedAsync(trigger.Id, CauseOrigin.Types.source.Event, id, effects);

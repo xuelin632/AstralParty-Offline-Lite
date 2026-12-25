@@ -49,6 +49,7 @@ public static class CmdIds
     public const int DelayProgressMapEventS2C = 1103;
     public const int LuckyStarMissionChangeS2C = 1104;
     public const int RoomHeroCardChangeS2C = 1109;
+    public const int RoomRoundAddTermS2C = 1110;
     public const int SyncRelicsS2C = 1112;
     public const int ClueNotifyS2C = 1114;
     public const int GameRoundChangeS2C = 1117;

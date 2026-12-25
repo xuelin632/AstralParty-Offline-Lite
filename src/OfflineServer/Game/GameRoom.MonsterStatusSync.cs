@@ -16,10 +16,18 @@ public sealed partial class GameRoom
                 103011 => 20004,
                 101312 => 10131102,
                 101313 => 10131103,
+                101413 or 101711 => 20003,
+                104011 => 20004,
+                101311 => 10131101,
+                102711 => 10271101,
+                107111 or 107113 => 10711102,
+                104611 => 10461101,
+                104911 => 10491101,
                 101411 or 101414 or 101412 or 105511 or 104411 or 105811 or 107812 or 107211 or 107411 or 101811 or 106511 => skill * 100 + 1,
                 _ => 0
             };
-            if (id != 0) AttachInitialMonsterBuffLocked(hero, id, skill);
+            if (id != 0 && !hero.Buffs.Values.Any(b => b.BuffId == id))
+                AttachInitialMonsterBuffLocked(hero, id, skill);
             if (skill is 101313 or 101414 && IsWaterTrial) hero.IsLockHp = true;
         }
         if (hero.HeroId == 1059)
@@ -41,7 +49,7 @@ public sealed partial class GameRoom
 
     private int MonsterSpeed(Player m) =>
         (_lowPhoenix.Contains(m.Id) ? 2 : 0)
-        + (_swiftUntil.GetValueOrDefault(m.Id,-1) >= Room.Round ? 2 : 0)
+        + ((HasStatus(m, 10430101) || (_swiftUntil.TryGetValue(m.Id, out int swiftUntil) && swiftUntil > Room.Round)) ? 2 : 0)
         + (_timedStats.TryGetValue((m.Id,104811), out var solitary) && solitary.Until > Room.Round ? 2 : 0)
         + (m.Hero.HeroId is 1065 or 1066 && _mindLost >= 9 ? 2 : 0);
 
@@ -60,14 +68,6 @@ public sealed partial class GameRoom
                 if (Layers(m, 10141101) > 0) PutHeroStatus(m, 10141101, 101411, 0, 0, fx);
                 if (Layers(m, 10551101) > 0) PutHeroStatus(m, 10551101, 105511, 0, 0, fx);
             }
-            if (!HasStatus(m, 10430101)) continue;
-            int left = _swiftUntil.GetValueOrDefault(m.Id, -1) - Room.Round + 1;
-            if (left <= 0)
-            {
-                RemoveBuffByIdLocked(m,10430101,fx);
-                SyncMonsterSpeed(m,fx);
-            }
-            else PutHeroStatus(m,10430101,104301,1,left,fx);
         }
         foreach (var p in Room.Players)
             if (_timedStats.TryGetValue((p.Id,106401), out var row) && row.Until > Room.Round)

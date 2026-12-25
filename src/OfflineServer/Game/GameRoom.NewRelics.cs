@@ -301,7 +301,9 @@ public sealed partial class GameRoom
                 });
                 break;
 
-            case RelicIdDessertBanner: // 50102 甜点旗帜：回合开始给巧克力蛋糕；本回合使用蛋糕后才挂载 5010201
+            case RelicIdDessertBanner: // 50102 甜点旗帜：获取即挂载常驻 5010201 (Progress=0)
+                _relic50102TurnDmgBonus.TryAdd(player.Id, 0);
+                EnsureNewRelicBuffLocked(hero, BuffIdRelic50102, RelicIdDessertBanner, 0, _relic50102TurnDmgBonus[player.Id], 0, effects, player.Id);
                 break;
 
             case RelicIdSwordShieldPendant: // 50103 剑盾挂坠：攻击 +1、防御 +1，挂隐藏 Buff 5010301
@@ -412,9 +414,8 @@ public sealed partial class GameRoom
     {
         if (Room == null || player?.Hero == null || player.Hero.Hp <= 0 || IsMonsterActor(player)) return;
         var hero = player.Hero;
-        int handLimit = DealLimit(Room.MapType);
 
-        // 50101 花型头饰：使手牌数最少的所有友方角色获得 1 张随机卡牌
+        // 50101 花型头饰：使手牌数最少的所有友方角色获得 1 张随机卡牌（允许超手牌上限）
         if (HasActiveRelic(player, RelicIdFlowerHeadwear))
         {
             var allies = Room.Players
@@ -426,9 +427,9 @@ public sealed partial class GameRoom
                 int minCards = allies.Min(p => p.Hero.Cards.Count);
                 foreach (var ally in allies.Where(p => p.Hero.Cards.Count == minCards).ToArray())
                 {
-                    if (ally.Hero.Cards.Count >= handLimit) continue;
                     int beforeCount = ally.Hero.Cards.Count;
-                    DrawCardsIntoHero(ally.Hero, 1, null);
+                    DrawCardsAllowOverflowLocked(ally, 1);
+                    NormalizeHeroCards(ally.Hero);
                     effects.Add(BuildCardChangeEffect(ally.Id, ally.Hero));
                     // 联动 308 樱羽艾玛 PVE 被动【成长(30812)】：使其他友方获得卡牌时自身获得该卡牌的复制
                     if (ally.Id != player.Id && ally.Hero.Cards.Count > beforeCount)
@@ -441,24 +442,30 @@ public sealed partial class GameRoom
             }
         }
 
-        // 50102 甜点旗帜：回合开始获得 1 张巧克力蛋糕(20002)
-        if (HasActiveRelic(player, RelicIdDessertBanner) && hero.Cards.Count < handLimit)
+        // 50102 甜点旗帜：回合开始获得 1 张巧克力蛋糕(20002)（允许超手牌上限）
+        if (HasActiveRelic(player, RelicIdDessertBanner))
         {
             hero.Cards.Add(CreateCardInfo(CardIdChocolateCake));
+            NormalizeHeroCards(hero);
             effects.Add(BuildCardChangeEffect(player.Id, hero));
         }
     }
 
     /// <summary>
     /// 玩家回合结束时调用（OnRelicTurnEndLocked 中调用）：
-    /// - 50102 甜点旗帜：清除本回合因使用巧克力蛋糕叠加的造成伤害加成与 5010201 Buff。
+    /// - 50102 甜点旗帜：清零本回合因使用巧克力蛋糕叠加的造成伤害加成，并将 5010201 的 Progress/UseTime 归零保留。
     /// </summary>
     private void OnNewRelicTurnEndLocked(Player player, List<HeroAttrEffect> effects)
     {
         if (player?.Hero == null || IsMonsterActor(player)) return;
-        if (_relic50102TurnDmgBonus.Remove(player.Id))
+        if (_relic50102TurnDmgBonus.TryGetValue(player.Id, out int cur) && cur != 0)
         {
-            RemoveNewRelicBuffLocked(player.Hero, BuffIdRelic50102, effects, player.Id);
+            _relic50102TurnDmgBonus[player.Id] = 0;
+            EnsureNewRelicBuffLocked(player.Hero, BuffIdRelic50102, RelicIdDessertBanner, 0, 0, 0, effects, player.Id);
+        }
+        else if (HasActiveRelic(player, RelicIdDessertBanner))
+        {
+            _relic50102TurnDmgBonus[player.Id] = 0;
         }
     }
 
@@ -496,7 +503,7 @@ public sealed partial class GameRoom
         GrantExtraCardPlayThisTurnLocked(caster, 2, effects);
         int nextBonus = _relic50102TurnDmgBonus.GetValueOrDefault(caster.Id) + 1;
         _relic50102TurnDmgBonus[caster.Id] = nextBonus;
-        EnsureNewRelicBuffLocked(caster.Hero, BuffIdRelic50102, RelicIdDessertBanner, 1, nextBonus, nextBonus, effects, caster.Id);
+        EnsureNewRelicBuffLocked(caster.Hero, BuffIdRelic50102, RelicIdDessertBanner, 0, nextBonus, nextBonus, effects, caster.Id);
         Console.WriteLine($"[Relic/50102] {caster.Nick} 使用巧克力蛋糕触发【甜点旗帜】：本回合出牌 +2，造伤加成={nextBonus}");
     }
 
@@ -542,7 +549,18 @@ public sealed partial class GameRoom
     /// 战斗防守结算决定是否反击时调用（GameRoom.cs 计算 needFightBack 处调用）：
     /// - 50103 剑盾挂坠：每轮第一次被挑战后（非反击阶段且守方存活），强制立即反击对方（即使处于禁反击状态）。
     /// </summary>
-    private bool TryApplyRelic50103ForceCounterLocked(Player defender, bool isFightBack, bool defenderAlive, bool currentNeedFightBack)
+    private bool TryApplyRelic50103ForceCounterLocked(Player defender, bool isFightBack, bool defenderAlive, bool currentNeedFightBack) =>
+        TryApplyRelic50103ForceCounterWithEffectsLocked(defender, isFightBack, defenderAlive, currentNeedFightBack, null);
+
+    /// <summary>
+    /// 50103 剑盾挂坠强制反击判定（带 effects 同步）：触发后同步发送 5010301 Buff Update。
+    /// </summary>
+    private bool TryApplyRelic50103ForceCounterWithEffectsLocked(
+        Player defender,
+        bool isFightBack,
+        bool defenderAlive,
+        bool currentNeedFightBack,
+        List<HeroAttrEffect> effects)
     {
         if (isFightBack || !defenderAlive || defender?.Hero == null || IsMonsterActor(defender))
         {
@@ -558,6 +576,19 @@ public sealed partial class GameRoom
             if (buff != null)
             {
                 buff.UseTime += 1;
+                if (effects != null)
+                {
+                    effects.Add(new HeroAttrEffect
+                    {
+                        PlayerId = defender.Id,
+                        Buff = new HeroBuffChangeS2C
+                        {
+                            PlayerId = defender.Id,
+                            Buff = buff.Clone(),
+                            Op = HeroBuffChangeS2C.Types.Oper.Update
+                        }
+                    });
+                }
             }
             if (!currentNeedFightBack)
             {

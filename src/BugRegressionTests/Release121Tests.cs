@@ -103,6 +103,7 @@ internal static partial class Program
     {
         using var f = new Fixture(16);
         var g = f.Game;
+        g.Room.Difficulty = 3;
         var ally = Actor(2,102,5,false);
         g.Room.Players.Add(ally);
         await GiveChips(f,50017,50026,50015);

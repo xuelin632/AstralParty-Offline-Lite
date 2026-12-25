@@ -26,13 +26,27 @@ public sealed partial class GameRoom
             PlayerId = p.Id, OriHp = old, CurrHp = h.Hp, MaxHp = h.MaxHp,
             ChangeHp = h.Hp - old, RealChangeHp = h.Hp - old, RealHp = h.Hp
         } });
+        // CORE-46: 1071 孩子王嘎呜血量越过 60% 阈值时双向同步 CanCounter 协议字段
+        if (h.HeroId == 1071 && h.MaxHp > 0 && h.Hp > 0)
+        {
+            bool shouldCounter = h.Hp * 10 <= h.MaxHp * 6;
+            if (h.CanCounter != shouldCounter)
+            {
+                h.CanCounter = shouldCounter;
+                fx.Add(new HeroAttrEffect { PlayerId = p.Id, CanCounter = new HeroCounterChangeS2C { PlayerId = p.Id, CanCounter = shouldCounter } });
+            }
+        }
     }
 
     // Replacements do not count as defeats (no bounty, mission progress or boss victory).
     private async Task ReplaceMonstersAsync(Player[] old, Player next)
     {
         var fx = new List<HeroAttrEffect>();
-        foreach (var m in old) ChangeMonsterHp(m,0,fx);
+        foreach (var m in old)
+        {
+            RestoreTermPenaltyForMonsterLocked(m, fx);
+            ChangeMonsterHp(m,0,fx);
+        }
         await PushHeroAttrsLockedAsync(old[0].Id,CauseOrigin.Types.source.Skill,0,fx);
         Room.Monsters.Add(next);
         RegisterLateMonster(next);
@@ -118,10 +132,12 @@ public sealed partial class GameRoom
                 Courage(frog,2,fx);
                 break;
             case 101501:
+                // CORE-48: 1015 炒热气氛每次插入独立 10150101 实例(Progress=0)，不合并为单实例叠层
                 foreach (var unit in LivingMonsters().Where(x=>D(x)<=4))
                 {
                     AdjustHeroStats(unit,1,1,fx);
-                    PutHeroStatus(unit,10150101,id,Layers(unit,10150101)+1,0,fx);
+                    var aura = CreateBuff(10150101, 0, 0, buff_source.Types.source.Skill, id);
+                    PublishStatus(unit, aura, true, fx);
                 }
                 break;
             case 101601:
@@ -148,7 +164,7 @@ public sealed partial class GameRoom
             case 107601:
                 var far = Highest(players.Where(x=>D(x)>(id==102201 ? 5 : 6)));
                 if (far==null) return false;
-                hit(far,id==102201 ? 3 : Math.Max(1,6-Layers(far,10013)));
+                hit(far, id == 102201 ? 3 : Math.Max(1, 6 - far.Hero.CrimeNum));
                 break;
             case 107701:
                 var close = Near(6).MinBy(D);
@@ -215,11 +231,12 @@ public sealed partial class GameRoom
                 ApplyModification(m,4,id,fx);
                 break;
             case 104301:
-                foreach (var x in LivingMonsters().Where(x=>D(x)<=5))
+                // 疾驰排除施法者自身、精确范围 4 格、初始进度 0；空放也正常进入冷却。
+                foreach (var x in LivingMonsters().Where(x => x.Id != m.Id && D(x) <= 4))
                 {
-                    _swiftUntil[x.Id] = Room.Round+1;
-                    PutHeroStatus(x,10430101,104301,1,2,fx);
-                    SyncMonsterSpeed(x,fx);
+                    _swiftUntil[x.Id] = Room.Round + 2;
+                    PutHeroStatus(x, 10430101, 104301, 0, 2, fx);
+                    SyncMonsterSpeed(x, fx);
                 }
                 break;
             case 104501:
@@ -230,10 +247,11 @@ public sealed partial class GameRoom
                 }
                 break;
             case 104601:
-                var marked = Highest(players);
-                if(marked==null) return false;
-                if (Layers(marked,10460101)==0) PutHeroStatus(marked,10460101,id,1,0,fx);
-                if (Layers(m,10460101)==0) PutHeroStatus(m,10460101,id,1,0,fx);
+                // 优先选择未持有孔雀开屏的最高血玩家，初始进度为 0。
+                var marked = Highest(players.Where(x => !HasStatus(x, 10460101))) ?? Highest(players);
+                if (marked == null) return false;
+                if (!HasStatus(marked, 10460101)) PutHeroStatus(marked, 10460101, id, 0, 0, fx);
+                if (!HasStatus(m, 10460101)) PutHeroStatus(m, 10460101, id, 0, 0, fx);
                 break;
             case 104901:
                 foreach(var x in Near(5)) BurnFeathers(x,2,fx);
@@ -281,7 +299,7 @@ public sealed partial class GameRoom
                 {
                     if(x.Hero.Hp*5<=x.Hero.MaxHp*3)
                     {
-                        PutHeroStatus(x,10750101,id,1,2,fx);
+                        PutHeroStatus(x,10750101,id,0,2,fx);
                         TimedStats(x,id,2,2,2,fx);
                     }
                     ChangeMonsterHp(x,x.Hero.Hp+6,fx);

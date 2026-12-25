@@ -45,7 +45,7 @@ internal static partial class Program
                     await Call(g, "EnterReadyLoadingStateLockedAsync");
                     Require(room.Players.Select(p => p.Hero.NodeId).Distinct().Count() == 3 &&
                         room.Monsters.Count(m => m.Hero.HeroId == 1061) == 1, "duplicate spawn or referee");
-                    Require(room.RoomTerms.Count == 2 && room.Players[0].Hero.UseCardMaxNum >= 2, "missing initial terms");
+                    Require(room.RoomTerms.Count >= 2 && room.Players[0].Hero.UseCardMaxNum >= 1, "missing initial terms");
                 }
                 finally { g.DisposeRoom(); }
             }

@@ -306,7 +306,7 @@ internal static partial class Program
             $"normal shop payload mismatch: gold={reqNormal.RelicGold}, disc={reqNormal.Discount}, div={reqNormal.DivinationGold}");
 
         // 有大酬宾打折：RelicGold=5, Discount=-5, DivinationGold=5
-        Get<HashSet<long>>(g, "_saleDiscount").Add(p.Id);
+        Get<Dictionary<long, int>>(g, "_saleDiscount")[p.Id] = 1;
         Set(g, "_pending", null);
         await Call(g, "TriggerRelicLandLockedAsync", p);
         var reqSale = BuyRelicC2S.Parser.ParseFrom(LastTicket(f, CmdIds.BuyRelicC2S).Data);

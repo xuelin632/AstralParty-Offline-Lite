@@ -23,6 +23,7 @@ internal static partial class Program
     private static async Task ChipRoundRewards()
     {
         using var f = new Fixture(16);
+        f.Game.Room.Difficulty = 3;
         var ally = Actor(2, 102, 5, false);
         f.Game.Room.Players.Add(ally);
         await GiveChips(f, 50017, 50026, 50015);
@@ -82,7 +83,7 @@ internal static partial class Program
         Require(a.Hero.CureNum == 2 && b.Hero.CureNum == 2 && f.Player.Hero.CureNum == 4, "Group cure");
         for (int i = 0; i < 3; i++)
             Invoke(f.Game, "OnRelicAfterSkillUsedLocked", f.Player, new List<HeroAttrEffect>(), new List<Player>());
-        Require(a.Hero.Attack == 3 && b.Hero.Attack == 3 && f.Player.Hero.Attack == 2, "Trident duplicates");
+        Require(a.Hero.Attack == 3 && b.Hero.Attack == 3 && f.Player.Hero.Attack == 3, "Trident duplicates");
         Require(f.First.Hero.MarkNum == 6 && f.Second.Hero.MarkNum == 6, "Both fans must apply");
     }
 
@@ -147,7 +148,7 @@ internal static partial class Program
         Require(!(bool)await (Task<bool>)Invoke(f.Game, "CheckVictoryLockedAsync"), "Watch owner lost before revival");
         f.Game.Room.Round++;
         await Call(f.Game, "StartRoundAsync");
-        Require(h.Hp == 11 && !h.SelectRelics.ContainsKey(50074) && h.SelectRelics.ContainsKey(50080) &&
+        Require(h.Hp == 11 && h.SelectRelics.TryGetValue(50074, out bool watchActive) && !watchActive && h.SelectRelics.ContainsKey(50080) &&
             Get<bool>(f.Game, "_timeWatchFreezeMonstersThisRound"), "Watch replacement");
         Require(f.Sink.Pushes.OfType<SyncRelicsS2C>().Last().SelectRelics.ContainsKey(50080), "Broken watch sync");
         Invoke(f.Game, "DealEventDamageLocked", f.Player, 11, new List<HeroAttrEffect>());
@@ -160,7 +161,9 @@ internal static partial class Program
         using var f = new Fixture(12);
         var h = f.Player.Hero;
         await GiveChips(f, 50083);
-        for (int i = 0; i < 3; i++) await Call(f.Game, "StartCurrentPlayerTurnAsync");
+        for (int i = 0; i < 3; i++) Invoke(f.Game, "OnRelicTurnEndLocked", f.Player, new List<HeroAttrEffect>());
+        Require(Status(f.Player, 5008301)?.Progress == 0 && Status(f.Player, 5008301)?.UseTime == 3, "Loop relic buff should remain at 0/3");
+        await Call(f.Game, "StartCurrentPlayerTurnAsync");
         Require(PendingCommand(f.Game) == CmdIds.SelectRelicC2S && h.SelectRelics.Count == 1, "Expected a selection");
         await f.Game.HandleSelectRelicAsync(20, new SelectRelicC2S { IsReroll = true }, f.Player.Id);
         var offers = Get<List<int>>(f.Game, "_currentRelicOffers");
@@ -229,7 +232,7 @@ internal static partial class Program
         await f.Game.HandleBattleChoiceAsync(12, new BattleChoiceC2S { DevPoint = 2 }, f.First.Id);
         await Until(() => ChipCount(f, "_playerKills") == 1 && f.Second.Hero.Hp < 10, "Cannon primary kill");
         Console.WriteLine($"PANEL cannon second={f.Second.Hero.Hp} attack={f.Player.Hero.Attack}");
-        Require(f.First.Hero.Hp == 0 && f.Second.Hero.Hp == 7 && f.Player.Hero.Attack == 7 &&
+        Require(f.First.Hero.Hp == 0 && f.Second.Hero.Hp == 6 && f.Player.Hero.Attack == 7 &&
             f.Sink.Pushes.OfType<BattleS2C>().First().Battle.Attacker.InitAtk == 6 &&
             ChipCount(f, "_actorMindStacks") == 4, "Cannon kill rewards");
     }
@@ -274,6 +277,7 @@ internal static partial class Program
     private static async Task ChipCurse()
     {
         using var f = new Fixture(10);
+        f.Game.Room.Difficulty = 3;
         await GiveChips(f, 50038);
         var fx = new List<HeroAttrEffect>();
         f.First.Hero.HeroId = 1009;
@@ -286,7 +290,7 @@ internal static partial class Program
         int strike = Fight(f.Player, f.First).Item1;
         int guard = Fight(f.First, f.Player).Item2;
         Require(f.Player.Hero.Attack + strike == 2 + 5 && f.Player.Hero.Defense + guard == 1 + 3 &&
-            strike == 0 && guard == -2, "Curse and poison stacking on panel and in battle");
+            strike == 0 && guard == 0, "Curse and poison stacking on panel and in battle");
         await PlayChipCard(f, 21019, f.First);
         Require(Status(f.Player, 10091202) == null && Status(f.Player, 10081102) == null, "Curse cleansing");
         await GiveChips(f, 50037);

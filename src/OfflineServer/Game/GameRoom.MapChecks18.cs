@@ -37,17 +37,24 @@ public sealed partial class GameRoom
         int slot=Array.IndexOf(GardenNodes,p.Hero.NodeId);
         if(slot<2 || p.Hero.Hp<=0 || !Room.Buildings.TryGetValue(slot,out int building)) return;
         var changes=new List<HeroAttrEffect>();
+        bool triggered=false;
         switch(building)
         {
             case 30003:
-                ConsumeTag(p,changes);
-                HealWithOverflowLocked(p,2,changes);
+                // 仅在持有 10711103 时移除并同步移速，避免无状态时发送冗余 AddMove
+                if (HasStatus(p, 10711103)) ConsumeTag(p, changes);
+                HealWithOverflowLocked(p, 2, changes);
+                var healFx = changes.FirstOrDefault(e => e.Hp != null);
+                if (healFx != null) healFx.Hp.DamageType = 9;
+                triggered = changes.Count > 0;
                 break;
             case 30006:
-                ReduceHeroSkillCdLocked(p,1,changes);
+                // 官服实录 CD 为 0 时经过蒲公英依然推送 BuildingTrigger 演出
+                ReduceHeroSkillCdLocked(p, 1, changes);
+                triggered = true;
                 break;
         }
-        if(changes.Count>0)
+        if(triggered || changes.Count>0)
         {
             // 对齐官服森秋幻境协议：附带 BuildingTrigger 播放植物触发动画，来源标记为 Building
             changes.Add(new HeroAttrEffect

@@ -66,7 +66,7 @@ internal static partial class Program
         int finalDef=id==50096?def:PanelFight(f,false).D+h.Defense;
         Console.WriteLine($"PANEL {id} atk={atk} def={def} shown={shownA}/{shownD} fight={finalAtk}/{finalDef}");
         Require((atk,def)==(attack,defense) && (shownA,shownD)==(attack,defense),"panel or outgoing message");
-        Require(finalAtk==attack && finalDef==defense-(id==50038?2:0),"battle repeated or lost bonus");
+        Require(finalAtk==attack && finalDef==defense,"battle repeated or lost bonus");
         if(id==50024)Require(a.Block,"adrenaline lost counter protection");
     }
 
@@ -177,8 +177,12 @@ internal static partial class Program
         for(int i=0;i<2;i++)Invoke(f.Game,"OnRelicTurnStartLocked",f.Player,new List<HeroAttrEffect>());
         Require(f.Player.Hero.Attack==6 && Buff(f.Player,5009602)==2,"branch growth");
         PanelFight(f,false);
+        Require(f.Player.Hero.Attack==6 && Buff(f.Player,5009602)==2,"branch preserved during challenge");
+        Invoke(f.Game,"TryConsumePerfectBranchAfterChallengedLocked",f.Player,false,new List<HeroAttrEffect>());
         Require(f.Player.Hero.Attack==4 && Buff(f.Player,5009602)==1,"branch consumed");
-        PanelFight(f,false);
+        Invoke(f.Game,"TryConsumePerfectBranchAfterChallengedLocked",f.Player,true,new List<HeroAttrEffect>());
+        Require(f.Player.Hero.Attack==4 && Buff(f.Player,5009602)==1,"branch must not drop on counterattack");
+        Invoke(f.Game,"TryConsumePerfectBranchAfterChallengedLocked",f.Player,false,new List<HeroAttrEffect>());
         Require(f.Player.Hero.Attack==2 && !B(f.Player).Contains(5009602),"last stack");
     }
 

@@ -43,12 +43,7 @@ public sealed partial class GameRoom
         });
 
         HeroBuffChangeS2C.Types.Oper op;
-        if (next == 0)
-        {
-            hero.Buffs.Remove(buff.UniqueId);
-            op = HeroBuffChangeS2C.Types.Oper.Delete;
-        }
-        else if (buff != null)
+        if (buff != null)
         {
             buff.Progress = next;
             op = HeroBuffChangeS2C.Types.Oper.Update;
@@ -62,7 +57,7 @@ public sealed partial class GameRoom
         effects.Add(new HeroAttrEffect
         {
             PlayerId = player.Id,
-            Buff = new HeroBuffChangeS2C { PlayerId = player.Id, Buff = buff, Op = op }
+            Buff = new HeroBuffChangeS2C { PlayerId = player.Id, Buff = buff.Clone(), Op = op }
         });
     }
 

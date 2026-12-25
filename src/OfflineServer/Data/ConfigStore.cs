@@ -71,6 +71,9 @@ public sealed class ConfigStore
     public STREventConfigure STREvent { get; private set; }
     public STRMapEventConfigure STRMapEvent { get; private set; }
     public STRDestinyConfigure STRDestiny { get; private set; }
+    public STRDivinationConfigure STRDivination { get; private set; }
+    public LuckyStarBattleConfigure LuckyStarBattle { get; private set; }
+    public STRLuckyStarBattleConfigure STRLuckyStarBattle { get; private set; }
     public STRMutatorConfigure STRMutator { get; private set; }
     public STRSummonConfigure STRSummon { get; private set; }
 
@@ -124,6 +127,9 @@ public sealed class ConfigStore
         STREvent = TryLoad("STREvent.bin", STREventConfigure.Parser) ?? STREvent;
         STRMapEvent = TryLoad("STRMapEvent.bin", STRMapEventConfigure.Parser) ?? STRMapEvent;
         STRDestiny = TryLoad("STRDestiny.bin", STRDestinyConfigure.Parser) ?? STRDestiny;
+        STRDivination = TryLoad("STRDivination.bin", STRDivinationConfigure.Parser) ?? STRDivination;
+        LuckyStarBattle = TryLoad("LuckyStarBattle.bin", LuckyStarBattleConfigure.Parser) ?? LuckyStarBattle;
+        STRLuckyStarBattle = TryLoad("STRLuckyStarBattle.bin", STRLuckyStarBattleConfigure.Parser) ?? STRLuckyStarBattle;
         STRMutator = TryLoad("STRMutator.bin", STRMutatorConfigure.Parser) ?? STRMutator;
         STRSummon = TryLoad("STRSummon.bin", STRSummonConfigure.Parser) ?? STRSummon;
 
@@ -623,20 +629,126 @@ public sealed class ConfigStore
     }
 
     /// <summary>
-    /// 严格按官方 GameMode.bin 的 DistributeResources 计算每 N 轮（默认 3 轮）发放的星币与抽牌数：
-    /// PVE 固定 5 星币 + 1 牌；PVP 标准按轮次依次 5/7/8/9/10 星币 + 1 牌；激战 6/7/8/9/10 星币 + 2 牌。
+    /// 按官方 GameMode.bin 返回当前模式主动技能冷却修正（如 Ultra 激战模式为 -1）。
     /// </summary>
-    public (int Gold, int Cards) GetRoundDistributeReward(int mapType, int round)
+    public int GetCoolDownFix(int mapType)
+    {
+        if (GameMode != null && GameMode.InfoDict.TryGetValue(mapType, out var gm))
+        {
+            return gm.CoolDownFix;
+        }
+        return 0;
+    }
+
+    public IReadOnlyList<int> GetGameModeBuffs(int mapType)
+    {
+        if (GameMode != null && GameMode.InfoDict.TryGetValue(mapType, out var gm) && gm.Buffs.Count > 0)
+        {
+            return gm.Buffs;
+        }
+        return Array.Empty<int>();
+    }
+
+    public IReadOnlyList<int> GetGameModeChristmasParams()
+    {
+        if (GameMode != null && GameMode.InfoDict.TryGetValue(7, out var gm) && gm.ChristmasParams.Count > 0)
+        {
+            return gm.ChristmasParams;
+        }
+        return Array.Empty<int>();
+    }
+
+    public GameModeAsymmetricalBattleConfigure GetAsymmetricalBattleConfig()
+    {
+        if (GameMode != null && GameMode.AsymmetricalBattles.Count > 0)
+        {
+            return GameMode.AsymmetricalBattles[0];
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 依据官方地图难度配置判断是否启用了畸变词条机制（ExtraModes 含 Mutator 或 MutatorPool > 0）。
+    /// </summary>
+    public bool MapSupportsMutator(int mapId, int mapDiffId, int difficulty)
+    {
+        var diff = GetMapDifficultyItem(mapId, mapDiffId, difficulty);
+        if (diff == null) return false;
+        return diff.ExtraModes.Contains(PVEExtraModeType.Mutator) || diff.MutatorPool > 0;
+    }
+
+    /// <summary>
+    /// 按玩家行动顺位与轮次计算发薪奖励（保留原 GetRoundDistributeReward 签名不变）。
+    /// 官方 GameMode.bin DistributeResources 格式为 [interval, stageRound, tier1..tier5, cards, ...]。
+    /// 当前官表未定义独立顺位偏移数组，第 stageRound 轮后按最高档位（tier5）发薪，后续如补录官服实录差异再接入 seatOrder 修正。
+    /// </summary>
+    public (int Gold, int Cards) GetRoundDistributeRewardForSeat(int mapType, int round, int difficulty, int seatOrder)
     {
         if (round <= 0) return (0, 0);
-        if (GameMode != null && GameMode.InfoDict.TryGetValue(mapType, out var gm) && gm.DistributeResources.Count >= 8)
+        if (GameMode != null)
         {
-            int interval = Math.Max(1, gm.DistributeResources[0]);
-            if (round % interval != 0) return (0, 0);
-            int cycleIdx = Math.Clamp((round / interval) - 1, 0, 4);
-            int gold = gm.DistributeResources[2 + cycleIdx];
-            int cards = gm.DistributeResources[7];
-            return (gold, cards);
+            // PVE 类模式（含 4/9/12/13）优先按 DifficultyDatas 读取对应难度发薪表
+            if (IsPveMode(mapType) && difficulty >= 0 && GameMode.DifficultyDatas != null)
+            {
+                var dd = GameMode.DifficultyDatas.FirstOrDefault(x => (int)x.MapModeType == mapType)
+                         ?? GameMode.DifficultyDatas.FirstOrDefault(x => (int)x.MapModeType == 4);
+                var item = dd?.GameModeDifficultyDataConfigureItems?.FirstOrDefault(x => x.Index == difficulty);
+                if (item != null && item.DistributeResources.Count >= 8)
+                {
+                    int dInterval = Math.Max(1, item.DistributeResources[0]);
+                    if (round % dInterval != 0) return (0, 0);
+                    int dCycleIdx = Math.Clamp((round / dInterval) - 1, 0, 4);
+                    return (item.DistributeResources[2 + dCycleIdx], item.DistributeResources[7]);
+                }
+            }
+            if (GameMode.InfoDict.TryGetValue(mapType, out var gm) && gm.DistributeResources.Count >= 8)
+            {
+                int interval = Math.Max(1, gm.DistributeResources[0]);
+                if (round % interval != 0) return (0, 0);
+                int stageRound = gm.DistributeResources[1];
+                int cycleIdx = (!IsPveMode(mapType) && stageRound > 0 && round > stageRound && seatOrder >= 0)
+                    ? 4
+                    : Math.Clamp((round / interval) - 1, 0, 4);
+                return (gm.DistributeResources[2 + cycleIdx], gm.DistributeResources[7]);
+            }
+        }
+        return GetRoundDistributeReward(mapType, round, difficulty);
+    }
+
+    /// <summary>
+    /// 严格按官方 GameMode.bin 的 DistributeResources（及 PVE DifficultyDatas 难度专表）计算每 N 轮发放的星币与抽牌数：
+    /// PVE D0/D1 为 6 星币 + 1 牌，D2~D4 为 5 星币 + 1 牌；PVP 标准按轮次依次 5/7/8/9/10 星币 + 1 牌；激战 6/7/8/9/10 星币 + 2 牌。
+    /// </summary>
+    public (int Gold, int Cards) GetRoundDistributeReward(int mapType, int round, int difficulty = -1)
+    {
+        if (round <= 0) return (0, 0);
+        if (GameMode != null)
+        {
+            // PVE 优先按难度专表 DifficultyDatas 读取（D0/D1 为 6 币，D2~D4 为 5 币）
+            if (mapType == 4 && difficulty >= 0 && GameMode.DifficultyDatas != null)
+            {
+                foreach (var dd in GameMode.DifficultyDatas)
+                {
+                    if ((int)dd.MapModeType != mapType) continue;
+                    var item = dd.GameModeDifficultyDataConfigureItems?.FirstOrDefault(x => x.Index == difficulty);
+                    if (item != null && item.DistributeResources.Count >= 8)
+                    {
+                        int dInterval = Math.Max(1, item.DistributeResources[0]);
+                        if (round % dInterval != 0) return (0, 0);
+                        int dCycleIdx = Math.Clamp((round / dInterval) - 1, 0, 4);
+                        return (item.DistributeResources[2 + dCycleIdx], item.DistributeResources[7]);
+                    }
+                }
+            }
+            if (GameMode.InfoDict.TryGetValue(mapType, out var gm) && gm.DistributeResources.Count >= 8)
+            {
+                int interval = Math.Max(1, gm.DistributeResources[0]);
+                if (round % interval != 0) return (0, 0);
+                int cycleIdx = Math.Clamp((round / interval) - 1, 0, 4);
+                int gold = gm.DistributeResources[2 + cycleIdx];
+                int cards = gm.DistributeResources[7];
+                return (gold, cards);
+            }
         }
         if (round % 3 != 0) return (0, 0);
         return (5, 1);
@@ -825,6 +937,53 @@ public sealed class ConfigStore
     public int GetDefaultUpgradePlan(int mapType)
     {
         return IsPveMode(mapType) ? 4 : (mapType == 3 ? 4 : 1);
+    }
+
+    /// <summary>
+    /// 按房间模式与难度返回官方默认升星方案（保留原 GetDefaultUpgradePlan 签名不变）。
+    /// PVE D0=5, D1-D4=4; 幸运星(11)=6; Standard/Ultra=GameMode.Upgrade[0](1)。
+    /// </summary>
+    public int GetDefaultUpgradePlanForRoom(int mapType, int difficulty)
+    {
+        if (GameMode != null)
+        {
+            if (IsPveMode(mapType) && difficulty >= 0 && GameMode.DifficultyDatas != null)
+            {
+                var dd = GameMode.DifficultyDatas.FirstOrDefault(x => (int)x.MapModeType == mapType)
+                         ?? GameMode.DifficultyDatas.FirstOrDefault(x => (int)x.MapModeType == 4);
+                var item = dd?.GameModeDifficultyDataConfigureItems?.FirstOrDefault(x => x.Index == difficulty);
+                if (item != null && item.UpgradeId > 0)
+                {
+                    return item.UpgradeId;
+                }
+            }
+            if (GameMode.InfoDict.TryGetValue(mapType, out var gm) && gm.Upgrade.Count > 0 && gm.Upgrade[0] > 0)
+            {
+                return gm.Upgrade[0];
+            }
+        }
+        if (mapType == 11) return 6;
+        if (IsPveMode(mapType)) return difficulty == 0 ? 5 : 4;
+        return 1;
+    }
+
+    /// <summary>
+    /// 按官方 Upgrade.bin 返回升星实际消耗星币数（Goldcost）；方案 1/2/3 为 0，方案 4/5/6 为实际扣费。
+    /// </summary>
+    public int GetUpgradeGoldCost(int upgradePlan, int currentLv)
+    {
+        if (Upgrade != null)
+        {
+            if (!Upgrade.DataDict.TryGetValue(upgradePlan, out var plan))
+            {
+                Upgrade.DataDict.TryGetValue(1, out plan);
+            }
+            if (plan != null && currentLv >= 0 && currentLv < plan.UpgradeDataConfigureItems.Count)
+            {
+                return Math.Max(0, plan.UpgradeDataConfigureItems[currentLv].Goldcost);
+            }
+        }
+        return upgradePlan is 1 or 2 or 3 ? 0 : (currentLv + 1) * 15;
     }
 
     public int GetUpgradeGoldNeed(int upgradePlan, int currentLv)

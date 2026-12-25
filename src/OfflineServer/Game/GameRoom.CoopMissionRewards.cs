@@ -25,7 +25,7 @@ public sealed partial class GameRoom
     // relic choices join the round-end sequence at their position in the map's mission list.
     private static bool DeferObjectiveUntilRoundEnd(int id) =>
         id is not (320390 or 320400 or 320560 or 320570 or 320620 or 320630 or 320650 or 320660
-            or 320800 or 320810 or 320830 or 320840 or 320880);
+            or 320880);
 
     private static bool HasBossDeadline(int id) => id is 321040 or 321430 or 321530;
 
@@ -79,6 +79,11 @@ public sealed partial class GameRoom
     {
         if (_missionChoices.Count != 0) return true;
         if (!IsPveRoom || IsLibrary82016Room) return false;
+        if (Room.MapId == 82013)
+        {
+            await DragonObjective(0);
+            await CheckDragonHealthAsync();
+        }
         await ObserveBossDeadlinesAsync(0);
         // Some story events queue their choice immediately. The remaining missions are
         // still Accept with zero targets. Visit both in list order, resuming after each batch.
@@ -109,6 +114,7 @@ public sealed partial class GameRoom
         // A phase transition may already have retired the old mission from Room.MapMissions.
         while (_roundRelicRewards.TryDequeue(out var queued))
             if (await GrantRoundMissionRelicsLockedAsync(queued.Mission, queued.Tier)) return true;
+        if (Room.MapId == 82015 && await OfferBranchVoteAsync()) return true;
         return false;
     }
 

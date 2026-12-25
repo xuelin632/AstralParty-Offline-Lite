@@ -1,6 +1,6 @@
 # Astral Party Offline Lite
 
-[下载 1.1.23-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.23-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.24-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.24-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 > **二次创作与来源标注**：欢迎基于本项目进行二次开发、游玩视频、演示及教程创作。如公开发布相关内容，请在简介或正文中注明原项目及链接：[AstralParty-Offline-Lite](https://github.com/xuelin632/AstralParty-Offline-Lite)（维护者：[@xuelin632](https://github.com/xuelin632)，并感谢所有贡献者）。此为社区倡议，不构成对 AGPL-3.0 的额外限制。
 
@@ -41,6 +41,20 @@
 </details>
 
 ---
+
+## 1.1.24-lan.1 · 全合作地图、全角色机制、异变词条与特殊模式综合修复
+
+- **合作地图全量机制精修**：
+  - **园林中庭（82015）与旧合作图**：补齐园林中庭全套波次、延迟预告（`32085`）、跳过剧情任务状态（`320880`）、御魂庆典灵体与赤红之毒结算顺序、水乡指挥平台随机原始骰点与固定 3 格移动、魔法学院代理院长切图空延迟预告、龙宫游乐园清鳞与真梦梓友方状态、幽魂暗巷首星任务类型，以及超额击杀任务计数。
+  - **异变图书馆（82016）与森秋幻境（82017）**：补齐三线索进化筹码多人冲突时的 `RelicContendPkS2C` 掷骰竞争机制、森秋路过地块协议与触发边界、破防预览清零与圣剑独立伤害通道。
+- **全角色技能、筹码与战斗底座修复**：
+  - 统一排查并修复全 38 名角色的主动技能、被动触发、潜能突破及状态同步偏差（含帕露南远程开店独立 Buff、孩子王嘎呜 60% 阈值双向反击同步、炒热气氛多实例、多张全力攻击独立加成、过期便当驱散落陷阱、灵魂链接全伤害传导等）。
+  - 修正全量筹码触发顺序、发薪/升级边界与新筹码预览阶段提前扣次数的问题；统一倒地跳过行动与住院状态区分，以及回合时钟与倒地清理逻辑。
+- **异变词条、隐藏特殊模式与地图事件补齐**：
+  - 完善异变词条系统（`83003` 主题心智初始化、`50072/50077` 心智筹码、`60008` 宝藏桶全池随机、`60111` 量子时空、`60152` 非击杀离场返还等）。
+  - 补全非对称「礼物大作战（1v3）」与「幸运星（2v2）」核心胜负、阵营与任务流程；补齐 PVP 地图事件（`31001–31005`）、悬赏星选者及 8 个缺失公共事件（`30007/30015–30018/30020–30021/30207`）、地面星币拾取与拾荒、标准升星不扣星币、医院免伤、彩票奖池、多层次反制栈、PVP 商店 5 张上限、`21034` 追击确认与 PVP 蓝圈转向提示。
+
+联机请全员更新到 1.1.24，解压到新目录后使用 `Lan.cmd`，单机使用 `Play.cmd`。轻量包读取本机 Steam 国服资源，不含游戏美术和存档。
 
 ## 1.1.23-lan.1 · 效果牌金边射程与目标提示修复、GNU AGPL-3.0 开源协议
 

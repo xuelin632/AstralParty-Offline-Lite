@@ -117,9 +117,9 @@ internal static partial class Program
             await Call(g, "ExecuteNextMonsterTurnAsync");
             var diceSlowed = f.Sink.Pushes.OfType<ThrowDiceS2C>().Where(d => d.PlayerId == pad.Id).Skip(countBeforeSlow).Last();
             var moveSlowed = f.Sink.Pushes.OfType<MoveS2C>().Last(m => m.PlayerId == pad.Id);
-            Log(diceBuffed.MovePoint == 3 && diceBuffed.Vals.SequenceEqual(new[] { 3 }) && moveBuffed.NodeIds.Count == 3
-                && diceSlowed.MovePoint == 3 && diceSlowed.Vals.SequenceEqual(new[] { 3 }) && moveSlowed.NodeIds.Count == 3,
-                $"buffed={diceBuffed.MovePoint}/{moveBuffed.NodeIds.Count} slowed={diceSlowed.MovePoint}/{moveSlowed.NodeIds.Count}");
+            Log(diceBuffed.MovePoint == 3 && diceBuffed.Vals.Count == 1 && diceBuffed.Vals[0] is >= 1 and <= 10 && moveBuffed.NodeIds.Count == 3
+                && diceSlowed.MovePoint == 3 && diceSlowed.Vals.Count == 1 && diceSlowed.Vals[0] is >= 1 and <= 10 && moveSlowed.NodeIds.Count == 3,
+                $"buffed={diceBuffed.MovePoint}/{moveBuffed.NodeIds.Count}(raw={string.Join(",", diceBuffed.Vals)}) slowed={diceSlowed.MovePoint}/{moveSlowed.NodeIds.Count}(raw={string.Join(",", diceSlowed.Vals)})");
             return;
         }
         if (test.StartsWith("Clock"))

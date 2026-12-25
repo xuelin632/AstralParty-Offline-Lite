@@ -473,8 +473,7 @@ internal static partial class Program
         Add(f, 127, 4);
         var job = Objective(g, 320570);
         var boss = RepairMonster(f, 1027, 3);
-        var tag = (Buff)Invoke(g, "CreateBuff", 10271101, 0, 11, buff_source.Types.source.Skill, 102711);
-        boss.Hero.Buffs[tag.UniqueId] = tag;
+        Invoke(g, "PutHeroStatus", boss, 10271101, 102711, 11, 0, new List<HeroAttrEffect>(), buff_source.Types.source.Skill);
         int before = boss.Hero.Hp;
         await Call(g, "DragonObjective", f.Player.Id);
         await Call(g, "DragonObjective", f.Player.Id);

@@ -26,13 +26,16 @@ public sealed partial class GameRoom
         public bool ReturnToCasterTurnPrompt;
     }
 
-    private PendingQuickCardContext _quickCardCtx;
+    private readonly Stack<PendingQuickCardContext> _quickCardStack = new();
+    private PendingQuickCardContext _quickCardCtx => _quickCardStack.Count > 0 ? _quickCardStack.Peek() : null;
+    private readonly List<Task> _pendingTrapTasks = new();
     private Func<Task> _afterAbandonCallback;
     private readonly HashSet<int> _plantedLandNodeIds = new(); // 本局通过植物建筑牌(21026~21031)实际种植的地块 ID
 
     private void ResetCardsAndCountersStateLocked()
     {
-        _quickCardCtx = null;
+        _quickCardStack.Clear();
+        _pendingTrapTasks.Clear();
         _afterAbandonCallback = null;
         _plantedLandNodeIds.Clear();
     }
@@ -85,7 +88,8 @@ public sealed partial class GameRoom
             await _sink.SendPushAsync(CmdIds.UseEffectCardS2C, usePush);
         }
 
-        _quickCardCtx = new PendingQuickCardContext
+        _quickCardStack.Clear();
+        _quickCardStack.Push(new PendingQuickCardContext
         {
             OriginalCasterId = caster.Id,
             CurrentCasterId = caster.Id,
@@ -94,7 +98,7 @@ public sealed partial class GameRoom
             PrevCardId = req.CardId,
             OriginalReq = req.Clone(),
             ReturnToCasterTurnPrompt = returnToCasterTurnPrompt
-        };
+        });
 
         if (!target.IsBot)
         {
@@ -139,46 +143,61 @@ public sealed partial class GameRoom
         finally { _gate.Release(); }
     }
 
+    private const int MaxQuickCardStackDepth = 16;
+
     private async Task ResolveQuickCardDecisionLockedAsync(Player responder, int counterCardId, long upSn)
     {
-        var ctx = _quickCardCtx;
-        if (ctx == null) return;
+        if (_quickCardStack.Count == 0) return;
+        var ctx = _quickCardStack.Peek();
 
         bool playedCounter = false;
         if (counterCardId > 0)
         {
-            var cardInfo = responder.Hero.Cards.FirstOrDefault(c => c.CardId == counterCardId);
-            if (cardInfo != null)
+            bool allowed = _configs.Card != null
+                && _configs.Card.InfoDict.TryGetValue(ctx.PrevCardId, out var prevCfg)
+                && prevCfg.CardIds.Contains(counterCardId);
+            if (allowed)
             {
-                responder.Hero.Cards.Remove(cardInfo);
-                playedCounter = true;
+                var cardInfo = responder.Hero.Cards.FirstOrDefault(c => c.CardId == counterCardId);
+                if (cardInfo != null)
+                {
+                    responder.Hero.Cards.Remove(cardInfo);
+                    playedCounter = true;
+                }
             }
         }
 
         long finalTargetId = ctx.CurrentTargetId;
-        bool canceledOriginal = false;
+        long nextCasterId = ctx.CurrentCasterId;
+        bool canceledCurrent = false;
 
         if (playedCounter)
         {
-            if (counterCardId == 20003) // 保护屏障：无效原效果牌
+            if (counterCardId == 20003) // 保护屏障：无效当前栈顶效果（不可被再次反制）
             {
-                canceledOriginal = true;
+                canceledCurrent = true;
                 finalTargetId = responder.Id;
-                Console.WriteLine($"[QuickCard] {responder.Nick} 打出【保护屏障】，无效了卡牌 {ctx.OriginalCardId}！");
+                Console.WriteLine($"[QuickCard] {responder.Nick} 打出【保护屏障】，无效了卡牌 {ctx.PrevCardId}！");
             }
-            else if (counterCardId == 20015) // 以牙还牙：反弹给施法者
+            else if (counterCardId == 20015) // 以牙还牙：反弹给当前施法者，反制者成为新施法者
             {
+                nextCasterId = responder.Id;
                 finalTargetId = ctx.CurrentCasterId;
                 Console.WriteLine($"[QuickCard] {responder.Nick} 打出【以牙还牙】，将卡牌 {ctx.OriginalCardId} 反弹给 {GetActor(finalTargetId)?.Nick}！");
             }
-            else if (counterCardId == 20017) // 错误的目标：随机转移给另一名存活敌对角色
+            else if (counterCardId == 20017) // 错误的目标：随机转移给另一名合法存活敌对角色（排除队友/NotSelect/住院）
             {
                 var others = Room.Players
-                    .Where(p => p.Id != responder.Id && p.Hero != null && p.Hero.Hp > 0)
+                    .Where(p => p.Id != responder.Id
+                        && p.Hero is { Hp: > 0, NotSelect: false }
+                        && p.Hero.TeamId != responder.Hero.TeamId
+                        && _hospitalSkipTurns.GetValueOrDefault(p.Id) <= 0
+                        && (_board.GetNode(p.Hero.NodeId)?.LandType ?? 0) != (int)LandType.Hospital)
                     .ToList();
                 if (others.Count > 0)
                 {
                     finalTargetId = others[Random.Shared.Next(others.Count)].Id;
+                    nextCasterId = responder.Id;
                 }
                 Console.WriteLine($"[QuickCard] {responder.Nick} 打出【错误的目标】，将卡牌 {ctx.OriginalCardId} 转移给 {GetActor(finalTargetId)?.Nick}！");
             }
@@ -202,27 +221,85 @@ public sealed partial class GameRoom
             });
         }
 
-        _quickCardCtx = null;
-
         var originalCaster = GetPlayer(ctx.OriginalCasterId);
-        if (!canceledOriginal && originalCaster != null)
+        bool returnToPrompt = ctx.ReturnToCasterTurnPrompt;
+        var originalReq = ctx.OriginalReq;
+
+        if (playedCounter && counterCardId is 20015 or 20017)
         {
-            var finalReq = ctx.OriginalReq.Clone();
+            var nextFrame = new PendingQuickCardContext
+            {
+                OriginalCasterId = ctx.OriginalCasterId,
+                CurrentCasterId = nextCasterId,
+                CurrentTargetId = finalTargetId,
+                OriginalCardId = ctx.OriginalCardId,
+                PrevCardId = counterCardId,
+                OriginalReq = originalReq,
+                ReturnToCasterTurnPrompt = returnToPrompt
+            };
+            _quickCardStack.Push(nextFrame);
+
+            var nextTarget = GetActor(finalTargetId);
+            // 若新目标持有可反制当前反制牌（20015/20017）的卡牌，继续压栈询问，支持多层堆叠反制
+            if (_quickCardStack.Count < MaxQuickCardStackDepth
+                && nextTarget != null
+                && nextTarget.Id != responder.Id
+                && CanTargetCounterCardLocked(responder, nextTarget, counterCardId))
+            {
+                var nextCfg = _configs.Card.InfoDict[counterCardId];
+                var nextCounters = nextTarget.Hero.Cards.Where(c => nextCfg.CardIds.Contains(c.CardId)).ToList();
+                if (!nextTarget.IsBot)
+                {
+                    long sn = NextSn();
+                    var qData = new UseQuickCardC2S
+                    {
+                        PrevPlayerId = responder.Id,
+                        PrevCardId = counterCardId,
+                        PrevTargetId = nextTarget.Id
+                    };
+                    _pending = new PendingAction { Sn = sn, CmdId = CmdIds.UseQuickCardC2S, PlayerId = nextTarget.Id };
+                    await PushPredictActionLockedAsync(CmdIds.UseQuickCardC2S, nextTarget.Id, sn, qData);
+                    Console.WriteLine($"[QuickCard] 堆叠反制：提示 {nextTarget.Nick} 应对 {responder.Nick} 的卡牌 {counterCardId}");
+                    return;
+                }
+                await ResolveQuickCardDecisionLockedAsync(nextTarget, ChooseBotCounter(nextCounters), upSn: 0);
+                return;
+            }
+        }
+        else if (canceledCurrent)
+        {
+            // 保护屏障抵消当前栈顶帧；若下方还有前一层未被抵消的帧，则回退并直接结算该前一层帧
+            _quickCardStack.Pop();
+            if (_quickCardStack.Count == 0)
+            {
+                _pending = null;
+                await ResumeCasterAfterQuickCardLockedAsync(originalCaster, returnToPrompt);
+                return;
+            }
+        }
+
+        // 栈顶帧无人继续反制（或被保护屏障回退至前一层），直接结算当前栈顶帧并清空反制栈
+        var resolveFrame = _quickCardStack.Pop();
+        _quickCardStack.Clear();
+        _pending = null;
+
+        var effectiveCaster = GetPlayer(resolveFrame.CurrentCasterId) ?? originalCaster;
+        if (effectiveCaster != null)
+        {
+            var finalReq = resolveFrame.OriginalReq.Clone();
             finalReq.TargetIds.Clear();
-            finalReq.TargetIds.Add(finalTargetId);
-            // 若是 20015 以牙还牙反弹给原施法者，由反制者作为新施法者执行结算，避免 target==caster 跳过敌对伤害
-            var effectiveCaster = (playedCounter && counterCardId == 20015) ? responder : originalCaster;
+            finalReq.TargetIds.Add(resolveFrame.CurrentTargetId);
             await ExecuteEffectCardPayloadLockedAsync(effectiveCaster, finalReq);
         }
 
-        // 恢复原施法者的出牌/掷骰阶段（若未触发胜利）
-        if (Room != null && Room.State == Room.Types.State.Running && originalCaster != null && ctx.ReturnToCasterTurnPrompt)
+        await ResumeCasterAfterQuickCardLockedAsync(originalCaster, returnToPrompt);
+    }
+
+    private async Task ResumeCasterAfterQuickCardLockedAsync(Player originalCaster, bool returnToCasterTurnPrompt)
+    {
+        if (Room != null && Room.State == Room.Types.State.Running && originalCaster != null && returnToCasterTurnPrompt)
         {
-            if (originalCaster.IsBot)
-            {
-                // Bot 出牌结束后由其既有流程接管
-            }
-            else
+            if (!originalCaster.IsBot)
             {
                 await PromptPostEffectCardNextActionLockedAsync(originalCaster);
             }
@@ -431,8 +508,11 @@ public sealed partial class GameRoom
                 }
                 return true;
 
-            case 20026: // 定向加速：移动速度 +3 持续 1 轮
+            case 20026: // 定向加速：移动速度 +3、自由选向并挂 2002601（持续 1 轮）
                 _turnMoveBonus[caster.Id] = _turnMoveBonus.GetValueOrDefault(caster.Id) + 3;
+                _supportFreeRoll.Add(caster.Id);
+                AddTimedCardStatus(caster, 2002601, 20026, 1, effects);
+                AppendAddMoveSyncEffectLocked(caster, effects);
                 return true;
 
             case 20027: // 符卡-福：回复 2 血 + 本回合自身出牌数 +1
@@ -491,7 +571,11 @@ public sealed partial class GameRoom
                     if (th != null)
                     {
                         WaterCleanse(targetPlayer, effects);
-                        if (th.CanCounter) _waterSuppressed.Add(targetPlayer.Id);
+                        if (th.CanCounter)
+                        {
+                            _waterSuppressed.Add(targetPlayer.Id);
+                            _cannonSuppressedCounters.Add(targetPlayer.Id);
+                        }
                         if (th.Hp > 0) PutHeroStatus(targetPlayer, 2100901, 21009, 1, 1, effects, buff_source.Types.source.Card);
                         th.CanCounter = false;
                         effects.Add(new HeroAttrEffect { PlayerId = targetPlayer.Id, CanCounter = new HeroCounterChangeS2C { PlayerId = targetPlayer.Id, CanCounter = false } });
@@ -503,7 +587,8 @@ public sealed partial class GameRoom
                 if (targetPlayer != null)
                 {
                     applyDamage(targetPlayer, 1);
-                    PutHeroStatus(targetPlayer, 2101001, 21010, 1, 0, effects, buff_source.Types.source.Card);
+                    if (targetPlayer.Hero?.Hp > 0)
+                        PutHeroStatus(targetPlayer, 2101001, 21010, 1, 0, effects, buff_source.Types.source.Card);
                 }
                 {
                     int ori = hero.Gold;
@@ -676,13 +761,18 @@ public sealed partial class GameRoom
         if (player?.Hero == null || player.Hero.Hp <= 0) return;
         var h = player.Hero;
         var effects = new List<HeroAttrEffect>();
+        var misfortuneCards = new List<int>();
         int curseDmg = 0;
         bool cardsModified = false;
 
         for (int i = h.Cards.Count - 1; i >= 0; i--)
         {
             int cid = h.Cards[i].CardId;
-            if (cid == 20028 || cid == 20029 || cid == 21010)
+            if (cid == 20028 || cid == 20029)
+            {
+                misfortuneCards.Add(cid);
+            }
+            else if (cid == 21010)
             {
                 curseDmg += 1;
             }
@@ -693,8 +783,34 @@ public sealed partial class GameRoom
                 AddCrimeStacksLocked(player, 1, effects);
             }
         }
+        misfortuneCards.Reverse();
 
-        if (curseDmg > 0)
+        // 20028/20029 符卡-祸按张独立结算与推送来源，途中倒地立即中断后续扣血。
+        foreach (int cid in misfortuneCards)
+        {
+            if (h.Hp <= 0) break;
+            var cardEffects = new List<HeroAttrEffect>();
+            int actualDmg = ApplyDirectDamageModsLocked(player, 1, cardEffects);
+            if (actualDmg > 0)
+            {
+                int ori = h.Hp;
+                h.Hp = Math.Max(0, ori - actualDmg);
+                cardEffects.Add(new HeroAttrEffect
+                {
+                    PlayerId = player.Id,
+                    Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = IsPveRoom ? -actualDmg : h.Hp - ori, OriHp = ori, CurrHp = h.Hp, RealChangeHp = h.Hp - ori, RealHp = h.Hp, MaxHp = h.MaxHp }
+                });
+                if (h.Hp == 0) HandleHeroKilledLocked(null, player, cardEffects);
+                else if (h.Hp < ori) TryTriggerDamagedPassiveLocked(player, cardEffects);
+            }
+            if (cardEffects.Count > 0)
+            {
+                await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Card, cid, cardEffects);
+            }
+            if (h.Hp <= 0) break;
+        }
+
+        if (h.Hp > 0 && curseDmg > 0)
         {
             int actualCurseDmg = ApplyDirectDamageModsLocked(player, curseDmg, effects);
             if (actualCurseDmg > 0)
@@ -771,6 +887,20 @@ public sealed partial class GameRoom
         if (buffId == 10091202 && HasRelic(target, 50037)) return false;
         if (buffId is 1071101 or 1071102) _turnDamageShield.Remove(target.Id);
         OnChipStatusRemoved(target, buffId, effects);
+        if (buffId == 10091202) OnBlueCurseRemovedRollbackLocked(target, effects);
+        // SYS-111: 2001901 过期便当被提前移除（驱散/倒地等）时同样在脚下放置 2005 陷阱并清理剩余 DOT
+        if (buffId == 2001901)
+        {
+            var pendingDots = _expiredBentoDot.Where(x => x.Target == target.Id).ToList();
+            if (pendingDots.Count > 0)
+            {
+                foreach (var d in pendingDots) _expiredBentoDot.Remove(d);
+                if (target.Hero != null && _board?.GetNode(target.Hero.NodeId) != null)
+                {
+                    PlaceLandTrapLocked(GetActor(pendingDots[0].OwnerId) ?? target, target.Hero.NodeId, 2005);
+                }
+            }
+        }
         target.Hero.Buffs.Remove(b.UniqueId);
         if (buffId == 10009) SyncModification(target, 0, effects);
         if (buffId == 10331101 && target.Hero.HeroId == 1033 && target.Hero.NotSelect)
@@ -789,7 +919,16 @@ public sealed partial class GameRoom
 
     private void PlaceLandTrapLocked(Player caster, int targetNodeId, int summonId)
     {
-        _ = PlaceLandTrapLockedAsync(targetNodeId, summonId, caster.Id);
+        var task = PlaceLandTrapLockedAsync(targetNodeId, summonId, caster.Id);
+        _pendingTrapTasks.Add(task);
+    }
+
+    private async Task FlushPendingTrapTasksLockedAsync()
+    {
+        if (_pendingTrapTasks.Count == 0) return;
+        var pending = _pendingTrapTasks.ToArray();
+        _pendingTrapTasks.Clear();
+        await Task.WhenAll(pending);
     }
 
     private async Task PromptPostEffectCardNextActionLockedAsync(Player player)

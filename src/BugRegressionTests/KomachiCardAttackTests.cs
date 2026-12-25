@@ -34,8 +34,8 @@ internal static partial class Program
             }
             int before = f.First.Hero.Hp;
             await Shoot20(f);
-            Require(before - f.First.Hero.Hp == 3 + bonus, $"wrong damage at card {i}");
             if (talent == 10401 && i % 3 == 0) expected.Add(++bonus);
+            Require(before - f.First.Hero.Hp == 3 + bonus, $"wrong damage at card {i}");
             Require(h.CardAtk == bonus && h.Clone().CardAtk == bonus, $"bad hero snapshot at card {i}");
             Require(CardAttackPackets20(f).SequenceEqual(expected), $"wrong absolute CardAtk stream at card {i}");
         }

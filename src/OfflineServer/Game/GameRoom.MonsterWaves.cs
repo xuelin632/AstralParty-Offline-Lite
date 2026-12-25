@@ -11,13 +11,18 @@ public sealed partial class GameRoom
     private static int SpawnActionWeight(int id, bool boss) => id switch
     {
         1001 or 1070 => 10,
-        1007 or 1022 or 1073 or 1075 or 1076 => 20,
-        1008 or 1068 or 1074 => 30,
+        1061 => 15,
+        1007 or 1022 or 1073 or 1075 or 1076 or 3002 or 3003 or 3004 or 3006 => 20,
+        1064 => 25,
+        1008 or 1066 or 1068 or 1074 or 3001 or 3005 => 30,
+        1062 => 35,
         1005 or 1011 or 1069 => 40,
+        1063 => 45,
         1002 or 1009 or 1023 or 1024 => 50,
         1010 => 51,
-        1067 or 1072 => 60,
+        1067 or 1072 or 3051 => 60,
         1071 => 70,
+        1065 => 80,
         1004 => 90,
         _ => boss ? 0 : 50
     };
@@ -159,9 +164,22 @@ public sealed partial class GameRoom
             int? tile = entry.Tile;
             if (tile == null || _board.GetNode(tile.Value) == null)
             {
-                var candidates = PickFreeMonsterSpawnNodes(1);
-                if (candidates.Count == 0) continue;
-                tile = candidates[0];
+                if (eventId == 32047)
+                {
+                    // 32047 茶话会允许同格双怪，仅避开出生格与存活玩家所在格。
+                    var playerTiles = Room.Players.Where(p => p.Hero?.Hp > 0).Select(p => p.Hero.NodeId).ToHashSet();
+                    var pool = _board.Nodes.Values
+                        .Where(n => n.LandType != (int)LandType.Born && !playerTiles.Contains(n.Id))
+                        .Select(n => n.Id).ToArray();
+                    if (pool.Length == 0) continue;
+                    tile = pool[Random.Shared.Next(pool.Length)];
+                }
+                else
+                {
+                    var candidates = PickFreeMonsterSpawnNodes(1);
+                    if (candidates.Count == 0) continue;
+                    tile = candidates[0];
+                }
             }
             var mon = CreateMonsterActor(entry.Id, tile.Value);
             if (mon == null) continue;
@@ -175,6 +193,17 @@ public sealed partial class GameRoom
                 mon.Hero.NotSelect = true;
                 var shield = CreateBuff(10331101, 0, 3, buff_source.Types.source.Skill, 103311);
                 mon.Hero.Buffs[shield.UniqueId] = shield;
+            }
+            ApplyTerm60005OnMonsterSpawnLocked(mon);
+            ApplyTerm60015OnMonsterSpawnLocked(mon);
+            if (mon.Hero.HeroId == 1061 && Room.RoomTerms.Contains(60113))
+            {
+                var rfFx = new List<HeroAttrEffect>();
+                EnhanceRefereeForTerm60113Locked(mon, rfFx);
+            }
+            if (Room.RoomTerms.Contains(60159))
+            {
+                mon.Hero.MarkNum += 3;
             }
             Room.Monsters.Add(mon);
             added.Add(mon);
@@ -227,6 +256,8 @@ public sealed partial class GameRoom
     private readonly Dictionary<int, int> _waveStart = new();
     private readonly HashSet<long> _waveDefeats = new();
     private int _nextCreation, _branchChoice, _academyWinner;
+    private long _pirateBossChaseTargetId;
+    private readonly HashSet<int> _pendingGardenEggPickupNodes = new();
     private bool _investigatingPhoenix, _deputySummoned;
     private bool AcademyElection => Room?.MapId == 82012 && Room.Difficulty == 4;
 
@@ -240,6 +271,8 @@ public sealed partial class GameRoom
         Room.DelayProgressMapEvent.Clear();
         _waveDefeats.Clear();
         _nextCreation = _branchChoice = _academyWinner = 0;
+        _pirateBossChaseTargetId = 0;
+        _pendingGardenEggPickupNodes.Clear();
         _investigatingPhoenix = _deputySummoned = false;
         ResetCrabEventState();
         Room.CampId = 0;
@@ -258,7 +291,7 @@ public sealed partial class GameRoom
         {
             if (_board.GetNode(node) == null) continue;
             if (!Room.LandBuffs.TryGetValue(node, out var arr)) Room.LandBuffs[node] = arr = new BuffArray();
-            var b = CreateBuff(id * 100 + 1, 0, 1, buff_source.Types.source.Summon, id);
+            var b = CreateBuff(id * 100 + 1, 0, id == 2600 ? 0 : 1, buff_source.Types.source.Summon, id);
             b.NodeId = node;
             b.BuffIndex = ++_landBuffIndexCounter;
             b.Chain.Add(b.Source.Clone());
@@ -268,6 +301,7 @@ public sealed partial class GameRoom
 
     private bool IsBranchAlly(Player unit) => Room?.MapId == 82013 && unit?.Hero?.HeroId is 2026 or 2027 ||
         Room?.MapId == 82015 && unit?.Hero?.HeroId == 1050;
+    private bool CanBranchAllyInitiateAttack(Player unit) => Room?.MapId == 82013 && unit?.Hero?.HeroId == 2027;
     private bool IsProtectedScientist(Player unit) =>
         Room.MapId == 82014 && unit.Hero.HeroId == 1033 && Layers(unit,10331101) > 0;
 
@@ -305,6 +339,179 @@ public sealed partial class GameRoom
             effects.Add(BuildCardChangeEffect(killer.Id,killer.Hero));
             await PushHeroAttrsLockedAsync(unit.Id,CauseOrigin.Types.source.Skill,104411,effects);
         }
+        if (Room.MapId == 82015)
+        {
+            var eggEffects = new List<HeroAttrEffect>();
+            TransferGardenEggsOnMonsterDefeatLocked(killer, unit, eggEffects);
+            if (eggEffects.Count > 0)
+                await PushHeroAttrsLockedAsync(unit.Id, CauseOrigin.Types.source.Mission, 320810, eggEffects);
+        }
+    }
+
+    private void PlaceGardenEggBuffOnNode(int node)
+    {
+        if (_board.GetNode(node) == null) return;
+        if (!Room.LandBuffs.TryGetValue(node, out var arr))
+            Room.LandBuffs[node] = arr = new BuffArray();
+        var egg = CreateBuff(260001, 0, 0, buff_source.Types.source.Summon, 2600);
+        egg.NodeId = node;
+        egg.BuffIndex = ++_landBuffIndexCounter;
+        egg.Chain.Add(egg.Source.Clone());
+        arr.Buffs[egg.UniqueId] = egg;
+    }
+
+    private Buff InsertGardenEggCarryBuff(Player holder, List<HeroAttrEffect> effects)
+    {
+        var carry = CreateBuff(260002, 0, 0, buff_source.Types.source.Summon, 2600);
+        holder.Hero.Buffs[carry.UniqueId] = carry;
+        effects.Add(new HeroAttrEffect
+        {
+            PlayerId = holder.Id,
+            Buff = new HeroBuffChangeS2C
+            {
+                PlayerId = holder.Id,
+                Buff = carry.Clone(),
+                Op = HeroBuffChangeS2C.Types.Oper.Insert
+            }
+        });
+        return carry;
+    }
+
+    private void AdjustGardenEggMissionLocked(int delta, long lastProgressPlayerId)
+    {
+        var mission = Room.MapMissions.FirstOrDefault(m => m.MissionId == 320810 && m.MissionState == MapMission.Types.State.Accept);
+        if (mission == null || mission.Targets.Count == 0 || delta == 0) return;
+        mission.Targets[0].TargetNum += delta;
+        if (lastProgressPlayerId > 0) mission.LastProgressPlayerId = lastProgressPlayerId;
+        // 保持 Accept 状态，等待轮末统一结案；此处仅通知剩余目标数变化。
+        _ = PushOnArrivalAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission.Clone() });
+    }
+
+    private void TransferGardenEggsOnMonsterDefeatLocked(Player killer, Player monster, List<HeroAttrEffect> effects)
+    {
+        if (Room?.MapId != 82015 || monster?.Hero == null) return;
+        var heldEggs = monster.Hero.Buffs.Values.Where(b => b.BuffId == 260002).ToList();
+        if (heldEggs.Count == 0) return;
+
+        bool killerIsLivingPlayer = killer?.Hero?.Hp > 0 && !IsMonsterActor(killer);
+        int node = monster.Hero.NodeId;
+        foreach (var egg in heldEggs)
+        {
+            monster.Hero.Buffs.Remove(egg.UniqueId);
+            effects.Add(new HeroAttrEffect
+            {
+                PlayerId = monster.Id,
+                Buff = new HeroBuffChangeS2C
+                {
+                    PlayerId = monster.Id,
+                    Buff = egg.Clone(),
+                    Op = HeroBuffChangeS2C.Types.Oper.Delete
+                }
+            });
+            if (killerIsLivingPlayer)
+            {
+                InsertGardenEggCarryBuff(killer, effects);
+                AdjustGardenEggMissionLocked(-1, killer.Id);
+            }
+            else
+            {
+                PlaceGardenEggBuffOnNode(node);
+            }
+        }
+        if (!killerIsLivingPlayer)
+            _ = BroadcastLandBuffNodeLockedAsync(node);
+    }
+
+    private async Task DropGardenEggsOnPlayerDeathAsync(Player victim)
+    {
+        if (Room?.MapId != 82015 || victim?.Hero == null) return;
+        var heldEggs = victim.Hero.Buffs.Values.Where(b => b.BuffId == 260002).ToList();
+        if (heldEggs.Count == 0) return;
+
+        int node = victim.Hero.NodeId;
+        var effects = new List<HeroAttrEffect>();
+        foreach (var egg in heldEggs)
+        {
+            victim.Hero.Buffs.Remove(egg.UniqueId);
+            effects.Add(new HeroAttrEffect
+            {
+                PlayerId = victim.Id,
+                Buff = new HeroBuffChangeS2C
+                {
+                    PlayerId = victim.Id,
+                    Buff = egg.Clone(),
+                    Op = HeroBuffChangeS2C.Types.Oper.Delete
+                }
+            });
+            PlaceGardenEggBuffOnNode(node);
+        }
+        await BroadcastLandBuffNodeLockedAsync(node);
+        await PushHeroAttrsLockedAsync(victim.Id, CauseOrigin.Types.source.Mission, 320810, effects);
+
+        var mission = Room.MapMissions.FirstOrDefault(m => m.MissionId == 320810 && m.MissionState == MapMission.Types.State.Accept);
+        if (mission != null && mission.Targets.Count > 0)
+        {
+            for (int i = 0; i < heldEggs.Count; i++)
+            {
+                mission.Targets[0].TargetNum += 1;
+                await PushOnArrivalAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission.Clone() });
+            }
+        }
+
+        // 若倒地玩家同格有存活怪物，立即由该怪物拾取落地的金蛋。
+        var sameTileMonster = Room.Monsters.FirstOrDefault(m => m.Hero?.Hp > 0 && m.Hero.NodeId == node);
+        if (sameTileMonster != null)
+            await CollectGardenEggAsync(sameTileMonster);
+    }
+
+    private int DropGardenEggsOnPlayerDeathLocked(Player victim, List<HeroAttrEffect> effects)
+    {
+        if (Room?.MapId != 82015 || victim?.Hero == null) return 0;
+        var heldEggs = victim.Hero.Buffs.Values.Where(b => b.BuffId == 260002).ToList();
+        if (heldEggs.Count == 0) return 0;
+
+        int node = victim.Hero.NodeId;
+        foreach (var egg in heldEggs)
+        {
+            victim.Hero.Buffs.Remove(egg.UniqueId);
+            effects.Add(new HeroAttrEffect
+            {
+                PlayerId = victim.Id,
+                Buff = new HeroBuffChangeS2C
+                {
+                    PlayerId = victim.Id,
+                    Buff = egg.Clone(),
+                    Op = HeroBuffChangeS2C.Types.Oper.Delete
+                }
+            });
+            PlaceGardenEggBuffOnNode(node);
+        }
+        _ = BroadcastLandBuffNodeLockedAsync(node);
+
+        var mission = Room.MapMissions.FirstOrDefault(m => m.MissionId == 320810 && m.MissionState == MapMission.Types.State.Accept);
+        if (mission != null && mission.Targets.Count > 0)
+        {
+            for (int i = 0; i < heldEggs.Count; i++)
+            {
+                mission.Targets[0].TargetNum += 1;
+                _ = PushOnArrivalAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission.Clone() });
+            }
+        }
+        _pendingGardenEggPickupNodes.Add(node);
+        return heldEggs.Count;
+    }
+
+    private async Task FlushGardenEggPickupsLockedAsync()
+    {
+        if (Room?.MapId != 82015 || _pendingGardenEggPickupNodes.Count == 0) return;
+        var nodes = _pendingGardenEggPickupNodes.ToArray();
+        _pendingGardenEggPickupNodes.Clear();
+        foreach (int node in nodes)
+        {
+            var sameTileMonster = Room.Monsters.FirstOrDefault(m => m.Hero?.Hp > 0 && m.Hero.NodeId == node);
+            if (sameTileMonster != null)
+                await CollectGardenEggAsync(sameTileMonster);
+        }
     }
 
     private async Task ReviveCreationAsync(Player scientist)
@@ -332,22 +539,30 @@ public sealed partial class GameRoom
     private bool ObjectiveDone(int id) => Room.MapMissions.Any(m => m.MissionId == id &&
         m.MissionState == MapMission.Types.State.Complete);
 
-    private async Task CollectGardenEggAsync(Player player)
+    private async Task CollectGardenEggAsync(Player actor)
     {
-        if (Room.CampId != 0 || player?.Hero?.Hp is not > 0 || IsMonsterActor(player)) return;
-        int node = player.Hero.NodeId;
+        if (Room?.MapId != 82015 || actor?.Hero?.Hp is not > 0) return;
+        int node = actor.Hero.NodeId;
         if (!Room.LandBuffs.TryGetValue(node, out var arr)) return;
-        var egg = arr.Buffs.Values.FirstOrDefault(b => b.BuffId == 260001);
-        var mission = Room.MapMissions.FirstOrDefault(m => m.MissionId == 320810 && m.MissionState == MapMission.Types.State.Accept);
-        if (egg == null || mission == null || mission.Targets.Count == 0) return;
-        arr.Buffs.Remove(egg.UniqueId);
+        var eggs = arr.Buffs.Values.Where(b => b.BuffId == 260001).ToList();
+        if (eggs.Count == 0) return;
+
+        foreach (var egg in eggs) arr.Buffs.Remove(egg.UniqueId);
         await BroadcastLandBuffNodeLockedAsync(node);
+
         var effects = new List<HeroAttrEffect>();
-        PutHeroStatus(player,260002,2600,Layers(player,260002)+1,0,effects,buff_source.Types.source.Summon);
-        await PushHeroAttrsLockedAsync(player.Id,CauseOrigin.Types.source.Mission,320810,effects);
-        mission.LastProgressPlayerId = player.Id;
-        if (--mission.Targets[0].TargetNum <= 0) mission.MissionState = MapMission.Types.State.Complete;
-        await PushOnArrivalAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission.Clone() });
+        foreach (var _ in eggs) InsertGardenEggCarryBuff(actor, effects);
+        await PushHeroAttrsLockedAsync(actor.Id, CauseOrigin.Types.source.Mission, 320810, effects);
+
+        if (IsMonsterActor(actor)) return;
+        var mission = Room.MapMissions.FirstOrDefault(m => m.MissionId == 320810 && m.MissionState == MapMission.Types.State.Accept);
+        if (mission == null || mission.Targets.Count == 0) return;
+        mission.LastProgressPlayerId = actor.Id;
+        foreach (var _ in eggs)
+        {
+            mission.Targets[0].TargetNum -= 1;
+            await PushOnArrivalAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission.Clone() });
+        }
     }
 
     private async Task ActivateBranchMissionAsync(int id)
@@ -465,7 +680,21 @@ public sealed partial class GameRoom
         int eventId = id switch { 2026 => 32052, 2027 => 32051, 1046 => 32081, 1047 => 32082, 1053 => 32088, _ => 0 };
         if (!Room.MapEventIds.Contains(eventId)) return;
         Room.CampId = id;
-        if (Room.MapId == 82013) _crabActivePath = null;
+        if (Room.MapId == 82013)
+        {
+            _crabActivePath = null;
+            int voteRelicId = id switch { 2026 => 50057, 2027 => 50056, _ => 0 };
+            if (voteRelicId > 0)
+            {
+                foreach (var member in Room.Players)
+                {
+                    if (member.Hero == null || HasRelic(member, voteRelicId)) continue;
+                    await _sink.SendPushAsync(CmdIds.SelectRelicS2C,
+                        new SelectRelicS2C { PlayerId = member.Id, RelicId = voteRelicId });
+                    await GrantAndApplyRelicLockedAsync(member, voteRelicId);
+                }
+            }
+        }
         var diff = _configs.GetMapDifficultyItem(Room.MapId, Room.MapDifficultyId, Room.Difficulty);
         foreach (int mid in diff.PveMissions)
         {
@@ -473,19 +702,7 @@ public sealed partial class GameRoom
             if (m.PveMissionTriggerType == PVEMissionTriggerType.VoteResult && m.Triggerparams.Contains(id))
                 await ActivateBranchMissionAsync(mid);
         }
-        if (Room.MapId == 82015)
-        {
-            foreach (var m in Room.MapMissions.Where(m => m.MissionId is 320800 or 320810 && m.MissionState == MapMission.Types.State.Accept))
-            {
-                m.MissionState = MapMission.Types.State.Remove;
-                await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C,new MapMissionNotifyS2C { Mission = m });
-            }
-            foreach (var pair in Room.LandBuffs.ToArray())
-            {
-                var egg = pair.Value.Buffs.Values.FirstOrDefault(b => b.BuffId == 260001);
-                if (egg != null && pair.Value.Buffs.Remove(egg.UniqueId)) await BroadcastLandBuffNodeLockedAsync(pair.Key);
-            }
-        }
+        // 82015 投票后保留未完成的 320800/320810 与地面金蛋，允许继续争夺与结算。
         await RunWaveEventLockedAsync(eventId);
     }
 
@@ -522,10 +739,19 @@ public sealed partial class GameRoom
             await _sink.SendPushAsync(CmdIds.S4ElectionResultS2C,new S4ElectionResultS2C());
             await SwitchAcademyMapIndexLockedAsync(_academyWinner == 1021 ? 1 : 2);
             foreach (int id in config[13].Values) await ActivateBranchMissionAsync(id);
+            int winnerVotes = Votes(_academyWinner);
             foreach (int id in config[12].Values)
             {
                 await RunWaveEventLockedAsync(id);
                 await ScheduleAcademyWavesLockedAsync(id);
+            }
+            if (Room.RoomTerms.Contains(60203))
+            {
+                var electBoss = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId is 1018 or 1019 && m.Hero.Hp > 0);
+                var electFx = new List<HeroAttrEffect>();
+                OnTerm60203ElectionEndedLocked(winnerVotes, electBoss, electFx);
+                if (electFx.Count > 0)
+                    await PushHeroAttrsLockedAsync(electFx[0].PlayerId, CauseOrigin.Types.source.RoomTerms, 60203, electFx);
             }
         }
         if (_deputySummoned || _academyWinner == 0) return;
@@ -618,14 +844,6 @@ public sealed partial class GameRoom
                 RegisterLateMonster(summon);
                 await PublishMonsterSpawnLockedAsync(summon);
             }
-        }
-        foreach (var spirit in Room.Monsters.Where(m => m.Hero?.HeroId == 1042 && m.Hero.Hp > 0))
-        {
-            var poison = new List<HeroAttrEffect>();
-            foreach (var p in Room.Players.Where(p => p.Hero?.Hp > 0 &&
-                _board.GetDistance(spirit.Hero.NodeId, p.Hero.NodeId) <= 3))
-                PutHeroStatus(p, 10081102, 104211, 1, 3, poison);
-            if (poison.Count > 0) await PushHeroAttrsLockedAsync(spirit.Id, CauseOrigin.Types.source.Skill, 104211, poison);
         }
     }
 
@@ -805,6 +1023,7 @@ public sealed partial class GameRoom
                 await PushHeroAttrsLockedAsync(spirit.Id, CauseOrigin.Types.source.MapEvent, eventId, new[] { hp });
                 var loss = new List<HeroAttrEffect>();
                 ReleaseSpiritLink(spirit, loss);
+                RestoreTermPenaltyForMonsterLocked(spirit, loss);
                 if (loss.Count > 0)
                     await PushHeroAttrsLockedAsync(boss.Id, CauseOrigin.Types.source.Skill,
                         spirit.Hero.HeroId == 1009 ? 100911 : 101011, loss);
@@ -823,6 +1042,11 @@ public sealed partial class GameRoom
         _waveStart[eventId] = Room.GameProgress;
         await _sink.SendPushAsync(CmdIds.MapEventS2C, new MapEventS2C { EventId = eventId });
         if (eventId is 32004 or 32009 or 32022 or 32068) _bossAwakened = true;
+        if (eventId == 32004)
+        {
+            var living = Room.Players.Where(p => p.Hero?.Hp > 0).ToList();
+            _pirateBossChaseTargetId = living.Count > 0 ? living[Random.Shared.Next(living.Count)].Id : 0;
+        }
         bool spiritEvent = Room.MapId == 82008 && eventId is 32025 or 32026 or 32070;
         if (spiritEvent) await ResolveSpiritEventLockedAsync(eventId);
         var desc = _configs.GetMapEventDesc(eventId) ?? "";
@@ -870,7 +1094,7 @@ public sealed partial class GameRoom
         if (eventId == 32065)
         {
             foreach (var p in Room.Players.Where(p => p.Hero?.Hp > 0))
-                PutHeroStatus(p, 10009, 103301, Layers(p, 10009) + 2, 99, effects);
+                ApplyModification(p, 2, 103301, effects);
         }
         if (eventId == 32046)
         {
@@ -881,6 +1105,29 @@ public sealed partial class GameRoom
             }
         }
         if (effects.Count != 0) await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Event, eventId, effects);
+        // SYS-85: 82012 非极限代理院长路线 32045 切图刷怪后补发空的 DelayProgressMapEventS2C
+        if (Room.MapId == 82012 && !AcademyElection && eventId == 32045)
+            await _sink.SendPushAsync(CmdIds.DelayProgressMapEventS2C, new DelayProgressMapEventS2C());
+        if (Room.MapId == 82015) await ScheduleDependentWavesLockedAsync(eventId);
+    }
+
+    private async Task ScheduleDependentWavesLockedAsync(int parentEventId)
+    {
+        if (!_waveStart.TryGetValue(parentEventId, out int start)) return;
+        var message = new DelayProgressMapEventS2C();
+        foreach (int id in Room.MapEventIds)
+        {
+            if (!_configs.MapEvent.InfoDict.TryGetValue(id, out var evt)) continue;
+            var trigger = evt.Triggerparams;
+            if (trigger.Count != 2 || trigger[0] != parentEventId) continue;
+            int step = start + trigger[1];
+            if (step > start && step < _pveProgressLimit)
+                message.DelayProgressMapEvent[id] = step;
+        }
+        if (message.DelayProgressMapEvent.Count == 0) return;
+        foreach (var pair in message.DelayProgressMapEvent)
+            Room.DelayProgressMapEvent[pair.Key] = pair.Value;
+        await _sink.SendPushAsync(CmdIds.DelayProgressMapEventS2C, message);
     }
 
     private async Task ApplyMissionProgressLockedAsync(int missionId)

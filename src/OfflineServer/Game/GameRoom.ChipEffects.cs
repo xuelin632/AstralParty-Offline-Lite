@@ -11,6 +11,7 @@ public sealed partial class GameRoom
     private readonly HashSet<long> _loopReady = new();
     private long? _loopSelection;
     private readonly Dictionary<long, (int Attack, int Defense)> _roundChipStats = new();
+    private readonly HashSet<long> _normalLinkReleasePlayers = new();
 
     private async Task SyncChipListAsync(Player p)
     {
@@ -23,7 +24,7 @@ public sealed partial class GameRoom
     {
         var h = p.Hero;
         if (h.Hp > 0 || !HasRelic(p, 50074)) return;
-        h.SelectRelics.Remove(50074);
+        h.SelectRelics[50074] = false;
         h.SelectRelics[50080] = true;
         h.ReviveRoundNum = 0;
         _timeWatchFreezeMonstersThisRound = true;
@@ -144,8 +145,13 @@ public sealed partial class GameRoom
         }
         OnChipDamaged(victim, effects);
         // 温焰 10490101 配置为 IsDeathClear=true，倒地清除且不增加灰烬之羽净化进度
+        // 50037 诅咒之剑持有者永久受青之诅咒(10091202)纠缠，倒地不移除
         foreach (int id in new[] { 10081102, 10091202, 10470101, 10490101 })
+        {
+            if (id == 10091202 && HasRelic(victim, 50037)) continue;
             RemoveBuffByIdLocked(victim, id, effects);
+        }
+        OnTridentDeathCleanupLocked(victim, effects);
         if (!HasRelic(victim, 50063)) return;
         ChipProgress(victim, 50063, effects);
         AdjustHeroStats(victim, 1, 1, effects);
@@ -155,6 +161,19 @@ public sealed partial class GameRoom
             PlayerId = victim.Id, MaxHp = victim.Hero.MaxHp, OriHp = victim.Hero.Hp,
             CurrHp = victim.Hero.Hp, RealHp = victim.Hero.Hp
         } });
+    }
+
+    /// <summary>
+    /// 50055 三叉戟：玩家倒地时清除 10250101（IsDeathClear=true）并回退临时 +1 攻击/+1 防御。
+    /// 已在 OnChipDeath 的玩家倒地分支自动调用。
+    /// </summary>
+    private void OnTridentDeathCleanupLocked(Player victim, List<HeroAttrEffect> effects)
+    {
+        if (victim?.Hero == null || IsMonsterActor(victim)) return;
+        if (RemoveBuffByIdLocked(victim, 10250101, effects))
+        {
+            AdjustHeroStats(victim, -1, -1, effects);
+        }
     }
 
     private bool DealChipHit(Player p, Player monster, int damage, List<HeroAttrEffect> effects, List<Player> kills)
@@ -177,7 +196,17 @@ public sealed partial class GameRoom
         if (others.Length == 0) return;
         var cleared = new List<Player>();
         foreach (var p in others.Prepend(mover))
-            if (RemoveBuffByIdLocked(p, 10470101, effects)) cleared.Add(p);
+        {
+            _normalLinkReleasePlayers.Add(p.Id);
+            try
+            {
+                if (RemoveBuffByIdLocked(p, 10470101, effects)) cleared.Add(p);
+            }
+            finally
+            {
+                _normalLinkReleasePlayers.Remove(p.Id);
+            }
+        }
         foreach (var p in cleared) HealWithOverflowLocked(p, 2, effects);
     }
 
@@ -222,7 +251,7 @@ public sealed partial class GameRoom
 
     private void OnChipStatusRemoved(Player p, int id, List<HeroAttrEffect> effects)
     {
-        if (id == 10470101 && HasRelic(p, 50068))
+        if (id == 10470101 && HasRelic(p, 50068) && _normalLinkReleasePlayers.Remove(p.Id))
         {
             AdjustHeroStats(p, 1, 1, effects);
             ChipProgress(p, 50068, effects);
@@ -230,44 +259,86 @@ public sealed partial class GameRoom
         if (id == 5007102) AdjustHeroStats(p, -2, 0, effects);
     }
 
-    // 红包的随机组合按本地配置的奖励参数近似，未确认各档在官服的权重。
+    /// <summary>
+    /// 5007102 新春祝福（攻+2、速+2，CurrentAction, KeepRound=1）：在持有者行动结束时清除并同步移速。
+    /// 已在 OnRelicTurnEndLocked 中自动调用。
+    /// </summary>
+    private void ExpireFestivalBlessingOnActionEndLocked(Player player, List<HeroAttrEffect> effects)
+    {
+        if (player?.Hero == null || IsMonsterActor(player)) return;
+        if (RemoveBuffByIdLocked(player, 5007102, effects))
+        {
+            AppendAddMoveSyncEffectLocked(player, effects);
+        }
+    }
+
+    // 50071 节日红包：按 Relic.json Params 配置权重与数值抽取 1~3 种不重复新春祝福
+    // Params: [21009,1, 21009,3, 1,3, 1000,1000,1000, 3000,3000,3000,3000,3000,20, 6, 5007102,2,2, 3, 2, 2, 21023,1]
     private void GrantFestivalBlessings(List<HeroAttrEffect> effects)
     {
+        int[] countWeights = { 1000, 1000, 1000 };
+        int[] blessingIds = { 0, 1, 2, 3, 4, 5 };
+        int[] blessingWeights = { 3000, 3000, 3000, 3000, 3000, 20 };
+
+        static int PickWeightedIndex(IReadOnlyList<int> weights)
+        {
+            int total = 0;
+            for (int i = 0; i < weights.Count; i++) total += weights[i];
+            int roll = Random.Shared.Next(total);
+            int acc = 0;
+            for (int i = 0; i < weights.Count; i++)
+            {
+                acc += weights[i];
+                if (roll < acc) return i;
+            }
+            return weights.Count - 1;
+        }
+
         foreach (var p in Room.Players.Where(p => p.Hero?.Hp > 0))
         {
             var h = p.Hero;
-            var choices = new[] { 0, 1, 2, 3, 4, 5 };
-            Random.Shared.Shuffle(choices);
-            int count = Random.Shared.Next(1, 4);
-            foreach (int choice in choices.Take(count))
+            int count = PickWeightedIndex(countWeights) + 1;
+            var remainingIds = new List<int>(blessingIds);
+            var remainingWeights = new List<int>(blessingWeights);
+
+            for (int n = 0; n < count && remainingIds.Count > 0; n++)
             {
+                int idx = PickWeightedIndex(remainingWeights);
+                int choice = remainingIds[idx];
+                remainingIds.RemoveAt(idx);
+                remainingWeights.RemoveAt(idx);
+
                 switch (choice)
                 {
-                    case 0:
+                    case 0: // +6 星币
                         int old = h.Gold;
                         h.Gold += 6;
-                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C
-                            { PlayerId = p.Id, OriGold = old, ChangeGold = 6, CurrGold = h.Gold } });
+                        effects.Add(new HeroAttrEffect
+                        {
+                            PlayerId = p.Id,
+                            Gold = new HeroGoldChangeS2C { PlayerId = p.Id, OriGold = old, ChangeGold = 6, CurrGold = h.Gold }
+                        });
                         break;
-                    case 1:
-                        HealWithOverflowLocked(p, 2, effects);
-                        break;
-                    case 2:
+                    case 1: // 5007102（攻+2、速+2，CurrentAction, KeepRound=1）
                         if (Layers(p, 5007102) == 0) AdjustHeroStats(p, 2, 0, effects);
                         PutHeroStatus(p, 5007102, 50071, 1, 1, effects, buff_source.Types.source.Relic);
+                        AppendAddMoveSyncEffectLocked(p, effects);
                         break;
-                    case 3:
+                    case 2: // +3 层治愈
+                        AddCureStacksLocked(p, 3, effects);
+                        break;
+                    case 3: // +2 层薪资
                         AddSalaryStacksLocked(p, 2, effects);
                         break;
-                    case 4:
-                        ReduceHeroSkillCdLocked(p, 2, effects);
+                    case 4: // 摸 2 张随机牌（允许超手牌上限）
+                        DrawCardsAllowOverflowLocked(p, 2);
+                        NormalizeHeroCards(h);
+                        effects.Add(BuildCardChangeEffect(p.Id, h));
                         break;
-                    case 5:
-                        if (h.Cards.Count < DealLimit(Room.MapType))
-                        {
-                            h.Cards.Add(CreateCardInfo(Random.Shared.Next(1000) == 0 ? 21023 : 21009));
-                            effects.Add(BuildCardChangeEffect(p.Id, h));
-                        }
+                    case 5: // 获得 1 张 21023（允许超手牌上限）
+                        h.Cards.Add(CreateCardInfo(21023));
+                        NormalizeHeroCards(h);
+                        effects.Add(BuildCardChangeEffect(p.Id, h));
                         break;
                 }
             }

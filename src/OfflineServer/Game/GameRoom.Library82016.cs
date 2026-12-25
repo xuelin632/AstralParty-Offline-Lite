@@ -1249,12 +1249,58 @@ public sealed partial class GameRoom
         var remaining = new List<int>(Lib82016EvolvedRelicIds);
         var assignments = new Dictionary<long, int>();
 
-        if (humanPlayerId != 0 && remaining.Remove(humanRelicId))
+        // SYS-93: 检测多人争抢同一进化筹码（含联机多人或与 Bot 预选冲突），触发 RelicContendPkS2C(1124) 掷骰定胜负
+        var contendersByRelic = new Dictionary<int, List<long>>();
+        foreach (var p in Room.Players.Where(x => x.Hero != null))
+        {
+            int want = p.Id == humanPlayerId
+                ? humanRelicId
+                : (_libContendSelections.TryGetValue(p.Id, out int pref) ? pref : 0);
+            if (want > 0 && remaining.Contains(want))
+            {
+                if (!contendersByRelic.TryGetValue(want, out var list))
+                {
+                    list = new List<long>();
+                    contendersByRelic[want] = list;
+                }
+                list.Add(p.Id);
+            }
+        }
+
+        int pkRound = 0;
+        foreach (var kv in contendersByRelic.Where(x => x.Value.Count > 1))
+        {
+            int relicId = kv.Key;
+            var group = kv.Value;
+            pkRound++;
+            var pkMsg = new RelicContendPkS2C { RelicId = relicId, Round = pkRound };
+            long bestId = group[0];
+            int bestRoll = -1;
+            foreach (long cid in group)
+            {
+                // 单人测试下保持人类玩家对冲突筹码的正常赢面或掷骰：掷 1-6 点，并列时先选者/人类优胜
+                int roll = cid == humanPlayerId && Room.Players.Count(x => !x.IsBot) <= 1 ? 6 : Random.Shared.Next(1, 7);
+                pkMsg.DicePoint[cid] = roll;
+                if (roll > bestRoll)
+                {
+                    bestRoll = roll;
+                    bestId = cid;
+                }
+            }
+            pkMsg.Winner = bestId;
+            await _sink.SendPushAsync(CmdIds.RelicContendPkS2C, pkMsg);
+            if (remaining.Remove(relicId))
+            {
+                assignments[bestId] = relicId;
+            }
+        }
+
+        if (humanPlayerId != 0 && !assignments.ContainsKey(humanPlayerId) && remaining.Remove(humanRelicId))
         {
             assignments[humanPlayerId] = humanRelicId;
         }
 
-        // 其余 Bot 优先保留其预选且未冲突的项，否则按顺序分配剩余的进化筹码
+        // 其余未分配玩家优先保留未冲突预选，否则按顺序分配剩余的进化筹码
         int idx = 0;
         foreach (var p in Room.Players.Where(x => x.Hero != null && !assignments.ContainsKey(x.Id)).OrderBy(x => x.IsBot))
         {
@@ -1777,7 +1823,7 @@ public sealed partial class GameRoom
     /// </summary>
     private void OnLibrary82016ActorDamagedLocked(Player victim, int realDmg, List<HeroAttrEffect> effects)
     {
-        if (!IsLibrary82016Room || victim?.Hero == null || realDmg <= 0 || victim.Hero.Hp <= 0) return;
+        if (!IsLibrary82016Room || victim?.Hero == null || effects == null || realDmg <= 0 || victim.Hero.Hp <= 0) return;
         if (!IsMonsterActor(victim) || victim.Hero.HeroId != Lib82016MonsterGuard) return;
 
         if (victim.Hero.Buffs.Values.Any(b => b.BuffId == Lib82016BuffGuardUnrestricted)) return;
@@ -1974,21 +2020,20 @@ public sealed partial class GameRoom
 
             case Lib82016MonsterBandit:
             {
-                // 107011【盗亦有道】：返还累计偷取的星币给击杀者，若未偷过(0)或 >= 12 额外奖励 6 星币
+                // 107011【盗亦有道】：赃款已计入 bandit.Hero.Gold 并由通用击杀掉落返还一遍，此处仅额外发放赏金（0 或 >=12 时 +6）
                 int stolen = _libBanditStolenGold.GetValueOrDefault(monster.Id, 0);
                 int bonus = (stolen == 0 || stolen >= 12) ? 6 : 0;
-                int totalReturn = stolen + bonus;
-                if (killerIsPlayer && totalReturn > 0)
+                if (killerIsPlayer && bonus > 0)
                 {
                     int kOri = killer.Hero.Gold;
-                    killer.Hero.Gold += totalReturn;
+                    killer.Hero.Gold += bonus;
                     postEffects.Add(new HeroAttrEffect
                     {
                         PlayerId = killer.Id,
-                        Gold = new HeroGoldChangeS2C { PlayerId = killer.Id, ChangeGold = totalReturn, OriGold = kOri, CurrGold = killer.Hero.Gold }
+                        Gold = new HeroGoldChangeS2C { PlayerId = killer.Id, ChangeGold = bonus, OriGold = kOri, CurrGold = killer.Hero.Gold }
                     });
                     await PushHeroAttrsLockedAsync(monster.Id, CauseOrigin.Types.source.Skill, Lib82016SkillBanditPassive, postEffects);
-                    Console.WriteLine($"[Lib82016/107011] 大盗倒地，返还赃款 {stolen} + 赏金 {bonus} = {totalReturn} 星币给 {killer.Nick}");
+                    Console.WriteLine($"[Lib82016/107011] 大盗倒地，额外发放赏金 {bonus} 星币（赃款 {stolen} 已随击杀掉落返还）给 {killer.Nick}");
                 }
                 return true;
             }

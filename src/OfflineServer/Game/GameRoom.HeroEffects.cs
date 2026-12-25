@@ -18,6 +18,7 @@ public sealed partial class GameRoom
     private readonly HashSet<long> _fanWeakened = new();
     private readonly Dictionary<long, ChargePlan> _charges = new();
     private readonly Dictionary<(long Actor, int Buff), (int Due, int Atk, int Def)> _roundStats = new();
+    private readonly Dictionary<long, int> _biteTempAtk = new();
 
     private void ResetHeroEffectsLocked()
     {
@@ -31,6 +32,8 @@ public sealed partial class GameRoom
         _fanWeakened.Clear();
         _charges.Clear();
         _roundStats.Clear();
+        _biteTempAtk.Clear();
+        ResetPendingBonniePvpInvestigationsLocked();
     }
 
     private static int Layers(Player p, int id) =>
@@ -47,6 +50,7 @@ public sealed partial class GameRoom
         }
         b.Progress = stacks;
         if (id == 10009) SyncModification(p, stacks, effects, !insert && stacks < p.Hero.ModityNum);
+        if (id == 1131201) b.CanRangeDamage = IsPveRoom && HasHeroBreak(p, 11301) && stacks >= 5;
         b.KeepRound = rounds;
         effects.Add(new HeroAttrEffect
         {
@@ -128,8 +132,14 @@ public sealed partial class GameRoom
             if (change?.Hp is not { OriHp: > 0 } hp) continue;
             bool atCap = hp.ChangeHp > 0 && hp.RealChangeHp == 0 && hp.OriHp == hp.MaxHp && hp.CurrHp == hp.MaxHp;
             if (hp.RealChangeHp <= 0 && !atCap) continue;
-            var p = GetPlayer(change.PlayerId);
+            var p = GetActor(change.PlayerId);
             if (p?.Hero == null) continue;
+            if (IsMonsterActor(p))
+            {
+                if (IsPveRoom && p.Hero.Hp > 0 && Room.MapId == 82015 && HasStatus(p, 10460101) && LivingMonsters(1046).Any())
+                    PutHeroStatus(p, 10460101, 104601, Layers(p, 10460101) + 1, 0, changes);
+                continue;
+            }
             if (changes.Take(i).Any(e => e.PlayerId == p.Id && e.Lv != null)) continue;
             int overflow = Math.Max(0, hp.OriHp + Math.Max(hp.ChangeHp, hp.RealChangeHp) - hp.MaxHp);
             if (overflow > 0 && change.Hp.MaxHp > 0)
@@ -144,7 +154,7 @@ public sealed partial class GameRoom
             }
             if (IsPveRoom && p.Hero.Hp > 0)
             {
-                if (Room.MapId == 82015 && Layers(p, 10460101) > 0 && LivingMonsters(1046).Any())
+                if (Room.MapId == 82015 && HasStatus(p, 10460101) && LivingMonsters(1046).Any())
                     PutHeroStatus(p, 10460101, 104601, Layers(p, 10460101) + 1, 0, changes);
                 if (SpendWarmth(p, 1, changes)) GiveRoundStats(p, 1, 0, changes);
             }
@@ -248,6 +258,20 @@ public sealed partial class GameRoom
     }
 
 
+    // 潘大猛(110) PVE 被动 11012：使用蛋糕/汉堡后仅回复 5 格内所有其他存活友方 2 点生命（不包含潘大猛本人）。
+    private void ApplyPandaFoodAllyHealLocked(Player caster, List<HeroAttrEffect> effects)
+    {
+        if (!IsPveRoom || caster?.Hero == null || IsMonsterActor(caster) || caster.Hero.HeroId != 110)
+            return;
+        var hero = caster.Hero;
+        foreach (var ally in Room.Players.Where(p => p.Id != caster.Id && p.Hero != null && p.Hero.Hp > 0 && p.Hero.TeamId == hero.TeamId && _board.GetDistance(hero.NodeId, p.Hero.NodeId) <= 5))
+        {
+            HealWithOverflowLocked(ally, 2, effects);
+            if (effects.Count > 0 && effects[^1].PlayerId == ally.Id && effects[^1].Hp != null)
+                effects[^1].Hp.DamageType = 1;
+        }
+    }
+
     private void GivePandaCounter(Player p, int food, List<HeroAttrEffect> effects)
     {
         if (!IsPveRoom || p?.Hero?.HeroId != 110 || !HasHeroBreak(p, 11001))
@@ -264,20 +288,26 @@ public sealed partial class GameRoom
                 ChangeNum = 1
             }
         });
-        if (food != 20014)
+        if (food != 20014 || p.Hero.Hp <= 0)
             return;
         var h = p.Hero;
+        int oriHp = h.Hp;
         h.MaxHp += 2;
+        h.Hp = Math.Min(h.MaxHp, h.Hp + 2);
+        int delta = h.Hp - oriHp;
         effects.Add(new HeroAttrEffect
         {
             PlayerId = p.Id,
             Hp = new HeroHpChangeS2C
             {
                 PlayerId = p.Id,
-                OriHp = h.Hp,
+                ChangeHp = delta,
+                OriHp = oriHp,
                 CurrHp = h.Hp,
+                RealChangeHp = delta,
                 MaxHp = h.MaxHp,
-                RealHp = h.Hp
+                RealHp = h.Hp,
+                DamageType = 0
             }
         });
     }
@@ -399,6 +429,39 @@ public sealed partial class GameRoom
         return stacks;
     }
 
+    // 126 战斗中触发觉醒（7->8）时返回本次新增的永久攻击力（+4，其余情况为 0），供战斗快照同步 InitAtk 避免双计。
+    private (int Stacks, int AwakenedAtkDelta) AwakenDragonWithBattleSyncLocked(Player p, int amount, BattleRole role, List<HeroAttrEffect> effects)
+    {
+        bool wasDragon = HasStatus(p, 1261204);
+        int stacks = AwakenDragonLocked(p, amount, effects);
+        int atkDelta = !wasDragon && HasStatus(p, 1261204) ? 4 : 0;
+        if (atkDelta > 0 && role != null)
+        {
+            role.InitAtk += atkDelta;
+            role.Atk += atkDelta;
+            role.MinAtk += atkDelta;
+            role.MaxAtk += atkDelta;
+        }
+        return (stacks, atkDelta);
+    }
+
+    // 126 撕咬(10012) 临时增攻写入面板攻击并挂 1261202（CurrentAction, K=1），战后/倒地精确撤销。
+    private void ApplyBiteAttackBuffLocked(Player p, int bonus, List<HeroAttrEffect> effects)
+    {
+        if (p?.Hero == null || bonus <= 0) return;
+        PutHeroStatus(p, 1261202, 10012, 0, 1, effects, buff_source.Types.source.Card);
+        AdjustHeroStats(p, bonus, 0, effects);
+        _biteTempAtk[p.Id] = _biteTempAtk.GetValueOrDefault(p.Id) + bonus;
+    }
+
+    private void RevertBiteAttackBuffLocked(Player p, List<HeroAttrEffect> effects)
+    {
+        if (p?.Hero == null) return;
+        if (_biteTempAtk.Remove(p.Id, out int delta) && delta != 0)
+            AdjustHeroStats(p, -delta, 0, effects);
+        while (RemoveBuffByIdLocked(p, 1261202, effects)) { }
+    }
+
     // 记录发牌前其他角色的手牌快照，用于按实际新增手牌张数推进被动计数。
     private Dictionary<long, HashSet<int>> RememberHands(Player p)
     {
@@ -511,6 +574,7 @@ public sealed partial class GameRoom
         if (Room.LandBuffs.TryGetValue(node, out var arr))
             arr.Buffs.Remove(item.BuffUid);
         await BroadcastLandBuffNodeLockedAsync(node);
+        bool stopMove = true;
         if (IsPveRoom && mover.Hero.HeroId == 128)
         {
             if (item.SummonId == 2100 && mover.Hero.Cards.Count < DealLimit(Room.MapType))
@@ -523,7 +587,7 @@ public sealed partial class GameRoom
             {
                 if (item.SummonId == 2101)
                     plan.Powered = true;
-                return false;
+                stopMove = false;
             }
         }
         if (item.SummonId == 2101 && _nextBlockMove.Add(mover.Id))
@@ -533,7 +597,7 @@ public sealed partial class GameRoom
             AppendAddMoveSyncEffectLocked(mover, fx);
             await PushHeroAttrsLockedAsync(mover.Id, CauseOrigin.Types.source.LandBuff, 2101, fx);
         }
-        return true;
+        return stopMove;
     }
 
     private async Task<Player> FinishChargeLockedAsync(Player mover, ChargePlan plan)

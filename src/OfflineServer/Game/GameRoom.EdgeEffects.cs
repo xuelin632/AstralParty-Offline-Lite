@@ -133,7 +133,7 @@ public sealed partial class GameRoom
                 if (count < 7) PutHeroStatus(p, 3051201, 30512, count, 0, effects);
                 else
                 {
-                    RemoveBuffByIdLocked(p, 3051201, effects);
+                    PutHeroStatus(p, 3051201, 30512, 0, 0, effects);
                     PutHeroStatus(p, 3051202, 30512, 1, 0, effects);
                     complete = true;
                 }
@@ -182,7 +182,7 @@ public sealed partial class GameRoom
         if (!IsPveRoom)
         {
             if (ChecksPvpCardRange(req.CardId)) return ValidPvpRangedCardTarget(p, req);
-            return true;
+            return ValidatePvpSpecialCardTargetLocked(p, req);
         }
         if (ChecksCardRange(req.CardId)) return ValidRangedCardTarget(p, req);
         if (req.CardId is 21008 or 21020 or 21034) return ValidCoopTransport(p, req);

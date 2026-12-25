@@ -72,6 +72,11 @@ public sealed partial class GameRoom
 
     private List<Player> MonsterTargets(Player monster)
     {
+        if (CanBranchAllyInitiateAttack(monster))
+        {
+            return Room.Monsters.Where(m => m.Hero?.Hp > 0 && m.Id != monster.Id &&
+                !IsBranchAlly(m) && !SkipBranchEncounter(m) && !m.Hero.NotSelect).ToList();
+        }
         var alive = Room.Players.Where(p => p.Hero?.Hp > 0 && !IsAlanaIronMaidenActiveLocked(p)
             && !p.Hero.Buffs.Values.Any(b => b.BuffId == 1270202)).ToList();
         FilterTauntedTargetsLocked(monster, alive);
@@ -112,6 +117,14 @@ public sealed partial class GameRoom
         int arrow = exits.Contains(red) ? red : exits.Contains(blue) ? blue : -1;
         if (starting && back >= 0 && arrow >= 0 && !forced) return arrow;
 
+        // 32004 恐怖追击：优先追击绑定的随机目标（仍受嘲讽覆盖）。
+        if (!forced && Room.MapId == 82007 && h.HeroId == 1004 && _pirateBossChaseTargetId != 0 &&
+            targets.FirstOrDefault(p => p.Id == _pirateBossChaseTargetId && p.Hero?.Hp > 0) is { } chaseTarget &&
+            chaseTarget.Hero.NodeId != here)
+        {
+            return _board.PickStepToward(here, back, chaseTarget.Hero.NodeId);
+        }
+
         // On the way through a fork, ignore targets whose shortest approach requires a U-turn.
         // Without a verified arrow, retain nearest-exit routing for unknown scene variants.
         int preferred = arrow >= 0 ? arrow : exits[0];
@@ -143,6 +156,7 @@ public sealed partial class GameRoom
         h.NodeId = next;
         path.Add(next);
         await EnterAbyssAsync(monster);
+        if (Room.MapId == 82015) await CollectGardenEggAsync(monster);
         h.FrontNodeIds.Clear();
         h.FrontNodeIds.AddRange(_board.GetForwardCandidates(next, h.BackNodeId));
         return true;

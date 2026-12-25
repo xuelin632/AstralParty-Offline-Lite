@@ -274,6 +274,8 @@ internal static partial class Program
                 room.Monsters.Add(poison);
                 p.Hero.NodeId = 1;
                 await Call(g, "FestivalRoundStartLockedAsync");
+                Require(Buff(p, 10081102) == 0, "Poison aura should wait for 1042 own turn start");
+                await Call(g, "StartMapMonsterAsync", poison);
                 Require(Buff(p, 10081102) == 1, "Poison aura");
                 var fx = new List<HeroAttrEffect>();
                 Invoke(g,"PutHeroStatus",war,10410101,104101,4,0,fx,buff_source.Types.source.Skill);
@@ -781,7 +783,7 @@ internal static partial class Program
                         p.Hero.NodeId=tile;
                         await Call(g,"CollectGardenEggAsync",p);
                     }
-                    await Call(g,"OfferBranchVoteAsync");
+                    await Call(g,"OfferRoundMissionRewardsLockedAsync");
                     Positions((1053,23),(1046,28),(1043,31),(1043,32));
                     await Advance(7);
                     Require(Count(1053)==1 && Count(1047)==3 && Count(1046)==2,"Phoenix reinforcement");
@@ -792,6 +794,7 @@ internal static partial class Program
                     var peacock=room.Monsters.Single(m=>m.Hero.HeroId==1046);
                     peacock.Hero.Hp=0;
                     await Call(g,"OnMonsterKilledInPveLockedAsync",p,peacock);
+                    await Call(g,"OfferRoundMissionRewardsLockedAsync");
                     Positions((1049,0),(1045,3));
                     await Advance(3);
                     Positions((1046,10),(1045,9));
@@ -816,6 +819,7 @@ internal static partial class Program
                     m.Hero.Hp=0;
                     await Call(g,"OnMonsterKilledInPveLockedAsync",p,m);
                 }
+                await Call(g,"OfferRoundMissionRewardsLockedAsync");
                 Positions((1048,0),(1045,3));
                 await Advance(3);
                 Positions((1047,13),(1047,14),(1045,28));

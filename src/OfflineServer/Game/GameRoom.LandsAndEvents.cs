@@ -20,20 +20,30 @@ public sealed partial class GameRoom
 {
     private readonly Dictionary<long, int> _hospitalSkipTurns = new();
     private readonly Dictionary<long, int> _destinyNextDmgMod = new(); // 40003(-2) / 40004(+2)
-    private int _lotteryPoolGold = 15;
+    private int _lotteryPoolGold = 10;
     private int _lotteryTotalTickets;
+    private readonly Dictionary<int, List<(long BuffUid, int Amount)>> _groundCoinsByNode = new();
     private Gamble _activeGamble;
     private long _activeGambleTriggerPlayerId;
     private readonly Dictionary<long, (int Cmd, long Sn)> _gamblePrompts = new();
     private int _pendingVendorPrice = 5;
     private long _pendingReviveTeammateId;
 
+    private int GetLotteryBaseGold() => _configs.GetGlobalInt("GAME_LAND_LOTTERY_GOLD_BASE", 10);
+    private int GetLotteryAddGold() => _configs.GetGlobalInt("GAME_LAND_LOTTERY_GOLD_ADD", 10);
+    private int GetLotteryMaxPickNum()
+    {
+        var lp = _configs.GetLandParams(LandType.Lottery);
+        return lp.Count > 0 && lp[0] > 0 ? lp[0] : 1;
+    }
+
     private void ResetLandsAndEventsStateLocked()
     {
         _hospitalSkipTurns.Clear();
         _destinyNextDmgMod.Clear();
-        _lotteryPoolGold = 15;
+        _lotteryPoolGold = GetLotteryBaseGold();
         _lotteryTotalTickets = 0;
+        _groundCoinsByNode.Clear();
         _activeGamble = null;
         _activeGambleTriggerPlayerId = 0;
         _gamblePrompts.Clear();
@@ -261,7 +271,8 @@ public sealed partial class GameRoom
             if (p?.Hero != null)
             {
                 var lp = _configs.GetLandParams(LandType.Hospital);
-                int healVal = lp.Count > 0 ? lp[0] : 3;
+                // 官方 Land.json Hospital.Params=[3,2]：住院回复 2 点生命（lp[1]），健康补助 2 星币（lp[1]）
+                int healVal = lp.Count > 1 ? lp[1] : 2;
                 int goldVal = lp.Count > 1 ? lp[1] : 2;
                 var effects = new List<HeroAttrEffect>();
 
@@ -330,7 +341,10 @@ public sealed partial class GameRoom
                 return;
             }
             var target = req.SelectPlayerId > 0 ? GetPlayer(req.SelectPlayerId) : null;
-            if (target?.Hero == null || target.Hero.Hp <= 0 || target.Id == playerId)
+            if (target?.Hero == null || target.Hero.Hp <= 0 || target.Id == playerId
+                || target.Hero.TeamId == player.Hero.TeamId
+                || _hospitalSkipTurns.GetValueOrDefault(target.Id) > 0
+                || (_board.GetNode(target.Hero.NodeId)?.LandType ?? 0) == (int)LandType.Hospital)
             {
                 var exitResp = new PursuitS2C
                 {
@@ -506,7 +520,7 @@ public sealed partial class GameRoom
     private async Task TriggerBatteryLandLockedAsync(Player player, MapNodeData node)
     {
         var targets = Room.Players
-            .Where(p => p.Id != player.Id && p.Hero != null && p.Hero.Hp > 0)
+            .Where(p => p.Id != player.Id && p.Hero != null && p.Hero.Hp > 0 && p.Hero.TeamId != player.Hero.TeamId)
             .ToList();
 
         if (targets.Count == 0)
@@ -552,13 +566,23 @@ public sealed partial class GameRoom
 
     private async Task ExecuteBatteryStrikeLockedAsync(Player caster, int nodeId, IEnumerable<long> targetIds, long upSn, bool exit)
     {
-        var idList = targetIds?.Distinct().ToList() ?? new List<long>();
-        var s2c = new LandChoiceTargetS2C { PlayerId = caster.Id, Exit = exit };
+        // 炮台仅允许指定 1 名存活敌方目标（禁止攻击自己或队友）
+        var idList = (targetIds ?? Enumerable.Empty<long>())
+            .Distinct()
+            .Where(tid =>
+            {
+                var t = GetActor(tid);
+                return t?.Hero != null && t.Hero.Hp > 0 && t.Id != caster.Id && t.Hero.TeamId != caster.Hero.TeamId;
+            })
+            .Take(1)
+            .ToList();
+        bool effectiveExit = exit || idList.Count == 0;
+        var s2c = new LandChoiceTargetS2C { PlayerId = caster.Id, Exit = effectiveExit };
         s2c.TargetIds.AddRange(idList);
         if (upSn != 0) await _sink.SendAckAsync(CmdIds.LandChoiceTargetS2C, upSn, s2c);
         else await _sink.SendPushAsync(CmdIds.LandChoiceTargetS2C, s2c);
 
-        if (!exit && idList.Count > 0)
+        if (!effectiveExit && idList.Count > 0)
         {
             var lp = _configs.GetLandParams(LandType.Battery);
             int dmg = lp.Count > 0 ? Math.Max(1, Math.Abs(lp[0])) : 2;
@@ -691,9 +715,11 @@ public sealed partial class GameRoom
                     {
                         int ori = h.Hp;
                         h.Hp = Math.Max(0, ori - dmg);
+                        int realDmg = ori - h.Hp;
                         effects.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C { PlayerId = p.Id, ChangeHp = IsPveRoom ? -dmg : h.Hp - ori, OriHp = ori, CurrHp = h.Hp, RealChangeHp = h.Hp - ori, RealHp = h.Hp, MaxHp = h.MaxHp } });
                         if (h.Hp == 0) HandleHeroKilledLocked(null, p, effects);
                         else if (h.Hp < ori) TryTriggerDamagedPassiveLocked(p, effects);
+                        if (realDmg > 0) PropagateSoulLinkDamageLocked(p, realDmg, effects, null, 0);
                     }
                     break;
                 }
@@ -707,12 +733,15 @@ public sealed partial class GameRoom
                     RemoveBuffByIdLocked(p, 4000301, effects);
                     PutHeroStatus(p, 4000401, 40004, 1, 0, effects, buff_source.Types.source.Destiny);
                     break;
-                case 40005: // 星币翻倍
+                case 40005: // 星币翻倍（0 币不增发）
                 {
-                    int gain = Math.Max(1, h.Gold);
-                    int ori = h.Gold;
-                    h.Gold += gain;
-                    effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = gain, OriGold = ori, CurrGold = h.Gold } });
+                    int gain = h.Gold;
+                    if (gain > 0)
+                    {
+                        int ori = h.Gold;
+                        h.Gold += gain;
+                        effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = gain, OriGold = ori, CurrGold = h.Gold } });
+                    }
                     break;
                 }
                 case 40006: // 损失一半星币
@@ -750,7 +779,7 @@ public sealed partial class GameRoom
                     effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = 5, OriGold = ori, CurrGold = h.Gold } });
                     break;
                 }
-                case 40012: // 损失 5 星币
+                case 40012: // 损失 5 星币并在当前格掉落地面星币实体(2200)
                 {
                     int loss = Math.Min(5, h.Gold);
                     if (loss > 0)
@@ -758,6 +787,7 @@ public sealed partial class GameRoom
                         int ori = h.Gold;
                         h.Gold -= loss;
                         effects.Add(new HeroAttrEffect { PlayerId = p.Id, Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = -loss, OriGold = ori, CurrGold = h.Gold } });
+                        await PlaceGroundCoinsLockedAsync(h.NodeId, loss);
                     }
                     break;
                 }
@@ -772,6 +802,97 @@ public sealed partial class GameRoom
             await EndCurrentTurnLockedAsync();
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task PlaceGroundCoinsLockedAsync(int nodeId, int amount)
+    {
+        if (Room == null || amount <= 0 || _board.GetNode(nodeId) == null) return;
+        long uid = System.Threading.Interlocked.Increment(ref _nextBuffUid);
+        if (!_groundCoinsByNode.TryGetValue(nodeId, out var list))
+        {
+            list = new List<(long BuffUid, int Amount)>();
+            _groundCoinsByNode[nodeId] = list;
+        }
+        list.Add((uid, amount));
+
+        if (!Room.LandBuffs.TryGetValue(nodeId, out var buffArr))
+        {
+            buffArr = new BuffArray();
+            Room.LandBuffs[nodeId] = buffArr;
+        }
+        var coinBuff = new Buff
+        {
+            UniqueId = uid,
+            BuffIndex = ++_landBuffIndexCounter,
+            NodeId = nodeId,
+            BuffId = 220001,
+            Progress = amount,
+            KeepRound = 0,
+            Source = new buff_source { S = buff_source.Types.source.Summon, Id = 2200 }
+        };
+        coinBuff.Chain.Add(coinBuff.Source.Clone());
+        buffArr.Buffs[uid] = coinBuff;
+
+        await BroadcastLandBuffNodeLockedAsync(nodeId);
+        Console.WriteLine($"[GroundCoin] 在格子 {nodeId} 放置地面星币 SummonId=2200 Amount={amount} Uid={uid}");
+    }
+
+    private int CollectGroundCoinsAtNodeLocked(Player collector, int nodeId, List<HeroAttrEffect> effects)
+    {
+        if (collector?.Hero == null || Room == null) return 0;
+        if (!_groundCoinsByNode.TryGetValue(nodeId, out var list) || list.Count == 0) return 0;
+
+        int total = 0;
+        Room.LandBuffs.TryGetValue(nodeId, out var buffArr);
+        foreach (var entry in list)
+        {
+            total += entry.Amount;
+            buffArr?.Buffs.Remove(entry.BuffUid);
+        }
+        list.Clear();
+        _groundCoinsByNode.Remove(nodeId);
+        if (buffArr != null && buffArr.Buffs.Count == 0) Room.LandBuffs.Remove(nodeId);
+
+        if (total > 0)
+        {
+            int ori = collector.Hero.Gold;
+            collector.Hero.Gold += total;
+            effects.Add(new HeroAttrEffect
+            {
+                PlayerId = collector.Id,
+                Gold = new HeroGoldChangeS2C { PlayerId = collector.Id, ChangeGold = total, OriGold = ori, CurrGold = collector.Hero.Gold }
+            });
+        }
+        return total;
+    }
+
+    private int CollectGroundCoinsInRangeLocked(Player collector, int range, List<HeroAttrEffect> effects, out List<int> affectedNodes)
+    {
+        affectedNodes = new List<int>();
+        if (collector?.Hero == null || Room == null || _board == null || _groundCoinsByNode.Count == 0) return 0;
+        int total = 0;
+        foreach (int nodeId in _groundCoinsByNode.Keys.ToList())
+        {
+            if (_board.GetDistance(collector.Hero.NodeId, nodeId) > range) continue;
+            int got = CollectGroundCoinsAtNodeLocked(collector, nodeId, effects);
+            if (got > 0)
+            {
+                total += got;
+                affectedNodes.Add(nodeId);
+            }
+        }
+        return total;
+    }
+
+    private async Task CollectGroundCoinsOnPassLockedAsync(Player collector, int nodeId)
+    {
+        if (collector?.Hero == null || Room == null || IsMonsterActor(collector) || collector.Hero.Hp <= 0) return;
+        var effects = new List<HeroAttrEffect>();
+        int got = CollectGroundCoinsAtNodeLocked(collector, nodeId, effects);
+        if (got <= 0) return;
+        await BroadcastLandBuffNodeLockedAsync(nodeId);
+        await PushHeroAttrsLockedAsync(collector.Id, CauseOrigin.Types.source.Land, nodeId, effects);
+        Console.WriteLine($"[GroundCoin] {collector.Nick} 在格子 {nodeId} 拾取地面星币 +{got}");
     }
 
     // ==================== 8. 彩票格 (LandType.Lottery -> 5041/5042 + 1011 开奖) ====================
@@ -816,20 +937,39 @@ public sealed partial class GameRoom
 
     private async Task CommitLotteryChoiceLockedAsync(Player player, IEnumerable<int> vals, long upSn)
     {
-        var chosen = vals?.Where(v => v >= 1 && v <= 12).Distinct().ToList() ?? new List<int>();
-        if (chosen.Count == 0) chosen.Add(Random.Shared.Next(1, 13));
+        int limit = _configs.GetGlobalInt("GAME_LAND_LOTTERY_NUMB_LIMIT", 12);
+        int maxPick = GetLotteryMaxPickNum();
+        var available = Enumerable.Range(1, limit)
+            .Where(n => !player.Hero.Lotterys.GetValueOrDefault(n))
+            .ToList();
+        var chosen = vals?
+            .Where(v => v >= 1 && v <= limit && !player.Hero.Lotterys.GetValueOrDefault(v))
+            .Distinct()
+            .Take(maxPick)
+            .ToList() ?? new List<int>();
+        if (chosen.Count == 0 && available.Count > 0)
+        {
+            chosen.Add(available[Random.Shared.Next(available.Count)]);
+        }
 
         var s2c = new LotteryChoiceS2C { PlayerId = player.Id };
         s2c.Vals.AddRange(chosen);
         if (upSn != 0) await _sink.SendAckAsync(CmdIds.LotteryChoiceS2C, upSn, s2c);
         else await _sink.SendPushAsync(CmdIds.LotteryChoiceS2C, s2c);
 
+        if (chosen.Count == 0)
+        {
+            await EndCurrentTurnLockedAsync();
+            return;
+        }
+
+        int addPerTicket = GetLotteryAddGold();
         var lotChange = new HeroLotteryChangeS2C { PlayerId = player.Id };
         foreach (int v in chosen)
         {
             player.Hero.Lotterys[v] = true;
             lotChange.Lotterys[v] = true;
-            _lotteryPoolGold += 5;
+            _lotteryPoolGold += addPerTicket;
             _lotteryTotalTickets++;
         }
         await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, 0, new[]
@@ -857,8 +997,10 @@ public sealed partial class GameRoom
 
     private async Task TriggerLotteryDrawLockedAsync()
     {
-        int winningVal = Random.Shared.Next(1, 13);
-        int prize = Math.Max(15, _lotteryPoolGold);
+        int limit = _configs.GetGlobalInt("GAME_LAND_LOTTERY_NUMB_LIMIT", 12);
+        int baseGold = GetLotteryBaseGold();
+        int winningVal = Random.Shared.Next(1, limit + 1);
+        int prize = Math.Max(baseGold, _lotteryPoolGold);
         var winners = Room.Players
             .Where(p => p.Hero != null && p.Hero.Lotterys.GetValueOrDefault(winningVal))
             .ToList();
@@ -879,7 +1021,7 @@ public sealed partial class GameRoom
                 w.Hero.Gold += each;
                 effects.Add(new HeroAttrEffect { PlayerId = w.Id, Gold = new HeroGoldChangeS2C { PlayerId = w.Id, ChangeGold = each, OriGold = ori, CurrGold = w.Hero.Gold } });
             }
-            _lotteryPoolGold = 15;
+            _lotteryPoolGold = baseGold;
         }
         foreach (var p in Room.Players.Where(x => x.Hero != null))
         {
@@ -1141,17 +1283,42 @@ public sealed partial class GameRoom
         finally { _gate.Release(); }
     }
 
+    private List<Player> ResolveDivinationTargetsLocked(int targetType)
+    {
+        var alive = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0).ToList();
+        if (alive.Count == 0) return alive;
+
+        return (DivinationTargetType)targetType switch
+        {
+            DivinationTargetType.MaxLevel => alive.Where(p => p.Hero.Lv == alive.Max(x => x.Hero.Lv)).ToList(),
+            DivinationTargetType.MinLevel => alive.Where(p => p.Hero.Lv == alive.Min(x => x.Hero.Lv)).ToList(),
+            DivinationTargetType.MaxBlood => alive.Where(p => p.Hero.Hp == alive.Max(x => x.Hero.Hp)).ToList(),
+            DivinationTargetType.MinBlood => alive.Where(p => p.Hero.Hp == alive.Min(x => x.Hero.Hp)).ToList(),
+            DivinationTargetType.MaxGold => alive.Where(p => p.Hero.Gold == alive.Max(x => x.Hero.Gold)).ToList(),
+            DivinationTargetType.MinGold => alive.Where(p => p.Hero.Gold == alive.Min(x => x.Hero.Gold)).ToList(),
+            DivinationTargetType.MaxCard => alive.Where(p => p.Hero.Cards.Count == alive.Max(x => x.Hero.Cards.Count)).ToList(),
+            DivinationTargetType.MinCard => alive.Where(p => p.Hero.Cards.Count == alive.Min(x => x.Hero.Cards.Count)).ToList(),
+            _ => alive
+        };
+    }
+
     private async Task ExecuteDivinationChoiceLockedAsync(Player player, int divId, long upSn)
     {
         int targetType = (_configs.Divination != null && _configs.Divination.TargetDict.Count > 0)
             ? _configs.Divination.TargetDict.Keys.ElementAt(Random.Shared.Next(_configs.Divination.TargetDict.Count))
-            : 1;
-        var targets = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0).ToList();
+            : Random.Shared.Next((int)DivinationTargetType.MaxLevel, (int)DivinationTargetType.MinCard + 1);
+        var targets = ResolveDivinationTargetsLocked(targetType);
         var s2c = new TriggerDivinationS2C { PlayerId = player.Id, Id = divId, TargetType = targetType };
         foreach (var t in targets) s2c.TargetIds.Add(t.Id);
 
         if (upSn != 0) await _sink.SendAckAsync(CmdIds.TriggerDivinationS2C, upSn, s2c);
         else await _sink.SendPushAsync(CmdIds.TriggerDivinationS2C, s2c);
+
+        int rawParam = 0;
+        if (_configs.Divination != null && _configs.Divination.InfoDict.TryGetValue(divId, out var divCfg) && divCfg.Params.Count > 0)
+        {
+            rawParam = divCfg.Params[0];
+        }
 
         _ = RunDelayedAsync(2600, async () =>
         {
@@ -1160,19 +1327,87 @@ public sealed partial class GameRoom
             {
                 if (Room == null || Room.State != Room.Types.State.Running) return;
                 var effects = new List<HeroAttrEffect>();
+                var overflowPlayers = new List<Player>();
+
                 foreach (var t in targets)
                 {
-                    int delta = (divId % 2 == 0) ? 4 : 2;
-                    int ori = t.Hero.Gold;
-                    t.Hero.Gold += delta;
-                    effects.Add(new HeroAttrEffect { PlayerId = t.Id, Gold = new HeroGoldChangeS2C { PlayerId = t.Id, ChangeGold = delta, OriGold = ori, CurrGold = t.Hero.Gold } });
+                    if (t?.Hero == null || t.Hero.Hp <= 0) continue;
+                    switch (divId)
+                    {
+                        case 50001: // +5 星币
+                        {
+                            int gain = rawParam > 0 ? rawParam : 5;
+                            int ori = t.Hero.Gold;
+                            t.Hero.Gold += gain;
+                            effects.Add(new HeroAttrEffect { PlayerId = t.Id, Gold = new HeroGoldChangeS2C { PlayerId = t.Id, ChangeGold = gain, OriGold = ori, CurrGold = t.Hero.Gold } });
+                            break;
+                        }
+                        case 50002: // -5 星币（扣至最低 0）
+                        {
+                            int loss = Math.Min(t.Hero.Gold, rawParam != 0 ? Math.Abs(rawParam) : 5);
+                            if (loss > 0)
+                            {
+                                int ori = t.Hero.Gold;
+                                t.Hero.Gold -= loss;
+                                effects.Add(new HeroAttrEffect { PlayerId = t.Id, Gold = new HeroGoldChangeS2C { PlayerId = t.Id, ChangeGold = -loss, OriGold = ori, CurrGold = t.Hero.Gold } });
+                            }
+                            break;
+                        }
+                        case 50003: // +2 生命
+                        {
+                            int heal = rawParam > 0 ? rawParam : 2;
+                            HealWithOverflowLocked(t, heal, effects);
+                            break;
+                        }
+                        case 50004: // -2 生命
+                        {
+                            int dmg = rawParam != 0 ? Math.Abs(rawParam) : 2;
+                            DealEventDamageLocked(t, dmg, effects);
+                            break;
+                        }
+                        case 50005: // 抽 1 张牌（允许超上限入手，回合末/后续检查弃牌）
+                        {
+                            int draw = rawParam > 0 ? rawParam : 1;
+                            DrawCardsAllowOverflowLocked(t, draw);
+                            effects.Add(BuildCardChangeEffect(t.Id, t.Hero));
+                            overflowPlayers.Add(t);
+                            break;
+                        }
+                        case 50006: // 随机弃 1 张牌
+                        {
+                            int drop = Math.Min(t.Hero.Cards.Count, rawParam != 0 ? Math.Abs(rawParam) : 1);
+                            for (int i = 0; i < drop; i++) DiscardRandomCard(t, effects);
+                            if (drop > 0) effects.Add(BuildCardChangeEffect(t.Id, t.Hero));
+                            break;
+                        }
+                    }
                 }
+
                 if (effects.Count > 0)
                     await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Divination, divId, effects);
+                if (await CheckVictoryLockedAsync()) return;
+
+                if (overflowPlayers.Count > 0)
+                {
+                    await PromptDivinationOverflowQueueLockedAsync(overflowPlayers, 0);
+                    return;
+                }
                 await EndCurrentTurnLockedAsync();
             }
             finally { _gate.Release(); }
         });
+    }
+
+    private async Task PromptDivinationOverflowQueueLockedAsync(List<Player> queue, int startIndex)
+    {
+        for (int i = startIndex; i < queue.Count; i++)
+        {
+            var candidate = queue[i];
+            int nextIndex = i + 1;
+            if (await TryPromptAbandonCardIfOverflowLockedAsync(candidate, () => PromptDivinationOverflowQueueLockedAsync(queue, nextIndex)))
+                return;
+        }
+        await EndCurrentTurnLockedAsync();
     }
 
     // ==================== 11. 游商格 (LandType.Vendor -> 5323/5324) ====================
@@ -1308,27 +1543,22 @@ public sealed partial class GameRoom
 
     private async Task TriggerMindTrainingLandLockedAsync(Player player, MapNodeData node)
     {
-        // 心智训练格（Params=[-2, 1]）：消耗 2 血（不致命）换取永久 +1 攻击力并摸 1 张牌
-        var h = player.Hero;
+        // 思维强化格（Land 27，Params=[-2, 1]）：主动技能冷却 -2，获得 1 层【心智】
         var lp = _configs.GetLandParams(LandType.MindTraining);
-        int hpCost = lp.Count > 0 ? Math.Abs(lp[0]) : 2;
-        int atkGain = lp.Count > 1 ? Math.Max(1, lp[1]) : 1;
+        int cdReduce = lp.Count > 0 ? Math.Abs(lp[0]) : 2;
+        int mindGain = lp.Count > 1 ? Math.Max(1, lp[1]) : 1;
         var effects = new List<HeroAttrEffect>();
 
-        int actualLoss = IsAlanaDamageImmuneLocked(player) ? 0 : Math.Min(hpCost, Math.Max(0, h.Hp - 1));
-        if (actualLoss > 0)
+        ReduceHeroSkillCdLocked(player, cdReduce, effects);
+        if (Room.MapId == 83003 || HasStatus(player, 10012))
         {
-            int ori = h.Hp;
-            h.Hp -= actualLoss;
-            effects.Add(new HeroAttrEffect { PlayerId = player.Id, Hp = new HeroHpChangeS2C { PlayerId = player.Id, ChangeHp = -actualLoss, OriHp = ori, CurrHp = h.Hp, RealChangeHp = -actualLoss, RealHp = h.Hp, MaxHp = h.MaxHp } });
+            ChangeMindStacksLocked(player, mindGain, effects);
         }
-        h.Attack += atkGain;
-        effects.Add(new HeroAttrEffect { PlayerId = player.Id, Atk = new HeroAtkChangeS2C { PlayerId = player.Id, CurrAtk = h.Attack } });
-        DrawCardsAllowOverflowLocked(player, 1);
-        effects.Add(BuildCardChangeEffect(player.Id, h));
 
-        await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Unknown, node.Id, effects);
-        if (await TryPromptAbandonCardIfOverflowLockedAsync(player)) return;
+        if (effects.Count > 0)
+        {
+            await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Land, node.Id, effects);
+        }
         await EndCurrentTurnLockedAsync();
     }
 
@@ -1385,7 +1615,7 @@ public sealed partial class GameRoom
         if (isRevive && ally.Hero != null && ally.Hero.Hp <= 0)
         {
             ally.Hero.ReviveRoundNum = 0;
-            int reviveHp = Math.Max(1, (ally.Hero.MaxHp + 1) / 2);
+            int reviveHp = Math.Max(1, ally.Hero.MaxHp);
             ally.Hero.Hp = reviveHp;
             await PushHeroAttrsLockedAsync(rescuer.Id, CauseOrigin.Types.source.Unknown, 0, new[]
             {
@@ -1479,8 +1709,15 @@ public sealed partial class GameRoom
             return 0;
         }
 
-        // 标记层数参与筹码与技能计算，通用易伤固定为 1。
-        int dmg = rawDamage + (IsPveRoom && target.Hero.MarkNum > 0 ? 1 : 0);
+        // 1.5 医院住院免伤：住院期间免疫一切来源的伤害
+        if (!IsMonsterActor(target) && _hospitalSkipTurns.GetValueOrDefault(target.Id) > 0)
+        {
+            Console.WriteLine($"[Land/Hospital] {target.Nick} 住院免伤生效，免疫 {rawDamage} 点伤害");
+            return 0;
+        }
+
+        // 标记层数参与筹码与技能计算，PVP/PVE 通用易伤固定为 1（CORE-30）。
+        int dmg = rawDamage + (target.Hero.MarkNum > 0 ? 1 : 0);
         if (!IsPveRoom && target.Hero.HeroId == 110) dmg++;
         if (!IsPveRoom && target.Hero.HeroId == 126) dmg = Math.Max(0, dmg - Layers(target, 1261101));
         if (_vulnerableTargets.GetValueOrDefault(target.Id) > 0) dmg++;
@@ -1492,9 +1729,15 @@ public sealed partial class GameRoom
             dmg = Math.Max(0, dmg + mod);
             RemoveBuffByIdLocked(target, mod < 0 ? 4000301 : 4000401, effects ?? new());
         }
+        // 2.5 事件 30020 人人平等：下次受到伤害 -10（一次性消耗）
+        if (dmg > 0 && RemoveBuffByIdLocked(target, 3002001, effects ?? new()))
+        {
+            dmg = Math.Max(0, dmg - 10);
+        }
 
         if (dmg > 0 && RemoveBuffByIdLocked(target, 6020102, effects ?? new())) dmg = Math.Max(0, dmg - 3);
         if (HasStatus(target, 8000001)) dmg = Math.Max(0, dmg - 2);
+        dmg = Math.Max(0, dmg - GetTerm60114BossDamageReductionLocked(target) - GetTerm60005DamageReductionLocked(target) - GetLuckyStarDamageReductionLocked(target));
         dmg = ApplySherryFriendGuardLocked(target, dmg);
         dmg = ApplyLibrary82016TrueCulpritDamageModLocked(target, dmg);
 

@@ -230,6 +230,9 @@ internal static partial class Program
         Require(f.Player.Hero.Defense==defense-1,"Tag defense");
         f.Game.Room.Round+=2;
         await Call(f.Game,"MapRoundAsync");
+        Require(f.Player.Hero.Defense==defense-1,"Tag must wait for holder action end");
+        Invoke(f.Game,"DecayCurrentActionMonsterAndCardStatusesOnActionEndLocked",f.Player,new List<HeroAttrEffect>());
+        Invoke(f.Game,"DecayCurrentActionMonsterAndCardStatusesOnActionEndLocked",f.Player,new List<HeroAttrEffect>());
         Require(f.Player.Hero.Defense==defense,"Tag cleanup");
     }
 }

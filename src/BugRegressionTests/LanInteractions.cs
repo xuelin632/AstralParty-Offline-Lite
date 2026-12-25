@@ -22,7 +22,7 @@ internal static partial class Program
             {
                 room.Round = i;
                 var preview = (GetHeroRoundEffectS2C)Invoke(g, "BuildRoundAwardPreview");
-                Require((preview.Gold, preview.CardNum) == _configs.GetRoundDistributeReward(room.MapType, i), "wrong reward");
+                Require((preview.Gold, preview.CardNum) == _configs.GetRoundDistributeReward(room.MapType, i, room.Difficulty), "wrong reward");
             }
             return;
         }
@@ -31,8 +31,7 @@ internal static partial class Program
             room.MapType = 12;
             room.MapId = 83001;
             int before = (int)Invoke(g, "GetPlayerUseCardMaxNum", p);
-            room.RoomTerms.Add(1);
-            room.RoomTerms.Add(2);
+            room.RoomTerms.Add(60011);
             Require((int)Invoke(g, "GetPlayerUseCardMaxNum", p) == before + 1, "mutator cap lost");
             return;
         }
