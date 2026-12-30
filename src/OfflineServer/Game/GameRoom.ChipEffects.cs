@@ -54,10 +54,23 @@ public sealed partial class GameRoom
         {
             var p = GetPlayer(id);
             bool stock = IsPveRoom && p?.Hero?.HeroId == 108 && HasHeroBreak(p, 10801);
-            if (!stock && !HasRelic(p, 50027) && !HasRelic(p, 50056)) continue;
-            var hand = p.Hero.Cards.Select(c => c.UniqueId).ToHashSet();
-            int gained = _knownHands.TryGetValue(id, out var before) ? hand.Count(uid => !before.Contains(uid)) : hand.Count;
-            _knownHands[id] = hand;
+            if (p?.Hero == null) continue;
+            _knownHands.TryGetValue(id, out var before);
+            var added = p.Hero.Cards.Where(c => before == null || !before.Contains(c.UniqueId)).ToArray();
+            int gained = added.Length;
+            if (Room.RoomTerms.Contains(60009) && p.Hero.Hp > 0)
+            {
+                foreach (var card in added)
+                    if (TryTerm60009CopyCardLocked(p, card)) gained++;
+                if (gained > added.Length)
+                {
+                    var last = effects.Last(e => e?.Card != null && e.PlayerId == id);
+                    last.Card = BuildCardChangeEffect(id, p.Hero).Card;
+                    QueueHandLimitCheck(p);
+                }
+            }
+            _knownHands[id] = p.Hero.Cards.Select(c => c.UniqueId).ToHashSet();
+            if (Room.MapType == 11 && gained > 0) _pendingLuckyStar.Enqueue((p, gained));
             if (gained <= 0 || p.Hero.Hp <= 0) continue;
             if (stock)
             {

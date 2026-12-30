@@ -63,7 +63,7 @@ internal static partial class Program
                     await g.HandleBattleThrowDiceAsync(11, new BattleThrowDiceC2S { DevPoint = 2 }, p.Id);
                     await g.HandleBattleChoiceAsync(12, new BattleChoiceC2S { DevPoint = 1 }, m.Id);
                 }
-                await Until(() => PendingCommand(g) == CmdIds.ThrowDiceC2S, "Missing move after remote skill");
+                await CheckSkillMenuAndSkip(f);
                 Require(Get<object>(g, "_battle") == null && Get<int>(g, "_currentTurnIndex") == 0, "Stale fight or wrong turn");
                 break;
             }

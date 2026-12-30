@@ -79,7 +79,7 @@ public sealed partial class GameRoom
             (82014, 1039) => 80,
             (82015, 1043) => 40,
             (82015, 1044) => 50,
-            // 1047/1048/1053 具体权重待补录；1047 暂与 1046 同组 80 以维持既有同组按实体 ID 排序规则
+            // 1047/1048/1053 具体权重待补录；1047 暂与 1046 同组 80，按登场先后排序
             (82015, 1046 or 1047) => 80,
             (82015, 1048 or 1049 or 1053) => 100,
             (82015, 1045) => 110,
@@ -87,14 +87,15 @@ public sealed partial class GameRoom
         };
     }
 
-    private (int Group, int Batch, int Rank, long Index, long Id) PveOrderKey(Player monster)
+    private (int Group, int Batch, int Rank, long Index, long Appearance) PveOrderKey(Player monster)
     {
         var late = _lateOrderRound == Room.Round ? _lateMonsterOrder.GetValueOrDefault(monster.Id) : default;
-        // MonsterIndex counts within a species. Mixed ranks use the room's monotonic entity ID.
+        // MonsterIndex 仅在同类中递增。混合组与最终平局按创建先后排序，不能比较临时编号。
         int rank = late.Group == 2 ? late.Position : PveTypeRank(monster.Hero);
         bool mixed = (Room.MapId,rank) is (82012,40) or (82013,10 or 20 or 50) or
             (82015,80 or 100) or (82016,10 or 20 or 50) or (82017,20);
-        return (late.Group, late.Batch, rank, mixed ? monster.Id : monster.Hero.MonsterIndex, monster.Id);
+        long appearance = _monsterSpawnOrder.GetValueOrDefault(monster.Id, monster.Id);
+        return (late.Group, late.Batch, rank, mixed ? appearance : monster.Hero.MonsterIndex, appearance);
     }
 
     private IEnumerable<Player> EncounterOrderAt(int nodeId) =>

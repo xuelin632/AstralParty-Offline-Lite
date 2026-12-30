@@ -136,7 +136,7 @@ internal static class Program
                     var key=reader.ReadCountStringInt32();
                     string output;
                     if (Assemblies.Contains(key)) output=Path.Combine(root,"src","Protocol",key);
-                    else if (Tables.Contains(key)) output=Path.Combine(root,"ServerData","configs",key+".bin");
+                    else if (key == "Chat" || Tables.Contains(key)) output=Path.Combine(root,"ServerData","configs",key+".bin");
                     else continue;
                     reader.Align();
                     int len=reader.ReadInt32();

@@ -37,6 +37,10 @@ public sealed class ConfigStore
     public CharacterConfigure Character { get; private set; }
     public SkinConfigure Skin { get; private set; }
     public ItemConfigure Item { get; private set; }
+    private HashSet<int> _shortChats = new();
+    private HashSet<int> _expressions = new();
+    internal bool IsExpression(int id) => _expressions.Contains(id);
+    internal bool IsShortChat(int id) => _shortChats.Contains(id);
     public CardConfigure Card { get; private set; }
     public MapConfigure Map { get; private set; }
     public MonsterConfigure Monster { get; private set; }
@@ -93,6 +97,14 @@ public sealed class ConfigStore
         Character = TryLoad("Character.bin", CharacterConfigure.Parser) ?? Character;
         Skin = TryLoad("Skin.bin", SkinConfigure.Parser) ?? Skin;
         Item = TryLoad("Item.bin", ItemConfigure.Parser) ?? Item;
+        _expressions = Item?.Infos.Where(x => x.ItemType == ItemType.HeroExpression && x.Id > 0)
+            .Select(x => x.Id).ToHashSet() ?? new();
+        var chat = TryLoad("Chat.bin", ChatConfigure.Parser);
+        // Clients send ChatID, not the position of a button. Older exports omitted Chat.bin.
+        _shortChats = chat?.Infos.Count > 0 ? chat.Infos.Where(x => x.ChatID > 0).Select(x => x.ChatID).ToHashSet() :
+            new HashSet<int> { 10001,10002,10003,10004,10005,10006,20001,20002,20003,20004,20005,20006,
+                20011,20012,21007,21008,21009,21010,21013,21014,21016,23001,23002,23003,
+                30001,30002,30003,30004,30005,30006,30007,30008 };
         Card = TryLoad("Card.bin", CardConfigure.Parser) ?? Card;
         Map = TryLoad("Map.bin", MapConfigure.Parser) ?? Map;
         Monster = TryLoad("Monster.bin", MonsterConfigure.Parser) ?? Monster;

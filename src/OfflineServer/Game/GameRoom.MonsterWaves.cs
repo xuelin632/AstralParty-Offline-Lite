@@ -194,17 +194,6 @@ public sealed partial class GameRoom
                 var shield = CreateBuff(10331101, 0, 3, buff_source.Types.source.Skill, 103311);
                 mon.Hero.Buffs[shield.UniqueId] = shield;
             }
-            ApplyTerm60005OnMonsterSpawnLocked(mon);
-            ApplyTerm60015OnMonsterSpawnLocked(mon);
-            if (mon.Hero.HeroId == 1061 && Room.RoomTerms.Contains(60113))
-            {
-                var rfFx = new List<HeroAttrEffect>();
-                EnhanceRefereeForTerm60113Locked(mon, rfFx);
-            }
-            if (Room.RoomTerms.Contains(60159))
-            {
-                mon.Hero.MarkNum += 3;
-            }
             Room.Monsters.Add(mon);
             added.Add(mon);
             if (mon.Hero.MonsterType == Hero.Types.MonsterType.PveBoss) _bossSpawned = true;
@@ -225,6 +214,19 @@ public sealed partial class GameRoom
         Room.MapEventIds.AddRange(route.ProgressEvents);
     }
 
+    private void AddTermEvent(int term)
+    {
+        int eventId = (Room.MapId,term) switch
+        {
+            (83001,60103) => 35021,
+            (83002,60108) => 35051,
+            (82007,60001 or 60002) => 32112,
+            (82007,60003) => 32111,
+            _ => 0
+        };
+        if (eventId != 0 && !Room.MapEventIds.Contains(eventId)) Room.MapEventIds.Add(eventId);
+    }
+
     private void AddTermSpawns()
     {
         if (Room.RoomTerms.Contains(60008) && !LivingMonsters(1059).Any())
@@ -235,15 +237,7 @@ public sealed partial class GameRoom
         }
         foreach (int term in Room.RoomTerms.Distinct())
         {
-            int eventId = (Room.MapId,term) switch
-            {
-                (83001,60103) => 35021,
-                (83002,60108) => 35051,
-                (82007,60001 or 60002) => 32112,
-                (82007,60003) => 32111,
-                _ => 0
-            };
-            if (eventId != 0 && !Room.MapEventIds.Contains(eventId)) Room.MapEventIds.Add(eventId);
+            AddTermEvent(term);
             if (!AcademyElection || term is not (60201 or 60202)) continue;
             var free = PickFreeMonsterSpawnNodes(1);
             if (free.Count == 0) continue;
@@ -1170,6 +1164,7 @@ public sealed partial class GameRoom
         var cast = new UseEffectCardS2C { PlayerId = source.Id, UseSkill = true, SkillId = skillId };
         cast.SkillCds[skillId] = cooldown;
         await _sink.SendPushAsync(CmdIds.UseEffectCardS2C, cast);
+        await ResolveSpecialMonsterCastTermsAsync(source);
         Room.Monsters.Add(summoned);
         RegisterLateMonster(summoned);
         await PublishMonsterSpawnLockedAsync(summoned);

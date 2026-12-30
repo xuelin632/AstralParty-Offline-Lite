@@ -48,10 +48,13 @@ public sealed partial class GameRoom
         layers >= 9 ? 4 : layers >= 6 ? 2 : layers >= 3 ? 1 : 0;
 
     private int MonsterSpeed(Player m) =>
-        (_lowPhoenix.Contains(m.Id) ? 2 : 0)
+        (m.Hero.HeroId is 1008 or 1031 || IsWaterTrial && m.Hero.HeroId == 1014 ||
+            HasMonsterPassive(m,104011) || HasMonsterPassive(m,106111) ? 0 : GetTermMoveSpeedBonusLocked())
+        + (_electedSpeed.Contains(m.Id) ? 1 : 0)
+        + (_lowPhoenix.Contains(m.Id) ? 2 : 0)
         + ((HasStatus(m, 10430101) || (_swiftUntil.TryGetValue(m.Id, out int swiftUntil) && swiftUntil > Room.Round)) ? 2 : 0)
         + (_timedStats.TryGetValue((m.Id,104811), out var solitary) && solitary.Until > Room.Round ? 2 : 0)
-        + (m.Hero.HeroId is 1065 or 1066 && _mindLost >= 9 ? 2 : 0);
+        + ((m.Hero.HeroId is 1065 or 1066 || HasStatus(m, 6011301)) && _mindLost >= 9 ? 2 : 0);
 
     private void SyncMonsterSpeed(Player m, List<HeroAttrEffect> fx) =>
         fx.Add(new HeroAttrEffect { PlayerId = m.Id, AddMove = new HeroAddMoveChangeS2C

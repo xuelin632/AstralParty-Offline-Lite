@@ -47,6 +47,9 @@ public sealed partial class GameRoom
         _luckyStarDiceOnes.Clear();
         _luckyStarDeaths.Clear();
         _luckyStarCardsGained.Clear();
+        _pendingLuckyStar.Clear();
+        _roundRewards.Clear();
+        _rewardOffer = null;
         _luckyStarTrapsHit.Clear();
         _luckyStarPoorAwardedRounds.Clear();
     }
@@ -77,7 +80,7 @@ public sealed partial class GameRoom
                 _monsterSkillCd[monster.Id] = remaining - 1;
                 return false;
             }
-            int cooldown = Math.Max(1, _configs.Skill.InfoDict[skillId].Round);
+            int cooldown = Math.Max(1, _configs.Skill.InfoDict[skillId].Round + GetTermCoolDownFixLocked());
             _monsterSkillCd[monster.Id] = cooldown - 1;
             await SummonForMonsterSkillLockedAsync(monster, skillId, cooldown);
             return true;
@@ -93,7 +96,7 @@ public sealed partial class GameRoom
 
 
         SkillInfoConfigure skillCfg = (skillId > 0 && _configs.Skill != null && _configs.Skill.InfoDict.TryGetValue(skillId, out var sc)) ? sc : null;
-        int nextCd = Math.Max(1, skillCfg?.Round ?? 3);
+        int nextCd = Math.Max(1, (skillCfg?.Round ?? 3) + GetTermCoolDownFixLocked());
 
 
         var alivePlayers = Room.Players.Where(p => p.Hero != null && p.Hero.Hp > 0).ToList();
@@ -198,6 +201,9 @@ public sealed partial class GameRoom
             case 102701: // 天川苍鲤：召唤眷属 — 召唤金小鱼(1030)
             {
                 summonBatch.Add((skillId == 300401 ? 3051 : 1030, 1));
+                if (Room.RoomTerms.Contains(60107))
+                    foreach (int tile in PickFreeMonsterSpawnNodes(_board.Nodes.Count).Where(x => !HasGourdAt(x)).Take(3))
+                        await PlaceLandTrapLockedAsync(tile, 2300, monster.Id);
                 Console.WriteLine($"[BossSkill] {monster.Nick} 施放【召唤眷属】召唤金小鱼 1030");
                 break;
             }
@@ -276,6 +282,7 @@ public sealed partial class GameRoom
         }
 
         _monsterSkillCd[monster.Id] = nextCd - 1;
+        OnTerm60011SkillUsedLocked(monster, effects);
         OnTerm60114BossCastSkillLocked(monster, effects);
         if (monster.Hero.MonsterType is Hero.Types.MonsterType.PveBoss or Hero.Types.MonsterType.Boss)
         {
@@ -500,8 +507,20 @@ public sealed partial class GameRoom
 
     private async Task GrantCompletedMissionRewardAsync(MapMission done, long triggerPlayerId, bool notify = true)
     {
-        QueueConfiguredRelicReward(done.MissionId);
+        if (done.MissionId != 321300) QueueConfiguredRelicReward(done.MissionId);
         if (notify) await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = done.Clone() });
+
+        // 321300 is counted by the standard kill objective. Award the fixed relic once
+        // only after the second wizard, without a second decrement or random relic menu.
+        if (done.MissionId == 321300 && Room.RoomTerms.Contains(60202))
+        {
+            foreach (var p in Room.Players.Where(x => x.Hero != null && !HasRelic(x, 50050)))
+            {
+                await _sink.SendPushAsync(CmdIds.SelectRelicS2C, new SelectRelicS2C { PlayerId = p.Id, RelicId = 50050 });
+                await GrantAndApplyRelicLockedAsync(p, 50050);
+            }
+            return;
+        }
 
         // 两条魔法学院路线都把每人星币数放在第三项，第一项为二阶段新棋盘 MapIndex (1=Map_013, 2=Map_014)。
         // 安全官的专属牌由事件 32046 发放。其他任务的参数可能是怪物、事件或道具 ID，不能当作通用钱牌奖励。
@@ -554,7 +573,7 @@ public sealed partial class GameRoom
                 var p = Room.Players[i];
                 if (p.Hero == null) continue;
                 bool isDefender = (i == 0);
-                p.Hero.TeamId = isDefender ? 2 : 1;
+                p.Hero.TeamId = isDefender ? 20 : 10;
                 if (isDefender)
                 {
                     _asymmetricalDefenderId = p.Id;
@@ -617,6 +636,9 @@ public sealed partial class GameRoom
         {
             SelectInitialRoomTermsByComposeLocked();
             InitTermStartRoundTrackingLocked();
+            // The opening wave was created before we knew the terms.
+            foreach (var player in Room.Players) ApplyTerm60159OnActorSpawnLocked(player, initFx);
+            foreach (var monster in Room.Monsters) ApplyMonsterSpawnTermsLocked(monster);
             ApplyOpeningTermEffectsLocked(initFx);
             Console.WriteLine($"[Mode/Mutator] 异变词条已生效: [{string.Join(",", Room.RoomTerms)}]");
         }
@@ -707,10 +729,14 @@ public sealed partial class GameRoom
         {
             var items = composeCfg.MutatorPoolComposeConfigureItems;
             var pickedCompose = items[Random.Shared.Next(items.Count)];
+            // A theme can also satisfy a general slot. Reserve it for the theme
+            // slot and never let two incompatible starting rules coexist.
             foreach (var slotType in pickedCompose.ComposeTypes)
             {
                 var candidates = poolList
                     .Where(m => !chosen.Contains(m.Id) && m.MutatorType.Contains(slotType))
+                    .Where(m => Room.MapId != 83003 || m.Id is < 60111 or > 60114 ||
+                        !chosen.Any(id => id is >= 60111 and <= 60114))
                     .ToList();
                 if (candidates.Count == 0) continue;
                 chosen.Add(candidates[Random.Shared.Next(candidates.Count)].Id);
@@ -718,7 +744,8 @@ public sealed partial class GameRoom
         }
         else
         {
-            chosen.AddRange(poolList.OrderBy(_ => Random.Shared.Next()).Take(2).Select(m => m.Id));
+            var fallback = poolList.Where(m => Room.MapId != 83003 || m.Id is < 60111 or > 60114);
+            chosen.AddRange(fallback.OrderBy(_ => Random.Shared.Next()).Take(2).Select(m => m.Id));
         }
 
         // 确保 83003 必定包含 1 条主题词条（60111–60114）。
@@ -779,19 +806,19 @@ public sealed partial class GameRoom
     }
 
     private int GetAsymmetricalGuardCdFixLocked(Player player) =>
-        Room?.MapType == 7 && player?.Hero?.TeamId == 2 && player.Id == _asymmetricalDefenderId
+        Room?.MapType == 7 && player?.Hero?.TeamId == 20 && player.Id == _asymmetricalDefenderId
             ? _asymmetricalGuardCdFix
             : 0;
 
     private int GetAsymmetricalGuardExtraUseCardLocked(Player player) =>
-        Room?.MapType == 7 && player?.Hero?.TeamId == 2 && player.Id == _asymmetricalDefenderId
+        Room?.MapType == 7 && player?.Hero?.TeamId == 20 && player.Id == _asymmetricalDefenderId
             ? _asymmetricalGuardExtraUseCard
             : 0;
 
     private async Task GrantAsymmetricalGuardRoundSupplyLockedAsync()
     {
         if (Room?.MapType != 7) return;
-        var guard = Room.Players.FirstOrDefault(p => p.Hero != null && p.Hero.TeamId == 2);
+        var guard = Room.Players.FirstOrDefault(p => p.Hero != null && p.Hero.TeamId == 20);
         if (guard == null) return;
         var cp = _configs.GetGameModeChristmasParams();
         int goldPerRound = cp.Count > 6 ? cp[6] : 3;
@@ -828,7 +855,7 @@ public sealed partial class GameRoom
         await _sink.SendPushAsync(CmdIds.MapEventS2C, new MapEventS2C { EventId = 32034 });
 
         var cfg = _configs.GetAsymmetricalBattleConfig();
-        var guard = Room.Players.FirstOrDefault(p => p.Hero != null && p.Hero.TeamId == 2);
+        var guard = Room.Players.FirstOrDefault(p => p.Hero != null && p.Hero.TeamId == 20);
         if (guard?.Hero != null && cfg?.SpeedRoundAttrUp.Count >= 3)
         {
             var fx = new List<HeroAttrEffect>();
@@ -851,30 +878,24 @@ public sealed partial class GameRoom
     private void OnAsymmetricalBattleResolvedLocked(Player attacker, Player defender, bool defenderKilled, List<HeroAttrEffect> fx)
     {
         if (Room?.MapType != 7 || attacker?.Hero == null || defender?.Hero == null) return;
-        // 守卫攻击或击倒捣蛋鬼时，抢夺对方全部携带礼物。
-        if (attacker.Hero.TeamId == 2 && defender.Hero.TeamId == 1 && defender.Hero.SpecialScore > 0)
-        {
-            int stolen = defender.Hero.SpecialScore;
-            int defOri = defender.Hero.SpecialScore;
-            defender.Hero.SpecialScore = 0;
-            int atkOri = attacker.Hero.SpecialScore;
-            attacker.Hero.SpecialScore += stolen;
-            fx.Add(new HeroAttrEffect { PlayerId = defender.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = defender.Id, ChangeScore = -stolen, OriScore = defOri, CurrScore = 0 } });
-            fx.Add(new HeroAttrEffect { PlayerId = attacker.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = attacker.Id, ChangeScore = stolen, OriScore = atkOri, CurrScore = attacker.Hero.SpecialScore } });
-        }
-        if (defenderKilled && defender.Hero.TeamId == 2 && defender.Hero.SpecialScore > 0)
-        {
-            int lost = defender.Hero.SpecialScore;
-            defender.Hero.SpecialScore = 0;
-            fx.Add(new HeroAttrEffect { PlayerId = defender.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = defender.Id, ChangeScore = -lost, OriScore = lost, CurrScore = 0 } });
-        }
+        if (attacker.Hero.TeamId == defender.Hero.TeamId || IsMonsterActor(attacker) || IsMonsterActor(defender)) return;
+        int before = defender.Hero.SpecialScore;
+        if (before <= 0) return;
+        int stolen = defenderKilled ? before : 1;
+        int held = attacker.Hero.SpecialScore;
+        defender.Hero.SpecialScore -= stolen;
+        attacker.Hero.SpecialScore += stolen;
+        fx.Add(new HeroAttrEffect { PlayerId = defender.Id, SpecialScore = new HeroSpecialScoreChangeS2C
+            { PlayerId = defender.Id, ChangeScore = -stolen, OriScore = before, CurrScore = before - stolen } });
+        fx.Add(new HeroAttrEffect { PlayerId = attacker.Id, SpecialScore = new HeroSpecialScoreChangeS2C
+            { PlayerId = attacker.Id, ChangeScore = stolen, OriScore = held, CurrScore = held + stolen } });
     }
 
     private bool OnAsymmetricalPlayerKilledLocked(Player killer, Player victim, List<HeroAttrEffect> fx)
     {
         if (Room?.MapType != 7 || victim?.Hero == null) return false;
         var (_, _, reviveRound, _) = GetAsymmetricalWinConfig();
-        if (victim.Hero.TeamId == 1)
+        if (victim.Hero.TeamId == 10)
         {
             victim.Hero.ReviveRoundNum = reviveRound;
             if (victim.Hero.SpecialScore > 0)
@@ -883,14 +904,14 @@ public sealed partial class GameRoom
                 victim.Hero.SpecialScore = 0;
                 fx.Add(new HeroAttrEffect { PlayerId = victim.Id, SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = victim.Id, ChangeScore = -lost, OriScore = lost, CurrScore = 0 } });
             }
-            if (killer?.Hero?.TeamId == 2)
+            if (killer?.Hero?.TeamId == 20)
                 _asymmetricalDefenderKills++;
             bool allAttackersDown = Room.Players
-                .Where(p => p.Hero != null && p.Hero.TeamId == 1)
+                .Where(p => p.Hero != null && p.Hero.TeamId == 10)
                 .All(p => p.Hero.Hp <= 0);
             return allAttackersDown;
         }
-        if (victim.Hero.TeamId == 2 && victim.Hero.SpecialScore > 0)
+        if (victim.Hero.TeamId == 20 && victim.Hero.SpecialScore > 0)
         {
             int lost = victim.Hero.SpecialScore;
             victim.Hero.SpecialScore = 0;
@@ -904,7 +925,7 @@ public sealed partial class GameRoom
         if (player?.Hero == null) return;
         var (_, _, _, speedRound) = GetAsymmetricalWinConfig();
         int gain = Room.Round >= speedRound ? 2 : 1;
-        if (player.Hero.TeamId == 1)
+        if (player.Hero.TeamId == 10)
         {
             int ori = player.Hero.SpecialScore;
             player.Hero.SpecialScore += gain;
@@ -921,14 +942,15 @@ public sealed partial class GameRoom
         else if (player.Hero.SpecialScore > 0)
         {
             // 守卫踩礼物格且携带抢夺礼物时，归还/销毁所持礼物。
-            int returned = player.Hero.SpecialScore;
-            player.Hero.SpecialScore = 0;
+            int held = player.Hero.SpecialScore;
+            int returned = Math.Min(held, gain);
+            player.Hero.SpecialScore -= returned;
             await PushHeroAttrsLockedAsync(player.Id, CauseOrigin.Types.source.Land, node.Id, new[]
             {
                 new HeroAttrEffect
                 {
                     PlayerId = player.Id,
-                    SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = player.Id, ChangeScore = -returned, OriScore = returned, CurrScore = 0 }
+                    SpecialScore = new HeroSpecialScoreChangeS2C { PlayerId = player.Id, ChangeScore = -returned, OriScore = held, CurrScore = held - returned }
                 }
             });
             Console.WriteLine($"[Mode/Asymmetrical] 守卫 {player.Nick} 踩礼物格归还 {returned} 份抢夺礼物");
@@ -1161,6 +1183,25 @@ public sealed partial class GameRoom
         if (Room?.MapType != 11 || victim?.Hero == null) return Task.CompletedTask;
         _luckyStarDeaths[victim.Id] = _luckyStarDeaths.GetValueOrDefault(victim.Id) + 1;
         return AdvanceLuckyStarMissionLockedAsync(victim, 41004, 1);
+    }
+
+    // Publish the original card/KO first. Mission rewards may themselves change hands.
+    private readonly Queue<(Player Player, int Cards)> _pendingLuckyStar = new();
+    private bool _publishingLuckyStar;
+
+    private async Task FlushLuckyStarEventsLockedAsync()
+    {
+        if (_publishingLuckyStar || _pendingLuckyStar.Count == 0) return;
+        _publishingLuckyStar = true;
+        try
+        {
+            while (_pendingLuckyStar.TryDequeue(out var entry))
+            {
+                if (entry.Cards == 0) await OnLuckyStarPlayerDiedLockedAsync(entry.Player);
+                else await OnLuckyStarCardGainedLockedAsync(entry.Player, entry.Cards);
+            }
+        }
+        finally { _publishingLuckyStar = false; }
     }
 
     private Task OnLuckyStarCardGainedLockedAsync(Player player, int count = 1)

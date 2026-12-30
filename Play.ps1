@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([switch]$Check,[string]$GameRoot=$env:AP_LITE_GAME,[string]$ExtraCache=$env:AP_LITE_CACHE)
+param([switch]$Check,[string]$GameRoot=$env:AP_LITE_GAME,[string]$ExtraCache=$env:AP_LITE_CACHE,[string]$LoaderZip=$env:AP_LITE_LOADER_ZIP,[string]$LoaderUrl=$env:AP_LITE_LOADER_URL)
 $ErrorActionPreference='Stop'
 $stage='检查发行包'
 function Test-LiteFirewallRulesReady([string]$runtimeRoot,[string]$profileId){
@@ -27,7 +27,7 @@ try {
     $root=if($env:AP_LITE_HOME){[IO.Path]::GetFullPath($env:AP_LITE_HOME)}else{"$PSScriptRoot.local"}
     if($Check -or !(Test-Path -LiteralPath "$root\profile.id")){
         $stage='准备本地游戏文件'
-        & "$PSScriptRoot\Setup.ps1" -GameRoot $GameRoot -ExtraCache $ExtraCache -Check:$Check
+        & "$PSScriptRoot\Setup.ps1" -GameRoot $GameRoot -ExtraCache $ExtraCache -LoaderZip $LoaderZip -LoaderUrl $LoaderUrl -Check:$Check
         if($Check){return}
     }
     $stage='检查本地用户配置'

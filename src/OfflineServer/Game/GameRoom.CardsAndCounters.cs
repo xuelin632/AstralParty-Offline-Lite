@@ -23,6 +23,8 @@ public sealed partial class GameRoom
         public int OriginalCardId;
         public int PrevCardId;
         public UseEffectCardC2S OriginalReq;
+        public CardInfo PlayedCard;
+        public int OriginalCount;
         public bool ReturnToCasterTurnPrompt;
     }
 
@@ -64,6 +66,8 @@ public sealed partial class GameRoom
         Player caster,
         Player target,
         UseEffectCardC2S req,
+        CardInfo playedCard,
+        int originalCount,
         bool returnToCasterTurnPrompt,
         bool alreadySentEnterReverse = false)
     {
@@ -97,6 +101,8 @@ public sealed partial class GameRoom
             OriginalCardId = req.CardId,
             PrevCardId = req.CardId,
             OriginalReq = req.Clone(),
+            PlayedCard = playedCard,
+            OriginalCount = originalCount,
             ReturnToCasterTurnPrompt = returnToCasterTurnPrompt
         });
 
@@ -235,6 +241,8 @@ public sealed partial class GameRoom
                 OriginalCardId = ctx.OriginalCardId,
                 PrevCardId = counterCardId,
                 OriginalReq = originalReq,
+                PlayedCard = ctx.PlayedCard,
+                OriginalCount = ctx.OriginalCount,
                 ReturnToCasterTurnPrompt = returnToPrompt
             };
             _quickCardStack.Push(nextFrame);
@@ -289,7 +297,8 @@ public sealed partial class GameRoom
             var finalReq = resolveFrame.OriginalReq.Clone();
             finalReq.TargetIds.Clear();
             finalReq.TargetIds.Add(resolveFrame.CurrentTargetId);
-            await ExecuteEffectCardPayloadLockedAsync(effectiveCaster, finalReq);
+            await ResolveCardInstanceAsync(effectiveCaster, finalReq, true, false, resolveFrame.PlayedCard,
+                effectiveCaster.Id == resolveFrame.OriginalCasterId ? resolveFrame.OriginalCount : null);
         }
 
         await ResumeCasterAfterQuickCardLockedAsync(originalCaster, returnToPrompt);
@@ -931,7 +940,10 @@ public sealed partial class GameRoom
         await Task.WhenAll(pending);
     }
 
-    private async Task PromptPostEffectCardNextActionLockedAsync(Player player)
+    private Task PromptPostEffectCardNextActionLockedAsync(Player player) =>
+        PromptCardsOrDiceLockedAsync(player, afterSkill: false);
+
+    private async Task PromptCardsOrDiceLockedAsync(Player player, bool afterSkill, bool checkSkill = true)
     {
         if (Room == null || Room.State != Room.Types.State.Running || player?.Hero == null) return;
         if (player.Hero.Hp <= 0)
@@ -939,10 +951,12 @@ public sealed partial class GameRoom
             await EndCurrentTurnLockedAsync();
             return;
         }
-        int used = _turnCardUsedCount.GetValueOrDefault(player.Id);
-        var nextCards = used < player.Hero.UseCardMaxNum ? GetUsableEffectCardIds(player.Hero) : new List<int>();
-        bool canStillUseSkill = CanUseActiveSkill(player);
-        if (nextCards.Count > 0 || canStillUseSkill)
+        bool hasPlays = _turnCardUsedCount.GetValueOrDefault(player.Id) < player.Hero.UseCardMaxNum;
+        var nextCards = hasPlays ? GetUsableEffectCardIds(player.Hero) : new List<int>();
+        bool canStillUseSkill = checkSkill && CanUseActiveSkill(player);
+        // 合作和礼物大作战中，真人发动主动技能后，剩余次数决定能否回到出牌阶段。空列表仍可点移动。
+        bool keepMenu = afterSkill && (IsPveRoom || Room.MapType == 7) && !player.IsBot && hasPlays;
+        if (keepMenu || nextCards.Count > 0 || canStillUseSkill)
         {
             await PromptUseEffectCardLockedAsync(player, nextCards, canStillUseSkill);
         }
@@ -950,11 +964,6 @@ public sealed partial class GameRoom
         {
             await PromptThrowDiceLockedAsync(player);
         }
-    }
-
-    private async Task ExecuteEffectCardPayloadLockedAsync(Player caster, UseEffectCardC2S req)
-    {
-        await ResolveEffectCardLockedAsync(caster, req, skipQuickCardCheck: true);
     }
 
     private async Task BeginTurnActionAfterBombLockedAsync(Player player)

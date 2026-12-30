@@ -1,11 +1,11 @@
 {
   "id": "OfflineMod",
   "name": "离线单机模式重定向",
-  "version": "1.1.24",
+  "version": "1.1.29",
   "author": "AstralParty-Offline",
   "description": "本机离线房间与独立存档。",
   "permissions": 25,
-  "sdkVersion": "3.6.0",
+  "sdkVersion": "4.7.0",
   "platforms": [
     "windows"
   ],

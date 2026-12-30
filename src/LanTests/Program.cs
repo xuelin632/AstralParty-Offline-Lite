@@ -97,6 +97,11 @@ internal sealed class Peer : IDisposable
             await guest.Call(CmdIds.JoinRoomC2S, join, true);
             join.Pwd = create.Pwd;
             var joined = (await guest.Call(CmdIds.JoinRoomC2S, join)).Parse(JoinRoomS2C.Parser).Room;
+            await guest.Call(CmdIds.RoomShortChatC2S, new RoomShortChatC2S { Index = 1 }, true);
+            await guest.Call(CmdIds.SendChatC2S, new SendChatC2S { ExpressionId = 999999 }, true);
+            var phrase = (await guest.Call(CmdIds.RoomShortChatC2S, new RoomShortChatC2S { Index = 10001 })).Parse(RoomShortChatS2C.Parser);
+            var emote = (await guest.Call(CmdIds.SendChatC2S, new SendChatC2S { ExpressionId = 120101001 })).Parse(SendChatS2C.Parser);
+            Check(phrase.Index == 10001 && emote.ExpressionId == 120101001 && phrase.PlayerId == guest.Id && emote.PlayerId == guest.Id, "configured chat ids");
             Check(joined.Players.Count == 2 && joined.Pwd == "" && joined.Players[1].Id == guest.Id, "password join, private credentials");
             await host.Read(CmdIds.JoinRoomS2C);
             await guest.Call(CmdIds.StartGameC2S, new StartGameC2S(), true);
@@ -268,6 +273,14 @@ internal sealed class Peer : IDisposable
             await host.Call(CmdIds.RefreshRoomStateC2S, new RefreshRoomStateC2S { Progress = 100 });
             phase = (await host.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
             Check(phase.State == Room.Types.State.Ready1 && phase.Players[0].Id == guest.Id, "loading barrier + seat exchange");
+            var initialIds = phase.Monsters.Select(m => m.Id).ToArray();
+            Check(initialIds.Length > 0 && initialIds.Distinct().Count() == initialIds.Length &&
+                phase.Monsters.All(m => m.RoomId == phase.Id && m.Id == m.Hero.PlayerId && m.Id is >= 200000 and <= 724287) &&
+                phase.Players.All(p => !initialIds.Contains(p.Id)), "opening monster identities");
+            var guestPhase = (await guest.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
+            Check(guestPhase.Id == phase.Id && guestPhase.Monsters.Select(m => m.Id).SequenceEqual(initialIds) &&
+                guestPhase.Monsters.All(m => m.RoomId == guestPhase.Id && m.Id == m.Hero.PlayerId),
+                "both seats see the same monster identities");
             var rollback = (await host.Call(CmdIds.RefreshRoomStateC2S,
                 new RefreshRoomStateC2S { Progress = 65 })).Parse(RefreshRoomStateS2C.Parser);
             Check(rollback.Progress == 100 && (await guest.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S()))
@@ -279,6 +292,8 @@ internal sealed class Peer : IDisposable
             var hand = game.Room.Players.First(p => p.Id == guest.Id).Hero.Cards;
             hand.Clear();
             hand.Add(new CardInfo { CardId = 21001, UniqueId = 898989 });
+            // 身份测试要精确检查一次赠牌和一次成长。排除灵光一闪的额外随机复制。
+            if (identityScenario) game.Room.RoomTerms.Remove(60009);
             const int sharedSkill = 999999;
             for (int i = 0; i < game.Room.Players.Count; i++)
                 game.Room.Players[i].Hero.SkillCds[sharedSkill] = 2 + i;
@@ -305,20 +320,52 @@ internal sealed class Peer : IDisposable
                 var hiro = game.Room.Players.Single(p => p.Id == host.Id);
                 Check(hiro.Hero.Buffs.Values.Any(b => b.BuffId == 3071301 && b.Progress == 1), "Hiro revive ready with Emma");
                 int oldH = hiro.Hero.Cards.Count, oldE = emma.Hero.Cards.Count;
-                await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { UseSkill = true, SkillId = 30802, TargetIds = { host.Id } });
+                await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { UseSkill = true, SkillId = 30802, TargetIds = { host.Id }, Info = new ActionInfo { Sn = prompt.Sn } });
                 async Task<party.model.Action> FindAction(Peer peer, int id)
                 {
                     var pa = (await peer.Read(CmdIds.PredictActionS2C)).Parse(PredictActionS2C.Parser).Actions.Single();
-                    Check(pa.Id == id && pa.PlayerId == guest.Id, "correct seat for prompt " + pa.Id + " expected " + id);
+                    Check(pa.Id == id && pa.PlayerId == guest.Id,
+                        $"peer {peer.Id} saw {pa.Id}@{pa.PlayerId} sn={pa.Sn}, expected {id}@{guest.Id}");
                     return pa;
                 }
-                await FindAction(guest, 5403);
-                await FindAction(host, 5403);
-                await guest.Call(CmdIds.SelectCardC2S, new SelectCardC2S { Idx = 1 });
-                await host.Read(CmdIds.SelectCardS2C);
-                await FindAction(guest, 5055);
-                await FindAction(host, 5055);
-                Check(hiro.Hero.Cards.Count == oldH + 1 && emma.Hero.Cards.Count == oldE + 1 && emma.Hero.Cards.Last().CardId == hiro.Hero.Cards.Last().CardId, "guest gives host card and gains copy");
+                var discovery = await FindAction(guest, CmdIds.SelectCardC2S);
+                var menu = SelectCardC2S.Parser.ParseFrom(discovery.Data);
+                Check(discovery.Equals(await FindAction(host, CmdIds.SelectCardC2S)) && menu.TargetPlayerId == host.Id &&
+                    menu.SkillId == 30802 && menu.CardIds.Count == 3, "both seats see the same Emma offer for Hiro");
+                int picked = menu.CardIds[1];
+                var choice = new SelectCardC2S { Idx = 1, Info = new ActionInfo { Sn = discovery.Sn } };
+                choice.CardIds.AddRange(menu.CardIds);
+                var stale = choice.Clone();
+                stale.Info.Sn = prompt.Sn;
+                await guest.Call(CmdIds.SelectCardC2S, stale, true);
+                Check(discovery.Equals(await FindAction(guest, CmdIds.SelectCardC2S)) &&
+                    hiro.Hero.Cards.Count == oldH && emma.Hero.Cards.Count == oldE,
+                    "stale choice preserves both hands and the current offer");
+                var receipt = await guest.Call(CmdIds.SelectCardC2S, choice);
+                var result = receipt.Parse(SelectCardS2C.Parser);
+                Check(result.PlayerId == guest.Id && result.CardId == picked &&
+                    (await host.Read(CmdIds.SelectCardS2C)).Body.SequenceEqual(receipt.Body), "both seats confirm the same selection");
+                var follow = await FindAction(guest, CmdIds.UseEffectCardC2S);
+                Check(follow.Equals(await FindAction(host, CmdIds.UseEffectCardC2S)) && follow.Sn != discovery.Sn &&
+                    game.Room.Players[game.Room.PlayerIdx].Id == guest.Id && UseEffectCardC2S.Parser.ParseFrom(follow.Data).NotUseSkill,
+                    "both seats retain Emma on cooldown with a fresh card prompt");
+                Check(hiro.Hero.Cards.Count == oldH + 1 && emma.Hero.Cards.Count == oldE + 1 &&
+                    hiro.Hero.Cards.Last().CardId == picked && emma.Hero.Cards.Last().CardId == picked &&
+                    hiro.Hero.Cards.Last().UniqueId != emma.Hero.Cards.Last().UniqueId, "guest gives host card and gains a distinct copy");
+
+                // 技能前的跳过指令和上一阶段的掷骰指令即使迟到，也不能替玩家操作。
+                var afterGift = emma.Hero.Clone();
+                await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { Info = new ActionInfo { Sn = prompt.Sn } }, true);
+                Check(follow.Equals(await FindAction(guest, CmdIds.UseEffectCardC2S)) && emma.Hero.Equals(afterGift),
+                    "a delayed skip leaves the new card prompt and both cards intact");
+                var skip = await guest.Call(CmdIds.UseEffectCardC2S, new UseEffectCardC2S { Info = new ActionInfo { Sn = follow.Sn } });
+                Check((await host.Read(CmdIds.UseEffectCardS2C)).Body.SequenceEqual(skip.Body), "both peers see the current skip once");
+                var movePrompt = await FindAction(guest, CmdIds.ThrowDiceC2S);
+                Check(movePrompt.Equals(await FindAction(host, CmdIds.ThrowDiceC2S)) && movePrompt.Sn != follow.Sn &&
+                    ThrowDiceC2S.Parser.ParseFrom(movePrompt.Data).IsMoveNow, "skip leads to the same immediate roll on both seats");
+                await guest.Call(CmdIds.ThrowDiceC2S, new ThrowDiceC2S { Info = new ActionInfo { Sn = follow.Sn } }, true);
+                Check(movePrompt.Equals(await FindAction(guest, CmdIds.ThrowDiceC2S)) && emma.Hero.Equals(afterGift),
+                    "a delayed roll leaves the current roll available");
 
                 var monster = game.Room.Monsters.First();
                 // Force a deterministic fight after the normal LAN skill exchange.
@@ -336,8 +383,12 @@ internal sealed class Peer : IDisposable
                 await guest.Call(CmdIds.BattleUseCardC2S, new BattleUseCardC2S { Info = new ActionInfo { Sn = card.Sn } }, true);
                 Check(card.Sn != confirm.Sn && (await FindAction(guest, 5035)).Equals(confirm), "stale confirm preserves fresh decision");
                 await guest.Call(CmdIds.BattleUseCardC2S, new BattleUseCardC2S { CardUid = 0, Info = new ActionInfo { Sn = confirm.Sn } });
-                await FindAction(guest, 5037);
-                await FindAction(host, 5037);
+                var attack = await FindAction(guest, 5037);
+                Check(attack.Equals(await FindAction(host, 5037)), "attack prompt at both seats");
+                await guest.Call(CmdIds.BattleThrowDiceC2S, new BattleThrowDiceC2S { Info = new ActionInfo { Sn = confirm.Sn } }, true);
+                Check(attack.Equals(await FindAction(guest, 5037)), "late attack preserves live dice prompt");
+                var rolled = await guest.Call(CmdIds.BattleThrowDiceC2S, new BattleThrowDiceC2S { Info = new ActionInfo { Sn = attack.Sn } });
+                Check((await host.Read(CmdIds.BattleThrowDiceS2C)).Body.SequenceEqual(rolled.Body), "current attack accepted at both seats");
                 Console.WriteLine("LAN IDENTITY PASS");
                 return;
             }

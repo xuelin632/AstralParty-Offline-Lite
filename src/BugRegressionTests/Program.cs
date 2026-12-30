@@ -6,7 +6,7 @@ using OfflineServer.Protocol;
 using party.model;
 using party.protocol;
 
-// No sockets or AccountStore are created: every scenario uses an in-memory room and push sink.
+// No sockets. Appearance tests use a temporary profile, never the player's save.
 internal static partial class Program
 {
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -14,8 +14,9 @@ internal static partial class Program
 
     private static async Task<int> Main(string[] args)
     {
-        string projectRoot = args.Length > 0 ? Path.GetFullPath(args[0]) : @"E:\MINE\AstralParty-Offline";
-        _configs = new ConfigStore(Path.Combine(projectRoot, "ServerData"), Path.Combine(projectRoot, "ServerData", "configs"));
+        string projectRoot = args.Length > 0 ? Path.GetFullPath(args[0]) : Environment.CurrentDirectory;
+        string dataRoot = args.Contains("--server-data") ? projectRoot : Path.Combine(projectRoot, "ServerData");
+        _configs = new ConfigStore(dataRoot, Path.Combine(dataRoot, "configs"));
         Console.WriteLine($"Assembly: {typeof(GameRoom).Assembly.Location}");
         Console.WriteLine($"Land.DrawCard Params=[{string.Join(",", _configs.GetLandParams(LandType.DrawCard))}]");
         var tests = new (string Name, Func<Task> Run)[]
@@ -194,6 +195,33 @@ internal static partial class Program
             ("LAN identity pvp", () => CheckLanIdentity("pvp")),
             ("LAN identity bond", () => CheckLanIdentity("bond")),
             ("LAN identity give", () => CheckLanIdentity("give")),
+            ("Monster IDs identity", () => CheckMonsterIds("identity")),
+            ("Monster IDs stable", () => CheckMonsterIds("stable")),
+            ("Monster IDs rooms", () => CheckMonsterIds("rooms")),
+            ("Monster IDs long match", () => CheckMonsterIds("long match")),
+            ("Monster IDs occupied", () => CheckMonsterIds("occupied")),
+            ("Monster IDs invalid", () => CheckMonsterIds("invalid")),
+            ("Monster IDs refresh", () => CheckMonsterIds("refresh")),
+            ("Monster IDs boosted", () => CheckMonsterIds("boosted")),
+            ("Monster IDs clear", () => CheckMonsterIds("clear")),
+            ("Monster IDs opening", () => CheckMonsterIds("opening")),
+            ("Monster IDs library", () => CheckMonsterIds("library")),
+            ("Monster IDs reuse", () => CheckMonsterIds("reuse")),
+            ("Monster IDs tie", () => CheckMonsterIds("tie")),
+            ("Monster IDs mixed queue", () => CheckMonsterIds("mixed queue")),
+            ("Monster IDs mixed tile", () => CheckMonsterIds("mixed tile")),
+            ("Skill continuation empty", () => SkillFollowUp("empty")),
+            ("Skill continuation legal", () => SkillFollowUp("legal")),
+            ("Skill continuation spent", () => SkillFollowUp("spent")),
+            ("Skill continuation extra", () => SkillFollowUp("extra")),
+            ("Skill continuation shop", () => SkillFollowUp("shop")),
+            ("Skill continuation pvp", () => SkillFollowUp("pvp")),
+            ("Skill continuation gift", () => SkillFollowUp("gift")),
+            ("Skill continuation card", () => SkillFollowUp("card")),
+            ("Emma 5403 battle out of range keeps empty menu", () => EmmaAfterDiscovery(10006, 6, 0, CmdIds.UseEffectCardC2S)),
+            ("Emma 5403 battle at range keeps cannon", () => EmmaAfterDiscovery(10006, 5, 0, CmdIds.UseEffectCardC2S, 21001)),
+            ("Emma 5403 playable Growth copy", () => EmmaAfterDiscovery(20006, 6, 0, CmdIds.UseEffectCardC2S, 20006)),
+            ("Emma 5403 spent limit rolls despite copy", () => EmmaAfterDiscovery(20006, 6, 1, CmdIds.ThrowDiceC2S)),
             ("LAN identity death", () => CheckLanIdentity("death")),
             ("LAN identity death-odd", () => CheckLanIdentity("death-odd")),
             ("LAN identity death-bond", () => CheckLanIdentity("death-bond")),
@@ -223,6 +251,10 @@ internal static partial class Program
             ("Laser counter presentation 0", () => CounterPresentation(0)),
             ("Laser counter presentation 20003", () => CounterPresentation(20003)),
             ("Laser counter presentation 20015", () => CounterPresentation(20015)),
+            ("Appearance defaults and missing or invalid options", () => CheckAppearance("defaults")),
+            ("Appearance inventory and all six slots", () => CheckAppearance("inventory")),
+            ("Appearance legacy profile round trip", () => CheckAppearance("restore")),
+            ("Appearance hero selection and skin confirmation", () => CheckAppearance("room")),
             ("PVE NancyRemote", () => CheckEdge("NancyRemote")),
             ("PVE NancyUpgrade", () => CheckEdge("NancyUpgrade")),
             ("PVE NancyFinish", () => CheckEdge("NancyFinish")),
@@ -448,7 +480,7 @@ internal static partial class Program
         else if (args.Contains("--review-only")) tests = FollowupCases().ToArray();
         else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
         else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).Concat(IssueFiveCases())
-            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).Concat(Release122Cases()).Concat(Release123Cases()).Concat(Audit124Cases()).ToArray();
+            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).Concat(Release122Cases()).Concat(Release123Cases()).Concat(Audit124Cases()).Concat(Repair125Cases()).Concat(Repair126Cases()).ToArray();
         if (args.Contains("--transport-forest"))
             tests = tests.Where(t => t.Name.StartsWith("Transport ") || t.Name.StartsWith("Card20 ") || t.Name.StartsWith("Forest20 ")).ToArray();
         if (args.Contains("--pve-report"))
@@ -460,6 +492,20 @@ internal static partial class Program
         if (args.Contains("--release122")) tests = Release122Cases().ToArray();
         if (args.Contains("--release123")) tests = Release123Cases().ToArray();
         if (args.Contains("--audit124")) tests = Audit124Cases().ToArray();
+        if (args.Contains("--repair126")) tests = Repair126Cases().ToArray();
+        if (args.Contains("--skill-followup")) tests = tests.Where(t => t.Name.StartsWith("Skill continuation ", StringComparison.Ordinal)).ToArray();
+        if (args.Contains("--monster-ids")) tests = tests.Where(t => t.Name.StartsWith("Monster IDs ", StringComparison.Ordinal)).ToArray();
+        if (args.Contains("--repair129"))
+            tests = tests.Where(t => t.Name.StartsWith("Monster IDs ", StringComparison.Ordinal) ||
+                t.Name.StartsWith("Skill continuation ", StringComparison.Ordinal) ||
+                t.Name.StartsWith("Emma 5403 ", StringComparison.Ordinal)).Concat(Repair126Cases()).ToArray();
+        if (args.Contains("--repair128"))
+            tests = tests.Where(t => t.Name.StartsWith("Skill continuation ", StringComparison.Ordinal) ||
+                t.Name.StartsWith("Emma 5403 ", StringComparison.Ordinal)).Concat(Repair126Cases()).ToArray();
+        if (args.Contains("--repair127"))
+            tests = tests.Where(t => t.Name.StartsWith("Emma 5403 ", StringComparison.Ordinal)).Concat(Repair126Cases()).ToArray();
+        if (args.Contains("--repair125")) tests = Repair125Cases().ToArray();
+        if (args.Contains("--appearance")) tests = tests.Where(t => t.Name.StartsWith("Appearance ", StringComparison.Ordinal)).ToArray();
         int failures = 0;
         foreach (var test in tests)
         {
@@ -1722,8 +1768,7 @@ internal static partial class Program
             Set(remBattle, "PendingDamage", 1);
             Set(remBattle, "PendingNeedFightBack", false);
             await Call(f.Game, "FinalizeSingleStrikeAndNextAsync");
-            Require(Get<int>(f.Game, "_currentTurnIndex") == 0 && PendingCommand(f.Game) == CmdIds.ThrowDiceC2S,
-                "After surviving 30702 remote battle, 307 should resume pre-roll card phase.");
+            await CheckSkillMenuAndSkip(f);
 
             // 倒地触发 30715（308 使 307 获牌）+ 30812（308 复制同卡）
             int hiroCardsBefore = f.Player.Hero.Cards.Count;
@@ -2029,7 +2074,10 @@ internal static partial class Program
         Require(PendingCommand(f.Game) == CmdIds.RelicContendC2S, "Clue milestone 3 should prompt RelicContendC2S (5413).");
 
         await f.Game.HandleRelicContendSelectAsync(701L, new RelicContendSelectC2S { RelicId = 50098 }, f.Player.Id);
-        await f.Game.HandleRelicContendAsync(702L, new RelicContendC2S(), f.Player.Id);
+        var ticket = Get<Dictionary<long, long>>(f.Game, "_libContendSn")[f.Player.Id];
+        await f.Game.HandleRelicContendAsync(702L, new RelicContendC2S { Info = new ActionInfo { Sn = ticket + 1 } }, f.Player.Id);
+        Require(PendingCommand(f.Game) == CmdIds.RelicContendC2S, "Stale evolution must not lock a choice.");
+        await f.Game.HandleRelicContendAsync(704L, new RelicContendC2S { Info = new ActionInfo { Sn = ticket } }, f.Player.Id);
         await f.Game.HandleRelicContendPkEndAsync(703L, new RelicContendPkEndC2S(), f.Player.Id);
 
         Require(f.Sink.Pushes.OfType<RelicContendResultS2C>().Any(), "RelicContend must broadcast RelicContendResultS2C (1125).");

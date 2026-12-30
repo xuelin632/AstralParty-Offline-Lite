@@ -215,9 +215,13 @@ public sealed partial class GameRoom
         if(count<=0 || !LivingMonsters(1065).Any()) return;
         int old=_mindLost;
         _mindLost+=count;
-        foreach(var boss in LivingMonsters(1065)) PutHeroStatus(boss,10651101,106511,_mindLost,0,fx);
+        foreach (var boss in LivingMonsters(1065))
+        {
+            PutHeroStatus(boss, 10651101, 106511, _mindLost, 0, fx);
+            ResolveAnalysisApex(boss, fx);
+        }
         int gain = AnalysisStats(_mindLost) - AnalysisStats(old);
-        foreach (var x in LivingMonsters(1065, 1066))
+        foreach (var x in LivingMonsters(1065, 1066, 1061).Where(m => m.Hero.HeroId != 1061 || HasStatus(m, 6011301)))
         {
             if (gain > 0) AdjustHeroStats(x, gain, gain, fx);
             if (old < 9 && _mindLost >= 9) SyncMonsterSpeed(x, fx);

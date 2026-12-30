@@ -170,9 +170,13 @@ internal static partial class Program
                 await Cast(f, target: enemy.Id);
                 Require(enemy.Hero.Hp == 15 && enemy.Hero.NodeId == 1 && f.Sink.BattlePrompts().Single() == enemy.Id, "Pull prompt");
                 await g.HandleAskBattleAsync(51, new AskBattleC2S { IsBattle = true }, ally.Id);
+                long question = Get<long>(Get<object>(g, "_pending"), "Sn");
+                await g.HandleAskBattleAsync(52, new AskBattleC2S { IsBattle = true, Info = new ActionInfo { Sn = question + 1 } }, p.Id);
+                Require(f.Sink.Frames.Single(x => x.UpSn == 52).Error != 0 && Get<object>(g, "_battle") == null &&
+                    Get<long>(Get<object>(g, "_pending"), "Sn") == question, "Wrong prompt started a fight");
                 f.RequireTarget(enemy.Id);
                 await f.Decline();
-                Require(PendingCommand(g) == CmdIds.ThrowDiceC2S && Get<int>(g, "_currentTurnIndex") == 0, "Lost roll after pull");
+                await CheckSkillMenuAndSkip(f);
                 break;
             case 111:
                 await Begin(f);

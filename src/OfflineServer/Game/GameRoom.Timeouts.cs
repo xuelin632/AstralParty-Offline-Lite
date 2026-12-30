@@ -19,6 +19,11 @@ public sealed partial class GameRoom
                 return false;
             switch (action.Id)
             {
+                case CmdIds.SelectRewardCardC2S:
+                    if (_rewardOffer is not { } offer || offer.PlayerId != id || offer.Sn != action.Sn) return false;
+                    run = () => HandleSelectRewardCardAsync(0, new() { Info = new ActionInfo { Sn = action.Sn },
+                        Idx = Random.Shared.Next(offer.Ids.Length) }, id);
+                    break;
                 case CmdIds.SelectRelicC2S when _missionChoices.Count > 0:
                     if (!_missionChoices.TryGetValue(id, out var ticket) || ticket.Sn != action.Sn) return false;
                     int selected = ticket.Offers.IndexOf(ChooseBotRelic(p, ticket.Offers));
@@ -36,9 +41,12 @@ public sealed partial class GameRoom
                     run = () => HandleBranchVoteAsync(0, id, 0, true, action.Sn);
                     break;
                 case CmdIds.RelicContendC2S:
-                    if (!_libMilestone3EvolvePending || _evolutionReady.Contains(id)) return false;
-                    int free = Lib82016EvolvedRelicIds.FirstOrDefault(x => !_libContendSelections.ContainsValue(x));
-                    run = () => HandleRelicContendAsync(0, new RelicContendC2S { RelicIds = { free } }, id);
+                    if (!_libMilestone3EvolvePending || _evolutionReady.Contains(id) ||
+                        !_libContendSn.TryGetValue(id, out long expected) || expected != action.Sn) return false;
+                    int free = _libContendSelections.GetValueOrDefault(id);
+                    if (free == 0) free = Lib82016EvolvedRelicIds.FirstOrDefault(x => !_libContendSelections.ContainsValue(x));
+                    if (free == 0) return false;
+                    run = () => HandleRelicContendAsync(0, new RelicContendC2S { Info = new ActionInfo { Sn = action.Sn }, RelicIds = { free } }, id);
                     break;
                 case CmdIds.BattleUseCardC2S:
                     if (_battle == null || !_battle.InCardPhase || _battle.DicePhaseStarted) return false;

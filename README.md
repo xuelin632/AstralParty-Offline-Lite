@@ -1,10 +1,14 @@
 # Astral Party Offline Lite
 
-[下载 1.1.24-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.24-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+> **最新公开发布版：`1.1.29-lan.1`**（单机 + 局域网联机，全量版与轻量版互通；房主与客机请使用同一版本）。
+>
+> 自 `1.1.24-lan.1` 以来累计完成 1.1.25–1.1.29 五轮修复与升级：涵盖 40 项畸变词条全核对、合作商店与连续战斗旧操作防错、艾玛与全角色技能后出牌流程修复、CesiumLoader 4.7.0 升级，以及**发行包不再内置上游加载器二进制、改为首次启动按固定 SHA-256 自动从上游获取**。
+
+[下载 1.1.29-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.29-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 > **二次创作与来源标注**：欢迎基于本项目进行二次开发、游玩视频、演示及教程创作。如公开发布相关内容，请在简介或正文中注明原项目及链接：[AstralParty-Offline-Lite](https://github.com/xuelin632/AstralParty-Offline-Lite)（维护者：[@xuelin632](https://github.com/xuelin632)，并感谢所有贡献者）。此为社区倡议，不构成对 AGPL-3.0 的额外限制。
 
-适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具、本项目编写的离线服务端 / 局域网联机桥 / OfflineMod，以及来自 [@higashitaniyume](https://github.com/higashitaniyume) 开源项目 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.2.0 的原版加载器与六项辅助模组。无需安装 SDK、开发工具或单独下载加载器；包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
+适用于 Windows 64 位、Steam 国服和 3.3.0 资源目录。免编译包自带 .NET 10 运行环境、资源读取工具及本项目编写的离线服务端 / 局域网联机桥 / OfflineMod；不再在发行包内打包上游加载器与上游模组二进制，首次运行 `Play.cmd` / `Lan.cmd` 时会按已签名清单与固定 SHA-256 自动从 [@higashitaniyume](https://github.com/higashitaniyume) 的 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader) 4.7.0 官方发布页下载并安装原版加载器与六项辅助模组（也支持手动提前放入同目录离线安装）。包内不提供游戏客户端、游戏美术、热更新资源、存档或玩家数据。
 
 ---
 
@@ -15,7 +19,7 @@
 2. **下载免编译发行包**：从上方链接下载名称以 **`win-x64.zip`** 结尾的压缩包（代码页的 Download ZIP 和 Release 中的 Source code 都是源码）。  
    若 Windows 阻止运行脚本，请先核对发布页的 SHA-256 并确认来源，右键 ZIP 属性勾选**“解除锁定”**后再重新解压。
 3. **解压到独立目录**：把整个压缩包解压到与国服**相同的 NTFS 分区**，建议使用较短路径（例如 `D:\Games\APLite`）。请勿覆盖 Steam 目录，也不要在压缩包内直接运行。
-4. **双击启动**：双击 **`Play.cmd`** 即可。首次准备本地文件后会弹出 Windows 管理员权限确认，仅用于给副本中的客户端、本地目录服务和游戏服务添加出站限制；游戏本身仍以普通用户权限运行。以后每次游玩双击同一文件即可。
+4. **双击启动**：双击 **`Play.cmd`** 即可。首次准备本地文件时会自动联网拉取上游原版 `cesium-loader-4.7.0.zip`（约 2.8 MB）并严格校验固定 SHA-256（若网络无法直连 GitHub，可按下方常见问题手动放进解压目录离线完成）；随后会弹出 Windows 管理员权限确认，仅用于给副本中的客户端、本地目录服务和游戏服务添加出站限制；游戏本身仍以普通用户权限运行。安装完成后以后每次游玩均可完全离线，直接双击同一文件即可。
 
 > **常用快捷键 & 注意事项**
 > - 内置动画加速（来自上游 CesiumLoader 的 `SpeedHackMod`，初次运行默认 2 倍速）：按 **`Delete`** 切换原速 / 记忆倍率，按 **`Alt + =`** 加速、**`Alt + -`** 减速（每次 0.5 倍）。
@@ -41,6 +45,27 @@
 </details>
 
 ---
+
+## 1.1.29-lan.1 · 发行包瘦身按 SHA-256 拉取上游、商店/战斗/技能防错与 40 项畸变词条全核对（含 1.1.25–1.1.29 累计更新）
+
+- **发行包架构升级（1.1.29）**：
+  - 免编译发行 ZIP **不再直接打包上游加载器与上游辅助模组二进制**，改为内置经 RSA 签名的 `Payload\Loader\Upstream.json` 清单；首次双击 `Play.cmd` / `Lan.cmd` 时按固定 SHA-256 自动从上游官方发布页下载 `cesium-loader-4.7.0.zip`（约 2.8 MB）并按白名单校验提取，随后每次启动完全离线并继续核验已安装上游组件哈希。
+  - 支持将上游原包提前放到解压目录或通过 `-LoaderZip` / `AP_LITE_LOADER_ZIP` 离线安装，下载失败不留半成品 `.local` 目录。
+- **房间实体编号与登场顺序统一（1.1.29）**：
+  - 合作模式按房间分配怪物临时编号，统一开局、增援、召唤与复活时的实体信息与房间号同步。
+  - 独立记录怪物创建先后顺序，混合同权重队列与同格遭遇排序不再依赖实体编号大小。
+- **商店、连续战斗与角色技能后续修复（1.1.27–1.1.28）**：
+  - **商店防卡住**：帕露南使用「网络购物」转账刷新商店后，过期关店或重复转账请求会拒绝并重发当前提示，不再清掉待操作导致卡死。
+  - **连续战斗防串操作**：询战、攻击掷骰、反击防御与发现选牌/出牌/掷骰均核对非零操作序号，防止旧操作误消耗新战斗或新阶段提示。
+  - **技能后出牌流程**：合作模式与礼物大作战中，艾玛（`30802`）及各角色发动主动技能后只要仍有出牌次数，即使当前手牌暂无合法目标也会停留在出牌阶段（可手动点移动），不再提前跳进掷骰；无剩余次数时仍正常进入掷骰。
+- **40 项畸变词条全核对与特殊模式精修（1.1.25–1.1.26）**：
+  - 完整核对并补齐全部 40 项畸变组件规则（含运动会 `83003` 四选一不重选主题、`60001` 有效短语/表情判定、`60002/60003` 刷鲨、`60006/60011/60013/60015` 冷却与雷云、`60009` 按每人每轮 3 次复制不扣公共库存、`60101–60103` 学院首领与问题学生、`60153` 轮次选牌四选一与超时代选、`60158/60159` 抢断与广域标记等）。
+  - **礼物大作战 & 幸运星**：统一礼物大作战阵营编号（守卫 `20` / 挑战方 `10`）与伤害/击倒/交付积分同步；幸运星按新入手牌唯一编号与统一倒地入口计数。
+  - **图书馆与卡牌/筹码细节**：修正图书馆线索进化筹码争抢锁定、过期确认拦截与落选分配；复制牌独立编号不扣公共牌池并保留临时标记与战斗费用；安全气囊（`50086`）按减伤后严格大于当前生命触发；补齐真梦梓撕咬战后清理与魔法学院延迟事件异常保护。
+- **上游加载器与模组升级至 CesiumLoader 4.7.0（1.1.25–1.1.26）**：
+  - 升级匹配 `CesiumLoader` 4.7.0 及新版辅助模组，启动器同时核对 SDK 声明与 DLL 文件版本，关闭加载器自动联网查更新；动画变速改由 Unity 时间缩放配合回合时钟独立控制。
+
+联机请全员更新到 `1.1.29-lan.1`（旧版无法互搜或加入），解压到新目录后使用 `Lan.cmd`，单机使用 `Play.cmd`。
 
 ## 1.1.24-lan.1 · 全合作地图、全角色机制、异变词条与特殊模式综合修复
 
@@ -218,6 +243,12 @@
 .\Play.cmd -GameRoot 'D:\SteamLibrary\steamapps\common\Astral Party'
 ~~~
 
+**首次准备无法自动下载上游加载器（网络或离线环境）**　用浏览器从 [CesiumLoader 4.7.0 官方发布页](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.7.0) 下载 `cesium-loader-4.7.0.zip`（固定 SHA-256：`AED021A273F7605FC4B0D80C6BD1018DDCC380AB1AD6B413CD92A62BE85E15D5`），直接放到本包解压目录（与 `Play.cmd` 同级），再重新双击 `Play.cmd` 或 `Lan.cmd` 即可自动识别并离线完成校验安装；也可显式指定路径或镜像地址：
+
+~~~powershell
+.\Play.cmd -LoaderZip 'D:\Downloads\cesium-loader-4.7.0.zip'
+~~~
+
 **出现 Missing bundles**　检查国服资源是否更新完整。若已有同版本备份，可指定备份中包含哈希子目录的 AssetBundles 文件夹。程序只按标识寻找缺包，不会向服务器下载或替换成其他版本：
 
 ~~~powershell
@@ -326,28 +357,28 @@
 
 ## 验证范围
 
-在国服 3.3.0 环境下，自动回归测试覆盖 65 组地图配置、375 行怪物难度配置以及局域网联机流程（当前全量回归 783 项 + 联机集成测试全通过）。自动测试不等同于逐个技能的官服对局复现，部分边界机制仍需实战样本继续对照完善。
+在国服 3.3.0 环境下，自动回归测试覆盖 65 组地图配置、375 行怪物难度配置以及局域网联机流程（当前轻量版全量回归 891 项 + 联机集成测试全通过）。自动测试不等同于逐个技能的官服对局复现，部分边界机制仍需实战样本继续对照完善。
 
 ## 从源码构建
 
-开发者需要 .NET 10 SDK x64、Windows PowerShell 5.1 和支持独立 profile 的 CesiumLoader。将 `AP_LITE_LOADER` 设为可信加载器所在目录，其中应有 `version.dll` 和 `AstralParty_ModLoader`。默认检查本机国服目录，首次还原 NuGet 包可能需要联网。
+开发者需要 .NET 10 SDK x64、Windows PowerShell 5.1 和支持独立 profile 的 CesiumLoader 及其 SDK（均须 4.7.0 或更新）。将 `AP_LITE_LOADER` 设为可信加载器所在目录，其中应有 `version.dll` 和 `AstralParty_ModLoader`。默认检查本机国服目录，首次还原 NuGet 包可能需要联网。
 
 先运行 `.\Setup.ps1 -Check` 验证。运行 `Setup.cmd` 构建本地副本，然后在同一用户的管理员 Windows PowerShell 中运行 `.\Firewall.ps1`，最后以普通用户运行 `Start.cmd`。源码目录内的 `Play.cmd` 只提供下载提示。
 
-发布维护脚本 `Publish.ps1` 使用预检目录的 `src\Protocol`、上游原始 `cesium-loader-4.2.0.zip`、第三方声明目录和一个新工作目录。签名前会运行联机回归测试。如果预检生成的 `ServerData` 不在 `src` 同级目录，用 `-TestServerData` 指定其路径。脚本只生成待测试的发行目录，不上传任何文件。请勿发布本地构建目录、开发用 `Protocol`、Steam 目录、`.local` 或玩家文件。
+发布维护脚本 `Publish.ps1` 使用预检目录的 `src\Protocol`、上游原始 `cesium-loader-4.7.0.zip`、第三方声明目录和一个新工作目录。签名前会运行联机回归测试。如果预检生成的 `ServerData` 不在 `src` 同级目录，用 `-TestServerData` 指定其路径。脚本只生成待测试的发行目录，不上传任何文件。请勿发布本地构建目录、开发用 `Protocol`、Steam 目录、`.local` 或玩家文件。
 
 ## 开源协议与声明
 
 - **本仓库开源协议**：本项目自研源码采用标准 **[GNU Affero General Public License v3.0 (GNU AGPL-3.0)](LICENSE)** 协议发布。再分发原版或修改版时须遵守适用的版权声明保留、修改标记及对应源码提供要求；修改版支持远程网络交互时，须按第 13 条向远程交互用户提供对应源码获取方式。仅供本地私人使用且未分发的修改，不因修改本身而产生公开源码的义务。
 - **历史版本授权**：自 2026 年 12 月 23 日起，本仓库此前发布的全部历史版本中，由维护者享有著作权并有权许可的自研源码，以及已取得相应授权的贡献，统一按 GNU AGPL-3.0 授权。旧版未附带 `LICENSE` 文件不影响本声明授予的许可。本声明不变更第三方组件、原游戏资源的权利，也不撤销此前已合法取得的授权。
 - **适用范围边界**：上述协议**仅适用于本仓库的自研源码**，不包含亦不授予任何原游戏客户端、美术、音效、热更新资源或配置表的再分发权利。请使用你自己的合法 Steam 游戏副本。
-- **上游与第三方组件协议**：免编译发行包附带的未修改 `CesiumLoader` 4.2.0 与六项原版辅助模组分别遵循其各自的开源协议（`CesiumLoader` 本体为 GNU AGPL-3.0，SDK 为 MIT，详情见 `Payload\Loader`），其余第三方开源依赖（`.NET`、`ASP.NET Core`、`AssetsTools.NET`、`Google.Protobuf` 等）的许可与版权声明见 `Payload\Notices`。
+- **上游与第三方组件协议**：免编译发行包不直接打包上游加载器与上游模组二进制；首次准备阶段按固定 SHA-256 从上游官方发布页获取的未修改 `CesiumLoader` 4.7.0 与六项原版辅助模组分别遵循其各自的开源协议（`CesiumLoader` 本体为 GNU AGPL-3.0，SDK 为 MIT，安装后许可证与声明位于运行目录 `Client\` 与 `Client\AstralParty_ModLoader\`），其余第三方开源依赖（`.NET`、`ASP.NET Core`、`AssetsTools.NET`、`Google.Protobuf`、`CesiumLoader.SDK`）的许可与版权声明见 `Payload\Notices`。
 
 ## 致谢与第三方组件
 
-- **模组加载器与内置辅助模组原作者**：感谢 [@higashitaniyume](https://github.com/higashitaniyume)（Yume Higashitani）开源的 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)！本发行包直接使用了上游原版核心组件、SDK 及以下六项原版辅助模组（非本项目原创）：
+- **模组加载器与内置辅助模组原作者**：感谢 [@higashitaniyume](https://github.com/higashitaniyume)（Yume Higashitani）开源的 [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)！首次准备阶段会按固定 SHA-256 自动从上游官方发布页获取原版核心组件、SDK 及以下六项原版辅助模组（非本项目原创）：
   - `CombatOddsMod`（战斗胜率助手）、`ForkDirectionMod`（岔路地块标记）、`MapPeekMod`（选人地图预览）、`ShopRelicPeekMod`（商店与筹码看板）、`SpeedHackMod`（动画加速）、`TurnClockMod`（回合时钟）。
-  - 对应源码与许可：[CesiumLoader 4.2.0 对应提交及 mods 目录](https://github.com/higashitaniyume/CesiumLoader/tree/79e9baa0edc903e8ef2eb5d51f2e131a607126f1) · [源码归档](https://github.com/higashitaniyume/CesiumLoader/archive/79e9baa0edc903e8ef2eb5d51f2e131a607126f1.zip) · [上游发布](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.2.0)。AGPL-3.0 许可证与声明见 `Payload\Loader`，SDK 使用 MIT 许可证。
+  - 对应源码与许可：[CesiumLoader 4.7.0 对应提交及 mods 目录](https://github.com/higashitaniyume/CesiumLoader/tree/modloader-4.7.0) · [源码归档](https://github.com/higashitaniyume/CesiumLoader/archive/refs/tags/modloader-4.7.0.zip) · [上游发布](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.7.0)。AGPL-3.0 许可证与声明随上游包安装至运行目录，SDK 使用 MIT 许可证。
 - **问题反馈与测试贡献**：感谢 [@YouBaoWW](https://github.com/YouBaoWW)（Issue #2/#3/#5/#6/#7/#8 及多项合作补丁与测试）与 [@retr0qwq](https://github.com/retr0qwq)（Issue #4）以及所有参与实测反馈的玩家！
 - **其他开源依赖**：[.NET](https://github.com/dotnet/runtime)、[ASP.NET Core](https://github.com/dotnet/aspnetcore)、[AssetsTools.NET](https://github.com/nesrak1/AssetsTools.NET)、[Google.Protobuf](https://github.com/protocolbuffers/protobuf) 等组件的许可证及声明见 `Payload\Notices`。
 

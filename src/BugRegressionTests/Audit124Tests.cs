@@ -302,7 +302,7 @@ internal static partial class Program
         f.Game.Room.Players.Add(a2);
         f.Game.Room.Players.Add(a3);
         Invoke(f.Game, "InitSpecialModeRulesOnMatchStartLocked");
-        Require(f.Player.Hero.TeamId == 2 && a1.Hero.TeamId == 1 && f.Player.Hero.MaxHp > 10,
+        Require(f.Player.Hero.TeamId == 20 && a1.Hero.TeamId == 10 && f.Player.Hero.MaxHp > 10,
             "Mode 7 should assign guard TeamId=2 with ChristmasParams stat boost and challengers TeamId=1.");
 
         // 6 gifts is not enough, 7 gifts wins

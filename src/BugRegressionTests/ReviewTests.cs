@@ -182,7 +182,7 @@ internal static partial class Program
         int max=p.Hero.UseCardMaxNum;
         if(entry==0)await g.HandleUseEffectCardAsync(55,req,p.Id);
         if(entry==1)await Call(g,"ResolveEffectCardLockedAsync",p,req,false,false);
-        if(entry==2)await Call(g,"ExecuteEffectCardPayloadLockedAsync",p,req);
+        if(entry==2)await Call(g,"ResolveCardInstanceAsync",p,req,true,false,null,null);
         if(entry==3){req.UseSkill=true;req.SkillId=(int)Invoke(g,"GetPlayerActiveSkillId",p);await g.HandleUseEffectCardAsync(55,req,p.Id);}
         if(entry==4){p.Hero.Hp=6;await PlayChipCard(f,20002,p);}
         Require(p.Hero.Cards.Count==1 && p.Hero.Cards[0].UniqueId==ash.UniqueId && ash.CardId==21022 && ash.PurifyNum==2,"ash removed");

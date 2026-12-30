@@ -5,6 +5,64 @@ using party.protocol;
 
 internal static partial class Program
 {
+    private static async Task EmmaAfterDiscovery(int pick, int distance, int used, int expected, params int[] playable)
+    {
+        using var f = new Fixture();
+        var g = f.Game;
+        var emma = f.Player;
+        emma.Hero.HeroId = 308;
+        emma.Hero.PlayerId = emma.Id;
+        emma.Hero.UseCardMaxNum = 1;
+        emma.Hero.Cards.Add(new CardInfo { CardId = 21001, UniqueId = 898989 });
+        var hiro = Actor(1_999_999_999, 307, 1, false);
+        hiro.Hero.PlayerId = hiro.Id;
+        g.Room.Players.Add(hiro);
+        g.Room.MapId = 82012;
+        g.Room.Difficulty = 4;
+        f.First.Hero.NodeId = f.Second.Hero.NodeId = emma.Hero.NodeId + distance;
+        Get<Dictionary<long, int>>(g, "_turnCardUsedCount")[emma.Id] = used;
+        await Call(g, "InitHero307And308PassivesOnMatchStartLocked");
+        await Call(g, "ResolveActiveSkillLockedAsync", emma,
+            new UseEffectCardC2S { UseSkill = true, SkillId = 30802, TargetIds = { hiro.Id } }, 600L);
+
+        var offer = f.Sink.Pushes.OfType<PredictActionS2C>().Last().Actions.Single();
+        Require(offer.Id == CmdIds.SelectCardC2S && offer.PlayerId == emma.Id, "Emma did not receive 5403");
+        // 只在内存用例固定候选。双端 LAN 用例另行核对原始广播与实际选中的牌。
+        var ctx = Get<object>(Get<object>(g, "_pending"), "Context");
+        var ids = (List<int>)ctx.GetType().GetProperty("CandidateCardIds").GetValue(ctx);
+        ids.Clear();
+        ids.AddRange(new[] { 20006, 10006, 10002 });
+        await g.HandleHero308DiscoverCardRawAsync(601L, new SelectCardC2S { Idx = ids.IndexOf(pick) }.ToByteArray(), emma.Id);
+        var next = f.Sink.Pushes.OfType<PredictActionS2C>().Last().Actions.Single();
+        Require(next.PlayerId == emma.Id && next.Sn != offer.Sn && next.Id == expected && PendingCommand(g) == expected,
+            $"Emma pick={pick}, distance={distance}, used={used}/1: got {next.Id}@{next.PlayerId}, expected {expected}@{emma.Id}");
+        Require(hiro.Hero.Cards.Single().CardId == pick && emma.Hero.Cards.Count == 2 &&
+            emma.Hero.Cards.Last().CardId == pick, "Gift or Growth copy mismatch");
+        if (expected == CmdIds.UseEffectCardC2S)
+        {
+            var menu = UseEffectCardC2S.Parser.ParseFrom(next.Data);
+            Require(menu.NotUseSkill && menu.CanUseCardIds.SequenceEqual(playable), "Incorrect playable cards or skill cooldown");
+            if (pick == 20006)
+            {
+                var afterGift = emma.Hero.Clone();
+                await g.HandleUseEffectCardAsync(602L, new UseEffectCardC2S
+                {
+                    CardId = pick, Info = new ActionInfo { Sn = offer.Sn }
+                }, emma.Id);
+                Require(f.Sink.Frames.Any(x => x.UpSn == 602L && x.CmdId == CmdIds.UseEffectCardS2C && x.Error != 0) &&
+                    emma.Hero.Equals(afterGift) && PendingCommand(g) == next.Id &&
+                    Get<Dictionary<long, int>>(g, "_turnCardUsedCount")[emma.Id] == used,
+                    "A delayed play must not consume the new card or use up a play");
+            }
+            await g.HandleUseEffectCardAsync(603L, new UseEffectCardC2S { Info = new ActionInfo { Sn = next.Sn } }, emma.Id);
+            var move = f.Sink.Pushes.OfType<PredictActionS2C>().Last().Actions.Single();
+            Require(move.Id == CmdIds.ThrowDiceC2S && move.PlayerId == emma.Id &&
+                ThrowDiceC2S.Parser.ParseFrom(move.Data).IsMoveNow, "Skipping must let Emma roll");
+        }
+        else
+            Require(!ThrowDiceC2S.Parser.ParseFrom(next.Data).IsMoveNow, "Exhausted turn should wait for a roll");
+    }
+
     private static async Task CheckLanIdentity(string test)
     {
         using var f = new Fixture();

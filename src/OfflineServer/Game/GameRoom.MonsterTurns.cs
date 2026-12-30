@@ -15,7 +15,7 @@ private int collected, dragonMilestone;
 
     private async Task GatherGourdAsync(Player p)
     {
-        if (Room.MapId != 82013 || p?.Hero?.Hp is not > 0 || IsMonsterActor(p)) return;
+        if ((Room.MapId != 82013 && !Room.RoomTerms.Contains(60107)) || p?.Hero?.Hp is not > 0 || IsMonsterActor(p)) return;
         int node = p.Hero.NodeId;
         if (!_landTraps.TryGetValue(node,out var list)) return;
         var items = list.Where(t=>t.SummonId==2300).ToArray();
@@ -36,7 +36,13 @@ private int collected, dragonMilestone;
             }
         }
         await BroadcastLandBuffNodeLockedAsync(node);
-        if (Room.CampId == 2027)
+        if (Room.RoomTerms.Contains(60107))
+        {
+            foreach (var item in items) GrantSkillCard(p, 10011, fx);
+            DrawCardsAllowOverflowLocked(p, items.Length);
+            fx.Add(BuildCardChangeEffect(p.Id, p.Hero));
+        }
+        else if (Room.CampId == 2027)
         {
             DrawCardsAllowOverflowLocked(p, 3 * items.Length);
             fx.Add(BuildCardChangeEffect(p.Id, p.Hero));
@@ -155,6 +161,7 @@ private int collected, dragonMilestone;
             // 排除主题专属词条（Special1/Special2/Special4）并广播 RoomRoundAddTermS2C（cmdID 1110）。
             var term=pool.MutatorPoolConfigureItems
                 .Where(t=>!Room.RoomTerms.Contains(t.MutatorId) &&
+                    (Room.MapId != 83003 || t.MutatorId is < 60111 or > 60114) &&
                     (!_configs.Mutator.InfoDict.TryGetValue(t.MutatorId,out var info) ||
                      !info.MutatorType.Any(mt=>mt is MutatorType.Special1 or MutatorType.Special2 or MutatorType.Special4)))
                 .OrderBy(_=>Random.Shared.Next()).FirstOrDefault();
@@ -166,7 +173,7 @@ private int collected, dragonMilestone;
                 if (term.MutatorId == 60008 && _barrelTermAddedRound < 0)
                     _barrelTermAddedRound = Room.Round;
                 else
-                    AddTermSpawns();
+                    AddTermEvent(term.MutatorId);
                 ApplyOpeningTermEffectsLocked(fx);
                 if (term.MutatorId == 60113)
                     foreach (var rf in LivingMonsters(1061)) EnhanceRefereeForTerm60113Locked(rf, fx);
@@ -256,36 +263,9 @@ private int collected, dragonMilestone;
         if (Has(106511) && Room.Round % 3 == 0)
         {
             var airship = await SpawnAtAsync(1066, h.NodeId);
-            if (airship?.Hero != null)
-            {
-                int bonusHp = _mindLost * 2;
-                int analysis = AnalysisStats(_mindLost);
-                var spawnFx = new List<HeroAttrEffect>();
-                if (bonusHp > 0)
-                {
-                    int oldHp = airship.Hero.Hp;
-                    airship.Hero.MaxHp += bonusHp;
-                    airship.Hero.Hp += bonusHp;
-                    spawnFx.Add(new HeroAttrEffect
-                    {
-                        PlayerId = airship.Id,
-                        Hp = new HeroHpChangeS2C
-                        {
-                            PlayerId = airship.Id,
-                            OriHp = oldHp,
-                            CurrHp = airship.Hero.Hp,
-                            MaxHp = airship.Hero.MaxHp,
-                            ChangeHp = bonusHp,
-                            RealChangeHp = bonusHp,
-                            RealHp = airship.Hero.Hp
-                        }
-                    });
-                }
-                if (analysis > 0) AdjustHeroStats(airship, analysis, analysis, spawnFx);
-                if (_mindLost >= 9) SyncMonsterSpeed(airship, spawnFx);
-                if (spawnFx.Count > 0)
-                    await PushHeroAttrsLockedAsync(m.Id, CauseOrigin.Types.source.Skill, 106511, spawnFx);
-            }
+            // CreateMonsterActor already included the current analysis bonuses in the spawn snapshot.
+            if (airship?.Hero != null && _mindLost >= 9)
+                SyncMonsterSpeed(airship, fx);
         }
         if(fx.Count>0) await PushHeroAttrsLockedAsync(m.Id,CauseOrigin.Types.source.Skill,0,fx);
     }

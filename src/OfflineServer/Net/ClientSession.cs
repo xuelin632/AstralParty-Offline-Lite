@@ -559,6 +559,9 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                 case CmdIds.BuyPlantC2S:
                     if (_room != null) await _room.HandleBuyPlantAsync(upSn, req.Parse(BuyPlantC2S.Parser), _playerId);
                     break;
+                case CmdIds.SelectRewardCardC2S:
+                    if (_room != null) await _room.HandleSelectRewardCardAsync(upSn, req.Parse(SelectRewardCardC2S.Parser), _playerId);
+                    break;
                 case CmdIds.SelectPlantCardC2S:
                     if (_room != null) await _room.HandleSelectPlantCardAsync(upSn, req.Parse(SelectPlantCardC2S.Parser), _playerId);
                     break;
@@ -584,6 +587,12 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                 case CmdIds.SendChatC2S:
                 {
                     var sc = req.Parse(SendChatC2S.Parser);
+                    if (_room == null || !_room.ValidExpression(sc.ExpressionId))
+                    {
+                        await SendAckAsync(CmdIds.SendChatS2C, upSn, null, 1);
+                        break;
+                    }
+                    if (_room != null) await _room.RecordRoomSpeechAsync(_playerId);
                     await SendAckAsync(CmdIds.SendChatS2C, upSn, new SendChatS2C
                     {
                         PlayerId = _playerId,
@@ -595,6 +604,12 @@ public sealed partial class ClientSession : GameRoom.IPushSink
                 case CmdIds.RoomShortChatC2S:
                 {
                     var rsc = req.Parse(RoomShortChatC2S.Parser);
+                    if (_room == null || !_room.ValidShortChat(rsc.Index))
+                    {
+                        await SendAckAsync(CmdIds.RoomShortChatS2C, upSn, null, 1);
+                        break;
+                    }
+                    if (_room != null) await _room.RecordRoomSpeechAsync(_playerId);
                     await SendAckAsync(CmdIds.RoomShortChatS2C, upSn, new RoomShortChatS2C
                     {
                         PlayerId = _playerId,

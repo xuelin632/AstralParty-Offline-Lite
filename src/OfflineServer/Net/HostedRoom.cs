@@ -224,10 +224,16 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
                     await from.SendAckAsync(cmd+1, sn, new SyncRoomS2C { Room = PublicRoom() });
                     return;
                 case CmdIds.SendChatC2S:
-                    await SendAckAsync(cmd+1, sn, new SendChatS2C { PlayerId = from.Id, ExpressionId = request.Parse(SendChatC2S.Parser).ExpressionId });
+                    var sc = request.Parse(SendChatC2S.Parser);
+                    if (!Game.ValidExpression(sc.ExpressionId)) { await Reject(); return; }
+                    await Game.RecordRoomSpeechAsync(from.Id);
+                    await SendAckAsync(cmd+1, sn, new SendChatS2C { PlayerId = from.Id, ExpressionId = sc.ExpressionId });
                     return;
                 case CmdIds.RoomShortChatC2S:
-                    await SendAckAsync(cmd+1, sn, new RoomShortChatS2C { PlayerId = from.Id, Index = request.Parse(RoomShortChatC2S.Parser).Index });
+                    var rsc = request.Parse(RoomShortChatC2S.Parser);
+                    if (!Game.ValidShortChat(rsc.Index)) { await Reject(); return; }
+                    await Game.RecordRoomSpeechAsync(from.Id);
+                    await SendAckAsync(cmd+1, sn, new RoomShortChatS2C { PlayerId = from.Id, Index = rsc.Index });
                     return;
                 case CmdIds.ChoiceHeroC2S2:
                     var choice = request.Parse(ChoiceHeroC2S2.Parser);
@@ -286,6 +292,21 @@ internal sealed partial class HostedRoom : GameRoom.IPushSink
                         if (!prompts.TryGetValue(from.Id, out var expected) || expected.Action.Id != required)
                         { await Reject(); return; }
                         attempt.Value = new Attempt(cmd, sn, expected);
+                        // 攻防掷骰可能在反击时重现。明确带旧序号的操作不能结算到新提示上。
+                        if (cmd == CmdIds.BattleThrowDiceC2S || cmd == CmdIds.BattleChoiceC2S)
+                        {
+                            long actionSn = (cmd == CmdIds.BattleThrowDiceC2S
+                                ? request.Parse(BattleThrowDiceC2S.Parser).Info?.Sn
+                                : request.Parse(BattleChoiceC2S.Parser).Info?.Sn) ?? 0;
+                            if (actionSn != 0 && actionSn != expected.Action.Sn)
+                            {
+                                IMessage response = cmd == CmdIds.BattleThrowDiceC2S
+                                    ? new BattleThrowDiceS2C { PlayerId = from.Id }
+                                    : new BattleChoiceS2C { PlayerId = from.Id };
+                                await RetryActionAsync(cmd + 1, sn, response);
+                                return;
+                            }
+                        }
                     }
                     break;
             }

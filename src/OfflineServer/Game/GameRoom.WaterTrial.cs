@@ -103,7 +103,10 @@ public sealed partial class GameRoom
         if (amount <= 0) return 0;
         // 统一单点接入 82016 看守(1068)累计受伤解限（覆盖普攻、效果牌、技能、筹码、召唤物、冲撞等全来源，且仅在未致死时计数）
         if (target.Hero.Hp > amount)
+        {
+            OnTerm60005MonsterDamagedLocked(target, effects);
             OnLibrary82016ActorDamagedLocked(target, amount, effects);
+        }
         // CORE-46: 1071 孩子王嘎呜受伤后若落入 60% 以下阈值，立刻同步 CanCounter=true
         if (HasMonsterPassive(target, 107112) && target.Hero.MaxHp > 0)
         {

@@ -1,5 +1,7 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Security.Cryptography;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,7 +19,6 @@ namespace OfflineServer.Game;
 /// </summary>
 public sealed partial class GameRoom
 {
-    private long _nextMonsterEntityId = 200001;
     private long _nextBuffUid = 1;
     private readonly Dictionary<int, int> _monsterCounts = new();
     private bool _bossSpawned;
@@ -149,6 +150,7 @@ public sealed partial class GameRoom
             + GetHero308WisdomMoveBonusLocked(player)
             + GetLuckyStarMoveBonusLocked(player)
             + GetTermMoveSpeedBonusLocked()
+            + (Room.RoomTerms.Contains(60102) && Layers(player, 2101001) > 0 ? 2 : 0)
             + 3 * Layers(player, 3031102)
             + (IsFloating(player) ? 2 : 0)
             + 2 * (Layers(player, 3051203) + Layers(player, 3051302) + Layers(player, 1281102))
@@ -421,7 +423,48 @@ public sealed partial class GameRoom
 
     private bool IsPveRoom => Room != null && _configs.IsPveMode(Room.MapType);
 
-    // LAN player IDs overlap and exceed the monster ID range. Match the room roster by ID so protobuf snapshots work too.
+    // 每个房间独立抽取临时编号。只记录已交换的槽位，避免为每局预分配整张表。
+    private const int MonsterIdBase = 200_000;
+    private const int MonsterIdCount = 1 << 19;
+    private readonly Dictionary<int, int> _monsterIdSlots = new();
+    private readonly Dictionary<long, long> _monsterSpawnOrder = new();
+    private int _monsterIdCursor;
+
+    private void ResetMonsterIds()
+    {
+        _monsterIdCursor = 0;
+        _monsterIdSlots.Clear();
+        _monsterSpawnOrder.Clear();
+    }
+
+    private long NextMonsterEntityId()
+    {
+        // 固定输入字节序，独立于地图、掉落与战斗用的随机数。仅在房间锁内调用。
+        Span<byte> input = stackalloc byte[12];
+        Span<byte> digest = stackalloc byte[32];
+        BinaryPrimitives.WriteInt64LittleEndian(input, Room.Id);
+        while (_monsterIdCursor < MonsterIdCount)
+        {
+            int remaining = MonsterIdCount - _monsterIdCursor;
+            BinaryPrimitives.WriteInt32LittleEndian(input[8..], _monsterIdCursor++);
+            SHA256.HashData(input, digest);
+            int pick = (int)(BinaryPrimitives.ReadUInt32LittleEndian(digest) % (uint)remaining);
+            int last = remaining - 1;
+            int slot = _monsterIdSlots.GetValueOrDefault(pick, pick);
+            if (pick != last)
+                _monsterIdSlots[pick] = _monsterIdSlots.GetValueOrDefault(last, last);
+            _monsterIdSlots.Remove(last);
+
+            // 已消耗的编号永不放回，防止旧帧或延时效果命中新实体。
+            long id = MonsterIdBase + slot;
+            if (GetActor(id) != null) continue;
+            _monsterSpawnOrder.Add(id, _monsterIdCursor);
+            return id;
+        }
+        return 0;
+    }
+
+    // 以房间内的实体表为准，序列化后的快照也能按编号识别。
     private bool IsMonsterActor(Player actor) =>
         actor != null && Room?.Monsters.Any(monster => monster.Id == actor.Id) == true;
 
@@ -456,7 +499,7 @@ public sealed partial class GameRoom
         ResetMonsterRules();
         _waterSuppressed.Clear();
         _triggeredProgressEvents.Clear();
-        _nextMonsterEntityId = 200001;
+        ResetMonsterIds();
         _monsterCounts.Clear();
         ResetLateMonsterOrder();
         _bossSpawned = false;
@@ -672,6 +715,13 @@ public sealed partial class GameRoom
                     totalWeight += w;
                 }
             }
+            if (Room.RoomTerms.Any(t => t is 60001 or 60002) && !weighted.Any(x => x.Id == 1056)
+                && _configs.Monster.InfoDict.ContainsKey(1056))
+            {
+                int weight = Math.Max(1, totalWeight / Math.Max(1, weighted.Count));
+                weighted.Add((1056, weight));
+                totalWeight += weight;
+            }
             if (totalWeight > 0)
             {
                 int roll = Random.Shared.Next(totalWeight);
@@ -884,7 +934,8 @@ public sealed partial class GameRoom
             def += Room.MonsterDefAdd;
         }
 
-        long entityId = _nextMonsterEntityId++;
+        long entityId = NextMonsterEntityId();
+        if (entityId == 0) return null;
         string name = _configs.GetMonsterName(mon.Id);
 
         var hero = new Hero
@@ -945,9 +996,10 @@ public sealed partial class GameRoom
         if (hero.FrontNodeIds.Count == 0 && fronts.Length > 0)
             hero.FrontNodeIds.Add(fronts[Random.Shared.Next(fronts.Length)]);
 
-        return new Player
+        var actor = new Player
         {
             Id = entityId,
+            RoomId = Room.Id,
             Nick = name,
             IsBot = true,
             Slot = -1,
@@ -955,6 +1007,8 @@ public sealed partial class GameRoom
             Level = 1,
             Hero = hero
         };
+        ApplyMonsterSpawnTermsLocked(actor);
+        return actor;
     }
 
     private async Task SpawnMonstersBatchLockedAsync(List<(int MonsterId, int Count)> spawns, string reasonTag)
@@ -1247,7 +1301,7 @@ public sealed partial class GameRoom
         if (!IsPveRoom || monster?.Hero == null) return;
         if (IsLibrary82016Room && monster.Hero.HeroId is 1023 or 1024 && _ruleDeaths.Contains(monster.Id)) return;
 
-        if (Room.MapId is 82012 or 82013 or 82014 or 82015 && !_waveDefeats.Add(monster.Id)) return;
+        if (Room.MapId is 82012 or 82013 or 82014 or 82015 or 83001 or 83002 or 83003 && !_waveDefeats.Add(monster.Id)) return;
         await OnBranchDefeatAsync(killer, monster);
         int cfgId = monster.Hero.HeroId;
         bool isBoss = monster.Hero.MonsterType == Hero.Types.MonsterType.PveBoss ||
@@ -1363,8 +1417,8 @@ public sealed partial class GameRoom
         await GrantCompletedMissionRewardAsync(done,
             done.LastProgressPlayerId != 0 ? done.LastProgressPlayerId : Room.Players[0].Id, notify);
 
-        // 激活下一条排队中的地图任务
-        if (_pendingMissionIds.Count > 0)
+        // Component objectives do not consume a slot in the ordinary mission queue.
+        if (done.MissionId != 321300 && _pendingMissionIds.Count > 0)
         {
             int nextId = _pendingMissionIds.Dequeue();
             var nextMission = BuildMapMissionFromConfig(nextId);
@@ -1514,7 +1568,7 @@ public sealed partial class GameRoom
                 ? 3
                 : Math.Max(0, baseSteps + moveMod - RoarPenalty(monster));
             if (HasMonsterPassive(monster,104011)) steps=4;
-            if (HasMonsterPassive(monster,106111)) steps=_joinedBattle.Contains(monster.Id)?6:2;
+            if (HasMonsterPassive(monster,106111)) steps = _joinedBattle.Contains(monster.Id) ? 6 + MonsterSpeed(monster) : 2;
 
             // 大嗓门每轮仍施法并投骰。搭档倒下只解锁反击，不解锁移动。
             if (monster.Hero.HeroId == 1031) steps = 0;
@@ -1557,6 +1611,8 @@ public sealed partial class GameRoom
             await _sink.SendPushAsync(CmdIds.ThrowDiceS2C, dicePush);
 
             await PushMonsterPathAsync(monster, path);
+            OnTerm60006MoveFinishedLocked(monster, steps, null);
+            await ResolveMonsterCloudStopAsync(monster);
             await FinishSlimeSlowAsync(monster);
 
             if (mh.HeroId == 1008 && collidedPlayer != null)
@@ -1583,7 +1639,6 @@ public sealed partial class GameRoom
         if (Room.MapId == 82013 && await OfferBranchVoteAsync()) return;
         if (await OfferDragonRewardAsync()) return;
         if (await TryOfferTerm60113RewardAsync()) return;
-        if (Room.Round == 1 && await TryOfferTerm60252FirstRoundRewardAsync()) return;
         await ResolveTerm60001RoundEndLockedAsync(new List<HeroAttrEffect>());
         if (Room.MapId == 82017) await EndForestGuardAsync();
         await TickRoundEventsLockedAsync();
@@ -2785,6 +2840,7 @@ public sealed partial class GameRoom
     {
         OnChipDamaged(victim, effects);
         OnMapMonsterHit(victim, effects);
+        if (IsMonsterActor(victim) && victim.Hero.Hp > 0) OnTerm60005MonsterDamagedLocked(victim, effects);
         if (victim?.Hero == null || IsMonsterActor(victim)) return;
         if (!IsPveRoom && victim.Hero.HeroId == 126 && victim.Hero.Hp > 0)
         {
@@ -3541,6 +3597,7 @@ public sealed partial class GameRoom
 
     private void ResetPveAndSkillStateLocked()
     {
+        ResetMonsterIds();
         ResetHeroEffectsLocked();
         _actingMonsterId = 0;
         _investigationOwners.Clear();
@@ -3704,12 +3761,13 @@ public sealed partial class GameRoom
             if (hadMoveBonus) AppendAddMoveSyncEffectLocked(actor, effects);
 
             // 娜蒂斯(116) 等技能生成的临时手牌：回合结束自动丢弃未打出的临时牌
-            if (_tempHandCardUids.Remove(playerId, out var tempUids) && tempUids.Count > 0)
+            _tempHandCardUids.Remove(playerId, out var tempUids);
+            if (actor.Hero.Cards.Count > 0)
             {
                 int removed = 0;
                 for (int i = actor.Hero.Cards.Count - 1; i >= 0; i--)
                 {
-                    if (tempUids.Contains(actor.Hero.Cards[i].UniqueId))
+                    if (actor.Hero.Cards[i].IsTemp || tempUids?.Contains(actor.Hero.Cards[i].UniqueId) == true)
                     {
                         actor.Hero.Cards.RemoveAt(i);
                         removed++;
@@ -4171,7 +4229,7 @@ public sealed partial class GameRoom
             {
                 if (Room.State != Room.Types.State.Running || await CheckVictoryLockedAsync()) return;
                 if (resumeSkill && triggerPlayer?.Hero?.Hp > 0)
-                    await PromptPostEffectCardNextActionLockedAsync(triggerPlayer);
+                    await PromptCardsOrDiceLockedAsync(triggerPlayer, afterSkill: true);
                 else await EndCurrentTurnLockedAsync();
             }
             await ResolvePendingHandLimitsAsync(ContinueEventAsync);

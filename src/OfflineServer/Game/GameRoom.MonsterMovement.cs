@@ -80,6 +80,9 @@ public sealed partial class GameRoom
         var alive = Room.Players.Where(p => p.Hero?.Hp > 0 && !IsAlanaIronMaidenActiveLocked(p)
             && !p.Hero.Buffs.Values.Any(b => b.BuffId == 1270202)).ToList();
         FilterTauntedTargetsLocked(monster, alive);
+        if (monster.Hero.HeroId is 3002 or 1019 && IsTerm60103DeanPrefersProblemStudent()
+            && alive.Any(p => Layers(p, 2101001) > 0))
+            alive.RemoveAll(p => Layers(p, 2101001) == 0);
         return alive;
     }
 
@@ -190,6 +193,7 @@ public sealed partial class GameRoom
             if (!await WalkMonsterStepAsync(m, targets, path)) break;
         if (path.Count == 0) return false;
         await PushMonsterPathAsync(m, path);
+        await ResolveMonsterCloudStopAsync(m);
         if (!await ResolveShadowStopLockedAsync(m))
             _ = RunDelayedAsync(path.Count * 360 + 350, ExecuteNextMonsterTurnAsync);
         return true;

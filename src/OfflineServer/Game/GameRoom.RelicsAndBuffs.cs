@@ -606,7 +606,8 @@ public sealed partial class GameRoom
         CardInfoConfigure cfg,
         Player target,
         List<HeroAttrEffect> effects,
-        bool quiverTriggered = false)
+        bool quiverTriggered = false,
+        CardInfo sourceCard = null)
     {
         if (caster?.Hero == null || IsMonsterActor(caster)) return;
         var hero = caster.Hero;
@@ -615,7 +616,7 @@ public sealed partial class GameRoom
         // 50029 魔法秘典：每使用 3 张效果牌（不含建筑牌）复制最后 1 张加入手牌（允许超手牌上限）
         if (isEffectCard && AdvanceCardCounter(caster, 50029, 3, effects))
         {
-            hero.Cards.Add(TakeNamedPublicCard(hero, cardId));
+            hero.Cards.Add(CopyCardInstance(cardId, sourceCard));
             NormalizeHeroCards(hero);
             effects.Add(BuildCardChangeEffect(caster.Id, hero));
         }
@@ -641,7 +642,7 @@ public sealed partial class GameRoom
         // 50047 魔法箭袋后置回手：+1 标记已于效果牌结算前叠加，此处仅复制回手（允许超手牌上限）
         if (quiverTriggered)
         {
-            hero.Cards.Add(CreateGeneratedCard(cardId));
+            hero.Cards.Add(CopyCardInstance(cardId, sourceCard));
             NormalizeHeroCards(hero);
             effects.Add(BuildCardChangeEffect(caster.Id, hero));
         }
@@ -905,8 +906,8 @@ public sealed partial class GameRoom
         // 50075 自适应核心：心智 <= 3 减伤 -1
         if (HasRelic(defender, 50075) && _actorMindStacks.GetValueOrDefault(defender.Id, 3) <= 3) d = Math.Max(1, d - 1);
         if (HasRelic(defender, 50082) && CountsAsHalfHealth(defender)) d = Math.Max(1, d - 1);
-        // 50086 安全气囊：若受到致命伤害且有 >= 6 充能，消耗 6 充能免除全部伤害！
-        if (d >= defender.Hero.Hp && HasRelic(defender, 50086) && _actorEnergyStacks.GetValueOrDefault(defender.Id) >= 6)
+        // 50086 安全气囊：减伤后超过当前生命值且有 >= 6 充能，消耗 6 充能免除全部伤害！
+        if (d > defender.Hero.Hp && HasRelic(defender, 50086) && _actorEnergyStacks.GetValueOrDefault(defender.Id) >= 6)
         {
             AddEnergyStacksLocked(defender, -6, effects);
             Console.WriteLine($"[Relic/50086] {defender.Nick} 触发【安全气囊】，消耗 6 充能免除 {d} 点致命伤害！");

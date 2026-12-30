@@ -188,8 +188,11 @@ internal static partial class Program
         Require(h.Hp == 3 && h.Attack == 5 && ChipCount(f, "_actorEnergyStacks") == 1, "Event not reduced exactly once");
         Invoke(f.Game, "OnRelicTurnStartLocked", f.Player, fx);
         Require(h.Attack == 2 && ChipCount(f, "_actorEnergyStacks") == 6, "Expiry and charge");
+        Invoke(f.Game, "DealEventDamageLocked", f.Player, 5, fx);
+        Require(h.Hp == 3 && h.Attack == 2 && ChipCount(f, "_actorEnergyStacks") == 0, "Airbag failed on excess damage");
+        Invoke(f.Game, "AddEnergyStacksLocked", f.Player, 6, fx);
         Invoke(f.Game, "DealEventDamageLocked", f.Player, 4, fx);
-        Require(h.Hp == 3 && h.Attack == 2 && ChipCount(f, "_actorEnergyStacks") == 0, "Airbag failed on equal damage");
+        Require(h.Hp == 0 && ChipCount(f, "_actorEnergyStacks") >= 6, "Airbag consumed charge on exact HP");
     }
 
     private static async Task ChipMonsterStatuses()

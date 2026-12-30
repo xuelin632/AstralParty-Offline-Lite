@@ -2,6 +2,8 @@
 param(
     [string]$GameRoot=$env:AP_LITE_GAME,
     [string]$LoaderRoot=$env:AP_LITE_LOADER,
+    [string]$LoaderZip=$env:AP_LITE_LOADER_ZIP,
+    [string]$LoaderUrl=$env:AP_LITE_LOADER_URL,
     [string]$ExtraCache=$env:AP_LITE_CACHE,
     [string]$RuntimeRoot=$env:AP_LITE_HOME,
     [switch]$Check
@@ -29,6 +31,104 @@ function Resolve-Game([string]$Given) {
 function Require-File([string]$Path){
     if(!(Test-Path -LiteralPath $Path -PathType Leaf)){throw "本机缺少 $Path"}
 }
+function Assert-SafeUpstreamEntry([object]$Entry){
+    $source=[string]$Entry.source
+    $target=[string]$Entry.target
+    $sha=[string]$Entry.sha256
+    if(!$source -or $source.StartsWith('/') -or $source.StartsWith('\') -or $source.Contains('..') -or $source.Contains(':')){
+        throw "上游压缩包条目路径无效：$source"
+    }
+    if(!$target -or [IO.Path]::IsPathRooted($target) -or $target.Contains('..') -or !$target.StartsWith('Client\',[StringComparison]::OrdinalIgnoreCase)){
+        throw "上游目标路径无效：$target"
+    }
+    if($sha -notmatch '^[0-9A-Fa-f]{64}$'){throw "上游文件校验值格式无效：$target"}
+}
+function Resolve-UpstreamArchive([object]$Manifest,[string]$PackageRoot,[string]$ExplicitZip,[string]$CustomUrl){
+    $archiveName=[string]$Manifest.name
+    $expectedHash=[string]$Manifest.sha256
+    if(!$archiveName -or $archiveName.IndexOfAny([char[]]@('\','/',':')) -ge 0 -or $archiveName.Contains('..')){
+        throw '上游压缩包名称无效。'
+    }
+    if($expectedHash -notmatch '^[0-9A-Fa-f]{64}$'){throw '上游压缩包校验值格式无效。'}
+    if($ExplicitZip){
+        $candidate=$ExplicitZip
+        if(Test-Path -LiteralPath $candidate -PathType Container){$candidate=Join-Path $candidate $archiveName}
+        if(!(Test-Path -LiteralPath $candidate -PathType Leaf)){throw "找不到指定的上游加载器压缩包：$ExplicitZip"}
+        $actual=(Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
+        if($actual -ne $expectedHash){
+            throw "指定的上游加载器压缩包校验失败：$candidate（期望 $expectedHash，实际 $actual）。"
+        }
+        Write-Host "已核验指定上游加载器：$candidate"
+        return [pscustomobject]@{Path=(Get-Item -LiteralPath $candidate).FullName;IsTemporary=$false}
+    }
+    $localZip=Join-Path $PackageRoot $archiveName
+    if(Test-Path -LiteralPath $localZip -PathType Leaf){
+        $actual=(Get-FileHash -LiteralPath $localZip -Algorithm SHA256).Hash
+        if($actual -ne $expectedHash){
+            throw "解压目录中的 $archiveName 校验失败（期望 $expectedHash，实际 $actual）。请重新从上游下载或删掉损坏文件后重试。"
+        }
+        Write-Host "已核验本机上游加载器：$localZip"
+        return [pscustomobject]@{Path=(Get-Item -LiteralPath $localZip).FullName;IsTemporary=$false}
+    }
+    $downloadUrl=if($CustomUrl){$CustomUrl.Trim()}else{[string]$Manifest.url}
+    $uri=$null
+    if(![Uri]::TryCreate($downloadUrl,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -cne 'https'){
+        throw "上游下载地址必须使用 HTTPS：$downloadUrl"
+    }
+    $tempZip=Join-Path ([IO.Path]::GetTempPath()) ('aplite-upstream-'+[guid]::NewGuid().ToString('N')+'.zip')
+    Write-Host "正在从上游获取 CesiumLoader $($Manifest.version)（约 2.8 MB），仅首次准备需要联网..."
+    $prevProgress=$ProgressPreference
+    try {
+        [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference='SilentlyContinue'
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $tempZip -UseBasicParsing -TimeoutSec 60
+    } catch {
+        if(Test-Path -LiteralPath $tempZip){Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue}
+        throw "无法自动下载上游加载器 $archiveName（$($_.Exception.Message)）。请检查网络或代理后重试，也可手动从 $($Manifest.url) 下载后放到 `"$localZip`" 再重新启动。"
+    } finally {
+        $ProgressPreference=$prevProgress
+    }
+    $actual=(Get-FileHash -LiteralPath $tempZip -Algorithm SHA256).Hash
+    if($actual -ne $expectedHash){
+        Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue
+        throw "下载的上游加载器 $archiveName 校验失败（期望 $expectedHash，实际 $actual），已删除临时文件。"
+    }
+    Write-Host "上游加载器下载并校验通过（SHA-256 匹配）。"
+    return [pscustomobject]@{Path=$tempZip;IsTemporary=$true}
+}
+function Install-UpstreamFiles([string]$ArchivePath,[object]$Manifest,[string]$TargetRuntimeRoot){
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $clientRoot=[IO.Path]::GetFullPath((Join-Path $TargetRuntimeRoot 'Client')).TrimEnd('\') + '\'
+    $zip=[IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $index=@{}
+        foreach($entry in $zip.Entries){
+            if($entry.Name){$index[$entry.FullName.Replace('\','/').ToLowerInvariant()]=$entry}
+        }
+        foreach($spec in $Manifest.files){
+            Assert-SafeUpstreamEntry $spec
+            $key=([string]$spec.source).Replace('\','/').ToLowerInvariant()
+            if(!$index.ContainsKey($key)){throw "上游压缩包缺少必需文件：$($spec.source)"}
+            $dest=[IO.Path]::GetFullPath((Join-Path $TargetRuntimeRoot ([string]$spec.target)))
+            if(!$dest.StartsWith($clientRoot,[StringComparison]::OrdinalIgnoreCase)){
+                throw "上游文件目标越界：$($spec.target)"
+            }
+            $dir=[IO.Path]::GetDirectoryName($dest)
+            if($dir){[void][IO.Directory]::CreateDirectory($dir)}
+            $inStream=$index[$key].Open()
+            try {
+                $outStream=[IO.File]::Open($dest,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None)
+                try { $inStream.CopyTo($outStream) } finally { $outStream.Dispose() }
+            } finally { $inStream.Dispose() }
+            $actual=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+            if($actual -ne [string]$spec.sha256){
+                throw "提取的上游文件校验失败：$($spec.target)"
+            }
+        }
+    } finally {
+        $zip.Dispose()
+    }
+}
 function Build-Local([string]$Project,[string]$Dest,[string[]]$Props=@()){
     & dotnet build "$build\src\$Project" -c Release -o "$build\$Dest" --nologo -v:q @Props
     if($LASTEXITCODE -ne 0){throw "构建失败 $Project"}
@@ -40,21 +140,32 @@ $online="$low\AstralParty_CN"
 $version='catalog_3.3.0'
 $aa='AstralParty_CN_Data\StreamingAssets\aa'
 $prebuilt=Test-Path -LiteralPath "$PSScriptRoot\Payload\Host\Prepare.exe" -PathType Leaf
+$upstreamManifest=$null
+$loader=$null
 if($prebuilt){
-    $LoaderRoot="$PSScriptRoot\Payload\Loader"
-    $sdkVersion='4.2.0'
-    foreach($f in 'Host\AstralParty.OfflineServer.exe','Host\AstralParty.LocalCatalog.exe','Host\BugRegressionTests.exe','Mod\OfflineMod.dll','Mod\OfflineMod.json','Loader\CesiumLoader.dll'){
+    foreach($f in 'Host\AstralParty.OfflineServer.exe','Host\AstralParty.LocalCatalog.exe','Host\BugRegressionTests.exe','Mod\OfflineMod.dll','Mod\OfflineMod.json','Loader\Upstream.json'){
         Require-File "$PSScriptRoot\Payload\$f"
     }
+    $upstreamManifest=Get-Content -LiteralPath "$PSScriptRoot\Payload\Loader\Upstream.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    $sdkVersion=[string]$upstreamManifest.version
+    if(!$sdkVersion -or ([version]$sdkVersion -lt [version]'4.7.0')){throw "上游加载器清单版本不受支持：$sdkVersion"}
+    if(!$upstreamManifest.files -or @($upstreamManifest.files).Count -eq 0){throw '上游加载器清单为空。'}
+    foreach($spec in $upstreamManifest.files){Assert-SafeUpstreamEntry $spec}
 }else{
     if(!$LoaderRoot){$LoaderRoot=$game}
     $configText=Get-Content -LiteralPath "$LoaderRoot\AstralParty_ModLoader\doorstop_config.json" -Encoding UTF8 -Raw
     if($configText -notmatch '"sdkVersion"\s*:\s*"([\d.]+)"'){throw '无法识别本机 CesiumLoader。'}
     $sdkVersion=$Matches[1]
-}
-$loader="$LoaderRoot\AstralParty_ModLoader"
-foreach($file in 'version.dll','AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll','AstralParty_ModLoader\bootstrap\CesiumLoader.Bootstrap.dll'){
-    Require-File "$LoaderRoot\$file"
+    $loader="$LoaderRoot\AstralParty_ModLoader"
+    foreach($file in 'version.dll','CesiumLoader.dll','AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll'){
+        Require-File "$LoaderRoot\$file"
+    }
+    # The SDK keeps an older AssemblyVersion for binary compatibility.
+    $sdkFile = [Diagnostics.FileVersionInfo]::GetVersionInfo("$loader\sdk\CesiumLoader.SDK.dll")
+    $sdkActual = [Version]::new($sdkFile.FileMajorPart,$sdkFile.FileMinorPart,$sdkFile.FileBuildPart,$sdkFile.FilePrivatePart)
+    if(([version]$sdkVersion -lt [version]'4.7.0') -or ($sdkActual -lt [version]'4.7.0')){
+        throw "需要 CesiumLoader 和 SDK 4.7.0 或更高版本。配置版本 $sdkVersion，SDK 文件版本 $sdkActual。"
+    }
 }
 foreach($file in 'AstralParty_CN.exe','UnityPlayer.dll','baselib.dll','GameAssembly.dll',"$aa\settings.json","$aa\catalog.bundle","AstralParty_CN_Data\app.info"){
     Require-File "$game\$file"
@@ -84,9 +195,14 @@ if($Check){
     if(Test-Path -LiteralPath $userDir){throw '本地用户目录已经存在。'}
 }
 foreach($base in @($game,$online,$loader,$PSScriptRoot)){
-    if($build.StartsWith($base.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw '运行目录必须位于游戏、用户缓存和源码目录之外。'}
+    if($base -and $build.StartsWith($base.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw '运行目录必须位于游戏、用户缓存和源码目录之外。'}
 }
 if(Test-Path -LiteralPath $build){throw "运行目录已存在且未完成安装。请保留并改名后重试，或解压到新目录。 $build"}
+$upstreamArchive=$null
+if($prebuilt){
+    $upstreamArchive=Resolve-UpstreamArchive $upstreamManifest $PSScriptRoot $LoaderZip $LoaderUrl
+}
+try {
 Write-Host "本地运行目录 $build"
 if($prebuilt){
     $prep="$PSScriptRoot\Payload\Host\Prepare.exe"
@@ -136,18 +252,16 @@ $bootstrap=[ordered]@{
 }
 [IO.File]::WriteAllText($steamIdPath,'2622000',[Text.Encoding]::ASCII)
 [IO.File]::WriteAllText($bootstrapPath,($bootstrap | ConvertTo-Json -Compress),[Text.Encoding]::ASCII)
-# Copy only the release's signed list, never other mods or configs from Steam.
+# Extract only the signed upstream file whitelist, never other mods or configs from Steam.
 if($prebuilt){
-    foreach($helper in (Get-Content -LiteralPath "$modSource\Helpers.txt" -Encoding ASCII)){
-        if($helper -cnotmatch '^[A-Za-z0-9]+Mod$' -or $helper -eq 'OfflineMod'){throw '辅助模组清单无效。'}
-        $target="$client\AstralParty_ModLoader\mods\$helper"
-        [void][IO.Directory]::CreateDirectory($target)
-        Copy-Item -LiteralPath "$modSource\$helper\$helper.dll","$modSource\$helper\$helper.json" -Destination $target
-    }
+    Install-UpstreamFiles $upstreamArchive.Path $upstreamManifest $build
+    $sdkFile=[Diagnostics.FileVersionInfo]::GetVersionInfo("$build\Client\AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll")
+    $sdkActual=[Version]::new($sdkFile.FileMajorPart,$sdkFile.FileMinorPart,$sdkFile.FileBuildPart,$sdkFile.FilePrivatePart)
+    if($sdkActual -lt [version]'4.7.0'){throw "上游 SDK 文件版本过低：$sdkActual"}
 }
 if($Check){
     if($prebuilt){
-        Write-Host '资源提取完成，正在运行回归测试，请稍候。'
+        Write-Host '资源与上游组件校验完成，正在运行回归测试，请稍候。'
         & "$build\Server\BugRegressionTests.exe" $build *> "$build\tests.log"
     }else{
         Build-Local 'BugRegressionTests' 'Tests'
@@ -160,7 +274,7 @@ if($Check){
     return
 }
 $ml="$client\AstralParty_ModLoader"
-foreach($folder in @("$data\StreamingAssets\aa","$ml\bootstrap","$ml\sdk","$ml\mods\OfflineMod","$ml\configs","$ml\logs","$userDir\Temp","$userDir\BnSdk\110001933\Log")){
+foreach($folder in @("$data\StreamingAssets\aa","$ml\sdk","$ml\mods\OfflineMod","$ml\configs","$ml\logs","$userDir\Temp","$userDir\BnSdk\110001933\Log")){
     $null=[IO.Directory]::CreateDirectory($folder)
 }
 foreach($file in 'AstralParty_CN.exe','UnityPlayer.dll','GameAssembly.dll','baselib.dll'){
@@ -171,16 +285,17 @@ foreach($file in 'app.info','boot.config','data.unity3d','RuntimeInitializeOnLoa
 }
 foreach($file in 'settings.json','catalog.bundle'){Copy-Item -LiteralPath "$game\$aa\$file" -Destination "$client\$aa"}
 if(Test-Path -LiteralPath "$game\AstralParty_CN_Data\StreamingAssets\Audio"){Copy-Item -LiteralPath "$game\AstralParty_CN_Data\StreamingAssets\Audio" -Destination "$data\StreamingAssets" -Recurse}
-foreach($file in 'version.dll','CesiumLoader.dll','CesiumLoader-LICENSE.txt','CesiumLoader-NOTICE.txt'){
-    if(Test-Path -LiteralPath "$LoaderRoot\$file"){Copy-Item -LiteralPath "$LoaderRoot\$file" -Destination $client}
-}
-foreach($file in 'sdk\CesiumLoader.SDK.dll','bootstrap\CesiumLoader.Bootstrap.dll','cesium-loader.json','CesiumLoader-LICENSE.txt','CesiumLoader-NOTICE.txt'){
-    if(Test-Path -LiteralPath "$loader\$file"){Copy-Item -LiteralPath "$loader\$file" -Destination "$ml\$file"}
+if(!$prebuilt){
+    foreach($file in 'version.dll','CesiumLoader.dll','CesiumLoader-LICENSE.txt','CesiumLoader-NOTICE.txt'){
+        if(Test-Path -LiteralPath "$LoaderRoot\$file"){Copy-Item -LiteralPath "$LoaderRoot\$file" -Destination $client}
+    }
+    foreach($file in 'sdk\CesiumLoader.SDK.dll','CesiumLoader-LICENSE.txt','CesiumLoader-NOTICE.txt'){
+        if(Test-Path -LiteralPath "$loader\$file"){Copy-Item -LiteralPath "$loader\$file" -Destination "$ml\$file"}
+    }
 }
 # 只使用独立的配置和当前项目的模组，不继承其他模组或登录数据。
 $config=[ordered]@{
-    enabled=$true; useManagedBootstrap=$false; bootstrapAssembly='CesiumLoader.Bootstrap.dll'
-    bootstrapType='CesiumLoader.Bootstrap.Bootstrap';bootstrapMethod='Main'
+    enabled=$true; updateCheckEnabled=$false
     sdkVersion=$sdkVersion; profile=$id; profileWindowTitle=$false
     consoleEnabled=$false;debugShell=$false;speedControlEnabled=$false
 }
@@ -189,4 +304,9 @@ $utf8=New-Object System.Text.UTF8Encoding($false)
 Copy-Item -LiteralPath "$modSource\OfflineMod.dll","$modSource\OfflineMod.json" -Destination "$ml\mods\OfflineMod"
 [IO.File]::WriteAllText("$build\profile.id",$id,$utf8)
 Write-Host "本地游戏文件已准备好。"
+} finally {
+    if($upstreamArchive -and $upstreamArchive.IsTemporary -and (Test-Path -LiteralPath $upstreamArchive.Path)){
+        Remove-Item -LiteralPath $upstreamArchive.Path -Force -ErrorAction SilentlyContinue
+    }
+}
 

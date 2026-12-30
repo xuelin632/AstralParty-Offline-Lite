@@ -59,6 +59,7 @@ public static class CmdIds
     public const int NotifyTutorialS2C = 1121;
     public const int SwordMissionNotifyS2C = 1122;
     public const int TrialLevelFinishS2C = 1123;
+    public const int GameScoreChangeS2C = 1078;
     public const int RelicContendPkS2C = 1124;
     public const int RelicContendResultS2C = 1125;
     public const int S4ElectionResultS2C = 1126;

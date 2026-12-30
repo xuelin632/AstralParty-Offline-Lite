@@ -178,12 +178,13 @@ public sealed partial class GameRoom
             await PushHeroAttrsLockedAsync(attacker.Id, CauseOrigin.Types.source.Skill, skill, effects);
 
         // 126 真梦梓：整场挑战结束时精确回退撕咬(10012)写入面板的临时增攻与 1261202 状态。
-        if (attacker.Hero.HeroId == 126)
+        foreach (var participant in new[] { attacker, defender })
         {
+            if (participant?.Hero?.HeroId != 126) continue;
             var biteEffects = new List<HeroAttrEffect>();
-            RevertBiteAttackBuffLocked(attacker, biteEffects);
+            RevertBiteAttackBuffLocked(participant, biteEffects);
             if (biteEffects.Count > 0)
-                await PushHeroAttrsLockedAsync(attacker.Id, CauseOrigin.Types.source.Unknown, 0, biteEffects);
+                await PushHeroAttrsLockedAsync(participant.Id, CauseOrigin.Types.source.Unknown, 0, biteEffects);
         }
 
         // 整场挑战（含反击）彻底结束后结算 50091 电磁炮与 50096 完美的树枝

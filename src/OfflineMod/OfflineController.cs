@@ -46,7 +46,7 @@ public sealed partial class OfflineController : ModBase
         "Map", "MapEvent", "Monster", "Relic", "Fashion",
         "GameMode", "FixMap", "FixGameMode", "FixCharacter", "FixItem", "FixGlobal",
         "Way", "Land", "Upgrade", "Bot", "Global",
-        "Event", "Destiny", "Divination", "ChoosingTimeLimit",
+        "Event", "Destiny", "Divination", "ChoosingTimeLimit", "Chat",
         "Round", "Player", "Favor", "PVEMission", "PVENurturance",
         "Mutator", "Build", "Summon", "LuckyStarBattle", "Version",
         "STRCharacter", "STRSkin", "STRMap", "STRMapEvent", "STRCard", "STRSkill",
@@ -57,7 +57,7 @@ public sealed partial class OfflineController : ModBase
     };
 
     public override string Name => "离线单机模式重定向";
-    public override string Version => "1.1.24";
+    public override string Version => "1.1.29";
     public override string Author => "AstralParty-Offline";
     public override string Description => "将游戏服务器重定向至本地离线服务端，跳过官服 SDK 校验并自动导出静态配置表。";
 
@@ -940,20 +940,23 @@ public sealed partial class OfflineController : ModBase
 
             // The stock receiver updates the visible progress bar only. Persist the same schedule
             // for rebuilding the panel within this room.
-            if (_serverIp == "127.0.0.1" && rpc.DelayProgressMapEventS2C != null &&
+            if (rpc.DelayProgressMapEventS2C != null &&
                 NeedsWrap("DelayProgressMapEventS2C", rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync))
             {
                 var inner = rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync;
                 DelayProgressMapEventS2CRPC.OnDelayProgressMapEventS2CServerDelegate wrapped = (model, errId, isDispatch) =>
                 {
-                    if (errId == 0 && model != null && SimpleSingletonProvider<GameLogicManager>.hasInstance)
+                    return SafeInvokeRpcAsync("DelayProgressMapEventS2C", () =>
                     {
-                        var room = SimpleSingletonProvider<GameLogicManager>.inst.room?.curRoomInfo;
-                        if (room?.MapId == 82012 && room.Difficulty == 4 && room.info != null)
-                            foreach (var pair in model.DelayProgressMapEvent)
-                                room.info.DelayProgressMapEvent[pair.Key] = pair.Value;
-                    }
-                    return inner(model, errId, isDispatch);
+                        if (_serverIp == "127.0.0.1" && errId == 0 && model != null && SimpleSingletonProvider<GameLogicManager>.hasInstance)
+                        {
+                            var room = SimpleSingletonProvider<GameLogicManager>.inst.room?.curRoomInfo;
+                            if (room?.MapId == 82012 && room.Difficulty == 4 && room.info != null)
+                                foreach (var pair in model.DelayProgressMapEvent)
+                                    room.info.DelayProgressMapEvent[pair.Key] = pair.Value;
+                        }
+                        return inner(model, errId, isDispatch);
+                    });
                 };
                 rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync = wrapped;
                 _wrappedRpcCallbacks["DelayProgressMapEventS2C"] = wrapped;
@@ -998,16 +1001,6 @@ public sealed partial class OfflineController : ModBase
                     SafeInvokeRpcAsync("GameProgressChangeS2C", () => inner(model, errId, isDispatch));
                 rpc.GameProgressChangeS2C.OnGameProgressChangeS2CServerCallBackAsync = wrapped;
                 _wrappedRpcCallbacks["GameProgressChangeS2C"] = wrapped;
-                wrappedCount++;
-            }
-
-            if (rpc.DelayProgressMapEventS2C != null && NeedsWrap("DelayProgressMapEventS2C", rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync))
-            {
-                var inner = rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync;
-                DelayProgressMapEventS2CRPC.OnDelayProgressMapEventS2CServerDelegate wrapped = (model, errId, isDispatch) =>
-                    SafeInvokeRpcAsync("DelayProgressMapEventS2C", () => inner(model, errId, isDispatch));
-                rpc.DelayProgressMapEventS2C.OnDelayProgressMapEventS2CServerCallBackAsync = wrapped;
-                _wrappedRpcCallbacks["DelayProgressMapEventS2C"] = wrapped;
                 wrappedCount++;
             }
 

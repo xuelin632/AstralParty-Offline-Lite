@@ -4,10 +4,10 @@ $errors=$null
 foreach ($script in Get-ChildItem -LiteralPath $source -Filter '*.ps1'){
     $tree=[Management.Automation.Language.Parser]::ParseFile($script.FullName,[ref]$null,[ref]$errors)
     if($errors){ throw "$script $errors" }
-    if($script.Name -ne 'Start.ps1'){continue}
+    if($script.Name -notin 'Start.ps1','Setup.ps1'){continue}
     $funcs=$tree.FindAll({param($ast) $ast -is [Management.Automation.Language.FunctionDefinitionAst]},$true)
     foreach ($func in $funcs) {
-        if($func.Name -in "Get-ActiveFirewallMask","Assert-ActiveFirewallProfiles"){
+        if($func.Name -in "Get-ActiveFirewallMask","Assert-ActiveFirewallProfiles","Assert-SafeUpstreamEntry","Resolve-UpstreamArchive","Install-UpstreamFiles"){
             . ([scriptblock]::Create($func.Extent.Text))
         }
     }
@@ -38,4 +38,72 @@ $ok=$false
 try {Assert-ActiveFirewallProfiles 6 @([pscustomobject]@{Name='Private';Enabled='True';AllowLocalFirewallRules='True'})} catch {$ok=$true}
 if(!$ok){throw 'missing profile accepted'}
 $cases++
+
+# Upstream manifest safety & offline extraction tests
+$goodHash='A' * 64
+Assert-SafeUpstreamEntry ([pscustomobject]@{source='version.dll';target='Client\version.dll';sha256=$goodHash})
+$cases++
+foreach($bad in @(
+    @{source='../evil.dll';target='Client\version.dll';sha256=$goodHash},
+    @{source='/abs.dll';target='Client\version.dll';sha256=$goodHash},
+    @{source='version.dll';target='Server\version.dll';sha256=$goodHash},
+    @{source='version.dll';target='Client\..\escape.dll';sha256=$goodHash},
+    @{source='version.dll';target='C:\Windows\evil.dll';sha256=$goodHash},
+    @{source='version.dll';target='Client\version.dll';sha256='not-a-sha256'}
+)){
+    $rejected=$false
+    try { Assert-SafeUpstreamEntry ([pscustomobject]$bad) } catch { $rejected=$true }
+    if(!$rejected){throw "unsafe upstream entry accepted: $($bad.source) -> $($bad.target)"}
+    $cases++
+}
+$tmpRoot=Join-Path ([IO.Path]::GetTempPath()) ('aplite-launcher-test-' + [guid]::NewGuid().ToString('N'))
+try {
+    [void][IO.Directory]::CreateDirectory("$tmpRoot\pkg")
+    [void][IO.Directory]::CreateDirectory("$tmpRoot\stage\AstralParty_ModLoader\mods\DemoMod")
+    [void][IO.Directory]::CreateDirectory("$tmpRoot\runtime")
+    [IO.File]::WriteAllText("$tmpRoot\stage\sample.dll",'sample-loader-bytes',[Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText("$tmpRoot\stage\extra.dll",'unlisted-extra-file',[Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText("$tmpRoot\stage\AstralParty_ModLoader\mods\DemoMod\DemoMod.json",'{"id":"DemoMod"}',[Text.Encoding]::ASCII)
+    $sampleHash=(Get-FileHash -LiteralPath "$tmpRoot\stage\sample.dll" -Algorithm SHA256).Hash
+    $modHash=(Get-FileHash -LiteralPath "$tmpRoot\stage\AstralParty_ModLoader\mods\DemoMod\DemoMod.json" -Algorithm SHA256).Hash
+    $miniZip="$tmpRoot\pkg\cesium-loader-4.7.0.zip"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory("$tmpRoot\stage",$miniZip)
+    $zipHash=(Get-FileHash -LiteralPath $miniZip -Algorithm SHA256).Hash
+    $manifest=[pscustomobject]@{
+        name='cesium-loader-4.7.0.zip'
+        version='4.7.0'
+        url='https://example.invalid/cesium-loader-4.7.0.zip'
+        sha256=$zipHash
+        files=@(
+            [pscustomobject]@{source='sample.dll';target='Client\sample.dll';sha256=$sampleHash},
+            [pscustomobject]@{source='AstralParty_ModLoader/mods/DemoMod/DemoMod.json';target='Client\AstralParty_ModLoader\mods\DemoMod\DemoMod.json';sha256=$modHash}
+        )
+    }
+    $res=Resolve-UpstreamArchive $manifest "$tmpRoot\pkg" '' ''
+    if($res.Path -ne $miniZip -or $res.IsTemporary){throw 'local cached archive not resolved'}
+    $cases++
+    $resDir=Resolve-UpstreamArchive $manifest "$tmpRoot\empty" "$tmpRoot\pkg" ''
+    if($resDir.Path -ne $miniZip -or $resDir.IsTemporary){throw 'explicit directory loader zip not resolved'}
+    $cases++
+    Install-UpstreamFiles $res.Path $manifest "$tmpRoot\runtime"
+    if(!(Test-Path -LiteralPath "$tmpRoot\runtime\Client\sample.dll") -or
+       !(Test-Path -LiteralPath "$tmpRoot\runtime\Client\AstralParty_ModLoader\mods\DemoMod\DemoMod.json") -or
+       (Test-Path -LiteralPath "$tmpRoot\runtime\Client\extra.dll")){
+        throw 'upstream whitelist extraction mismatch'
+    }
+    $cases++
+    $badManifest=[pscustomobject]@{name='cesium-loader-4.7.0.zip';version='4.7.0';url='http://example.invalid/a.zip';sha256=$zipHash;files=$manifest.files}
+    $rejected=$false
+    try { $null=Resolve-UpstreamArchive $badManifest "$tmpRoot\empty" '' '' } catch { $rejected=$true }
+    if(!$rejected){throw 'non-https url accepted'}
+    $cases++
+    $wrongHashManifest=[pscustomobject]@{name='cesium-loader-4.7.0.zip';version='4.7.0';url='https://example.invalid/a.zip';sha256=$goodHash;files=$manifest.files}
+    $rejected=$false
+    try { $null=Resolve-UpstreamArchive $wrongHashManifest "$tmpRoot\pkg" '' '' } catch { $rejected=$true }
+    if(!$rejected){throw 'mismatched local zip hash accepted'}
+    $cases++
+} finally {
+    if(Test-Path -LiteralPath $tmpRoot){Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue}
+}
 Write-Host "PASS $cases"

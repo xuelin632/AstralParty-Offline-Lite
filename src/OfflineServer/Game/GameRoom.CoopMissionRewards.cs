@@ -25,7 +25,7 @@ public sealed partial class GameRoom
     // relic choices join the round-end sequence at their position in the map's mission list.
     private static bool DeferObjectiveUntilRoundEnd(int id) =>
         id is not (320390 or 320400 or 320560 or 320570 or 320620 or 320630 or 320650 or 320660
-            or 320880);
+            or 320880 or 321300);
 
     private static bool HasBossDeadline(int id) => id is 321040 or 321430 or 321530;
 
@@ -264,6 +264,12 @@ public sealed partial class GameRoom
         _pending = null;
         ClearMissionChoices();
         if (await CheckVictoryLockedAsync()) return;
+        if (_resumeTurnAfterTermReward)
+        {
+            _resumeTurnAfterTermReward = false;
+            _ = RunDelayedAsync(1500, StartCurrentPlayerTurnAsync);
+            return;
+        }
         if (IsLibrary82016Room && await ContinueLibrary82016RoundEndPipelineLockedAsync()) return;
         await BeginNextRoundLockedAsync();
     }

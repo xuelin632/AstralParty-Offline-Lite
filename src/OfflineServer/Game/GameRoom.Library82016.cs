@@ -143,6 +143,7 @@ public sealed partial class GameRoom
     private readonly HashSet<long> _evolutionReady = new();
     private bool _libAssaultChallengeReturnToTurnPrompt;
     private readonly HashSet<long> _libTrueCulpritPlayerIds = new();
+    private readonly Dictionary<long, long> _libContendSn = new();
     private readonly Dictionary<long, int> _libContendSelections = new(); // 5415 筹码竞争预选记录 PlayerId -> RelicId
 
     // 怪物独立机制状态
@@ -177,6 +178,7 @@ public sealed partial class GameRoom
         _libAssaultChallengeReturnToTurnPrompt = false;
         _libTrueCulpritPlayerIds.Clear();
         _libContendSelections.Clear();
+        _libContendSn.Clear();
 
         _libGuardDamageTaken.Clear();
         _libGuardReviveCounts.Clear();
@@ -1096,6 +1098,7 @@ public sealed partial class GameRoom
     private async Task PromptLibrary82016ClueRelicEvolveLockedAsync(Player human)
     {
         _libContendSelections.Clear();
+        _libContendSn.Clear();
         long sn = NextSn();
         var data = new RelicContendC2S();
         data.RelicIds.AddRange(Lib82016EvolvedRelicIds);
@@ -1110,7 +1113,11 @@ public sealed partial class GameRoom
 
         _evolutionReady.Clear();
         foreach (var p in Room.Players.Where(p => !p.IsBot && p.Hero != null))
-            await PushPredictActionLockedAsync(CmdIds.RelicContendC2S, p.Id, p == human ? sn : NextSn(), data);
+        {
+            long seatSn = p == human ? sn : NextSn();
+            _libContendSn[p.Id] = seatSn;
+            await PushPredictActionLockedAsync(CmdIds.RelicContendC2S, p.Id, seatSn, data);
+        }
         Console.WriteLine($"[Lib82016/5413] 向 {human.Nick} 推送 RelicContendC2S 进化 4 选 1 (50098/50099/50100/50101), Sn={sn}");
 
         // 延迟 300ms 让 3 名 Bot 依次预选不同筹码并广播 RelicContendSelectS2C(5416)，让界面实时展示队友意向
@@ -1147,10 +1154,14 @@ public sealed partial class GameRoom
         await _gate.WaitAsync();
         try
         {
-            int relicId = req != null && Lib82016EvolvedRelicIds.Contains(req.RelicId)
-                ? req.RelicId
-                : Lib82016EvolvedRelicIds[0];
-
+            int relicId = req?.RelicId ?? 0;
+            if (Room?.State != Room.Types.State.Running || !_libMilestone3EvolvePending ||
+                !_libContendSn.ContainsKey(playerId) || _evolutionReady.Contains(playerId) ||
+                GetPlayer(playerId)?.Hero == null || !Lib82016EvolvedRelicIds.Contains(relicId))
+            {
+                await _sink.RetryActionAsync(CmdIds.RelicContendSelectS2C, upSn, new RelicContendSelectS2C { PlayerId = playerId });
+                return;
+            }
             _libContendSelections[playerId] = relicId;
             await _sink.SendAckAsync(CmdIds.RelicContendSelectS2C, upSn, new RelicContendSelectS2C
             {
@@ -1190,21 +1201,21 @@ public sealed partial class GameRoom
         await _gate.WaitAsync();
         try
         {
-            await _sink.SendAckAsync(CmdIds.RelicContendS2C, upSn, new RelicContendS2C { PlayerId = playerId });
-
-            if (Room == null || Room.State != Room.Types.State.Running || !_libMilestone3EvolvePending)
+            var response = new RelicContendS2C { PlayerId = playerId };
+            // 5415 sets the tentative choice. Some clients echo the complete offer on 5413.
+            int chosenRelicId = _libContendSelections.GetValueOrDefault(playerId);
+            if (chosenRelicId == 0 && req?.RelicIds.Count == 1) chosenRelicId = req.RelicIds[0];
+            if (Room?.State != Room.Types.State.Running || !_libMilestone3EvolvePending ||
+                !_libContendSn.TryGetValue(playerId, out long expected) || req?.Info?.Sn != expected ||
+                _evolutionReady.Contains(playerId) || GetPlayer(playerId)?.Hero == null ||
+                !Lib82016EvolvedRelicIds.Contains(chosenRelicId) ||
+                req.RelicIds.Any(x => !Lib82016EvolvedRelicIds.Contains(x)) ||
+                (req.RelicIds.Count > 0 && !req.RelicIds.Contains(chosenRelicId)))
             {
+                await _sink.RetryActionAsync(CmdIds.RelicContendS2C, upSn, response);
                 return;
             }
-
-            int chosenRelicId = _libContendSelections.TryGetValue(playerId, out int pre) && Lib82016EvolvedRelicIds.Contains(pre)
-                ? pre
-                : (req?.RelicIds.FirstOrDefault(id => Lib82016EvolvedRelicIds.Contains(id)) ?? Lib82016EvolvedRelicIds[0]);
-            if (!Lib82016EvolvedRelicIds.Contains(chosenRelicId))
-            {
-                chosenRelicId = Lib82016EvolvedRelicIds[0];
-            }
-
+            await _sink.SendAckAsync(CmdIds.RelicContendS2C, upSn, response);
             _libContendSelections[playerId] = chosenRelicId;
             _evolutionReady.Add(playerId);
             var humans = Room.Players.Where(p => !p.IsBot && p.Hero != null).ToArray();
@@ -1274,19 +1285,21 @@ public sealed partial class GameRoom
             var group = kv.Value;
             pkRound++;
             var pkMsg = new RelicContendPkS2C { RelicId = relicId, Round = pkRound };
-            long bestId = group[0];
+            var tied = new List<long>();
             int bestRoll = -1;
             foreach (long cid in group)
             {
-                // 单人测试下保持人类玩家对冲突筹码的正常赢面或掷骰：掷 1-6 点，并列时先选者/人类优胜
-                int roll = cid == humanPlayerId && Room.Players.Count(x => !x.IsBot) <= 1 ? 6 : Random.Shared.Next(1, 7);
+                int roll = Random.Shared.Next(1, 7);
                 pkMsg.DicePoint[cid] = roll;
                 if (roll > bestRoll)
                 {
                     bestRoll = roll;
-                    bestId = cid;
+                    tied.Clear();
                 }
+                if (roll == bestRoll) tied.Add(cid);
             }
+            // Only the top rollers are eligible. Seat order must not break ties.
+            long bestId = tied[Random.Shared.Next(tied.Count)];
             pkMsg.Winner = bestId;
             await _sink.SendPushAsync(CmdIds.RelicContendPkS2C, pkMsg);
             if (remaining.Remove(relicId))
@@ -1295,31 +1308,13 @@ public sealed partial class GameRoom
             }
         }
 
-        if (humanPlayerId != 0 && !assignments.ContainsKey(humanPlayerId) && remaining.Remove(humanRelicId))
+        foreach (var (relic, bidders) in contendersByRelic)
+            if (bidders.Count == 1 && remaining.Remove(relic)) assignments[bidders[0]] = relic;
+        foreach (var actor in Room.Players.Where(x => x.Hero != null && !assignments.ContainsKey(x.Id)).OrderBy(x => x.IsBot))
         {
-            assignments[humanPlayerId] = humanRelicId;
-        }
-
-        // 其余未分配玩家优先保留未冲突预选，否则按顺序分配剩余的进化筹码
-        int idx = 0;
-        foreach (var p in Room.Players.Where(x => x.Hero != null && !assignments.ContainsKey(x.Id)).OrderBy(x => x.IsBot))
-        {
-            int pick = 0;
-            if (_libContendSelections.TryGetValue(p.Id, out int botPref) && remaining.Remove(botPref))
-            {
-                pick = botPref;
-            }
-            else if (remaining.Count > 0)
-            {
-                pick = remaining[0];
-                remaining.RemoveAt(0);
-            }
-            else
-            {
-                pick = Lib82016EvolvedRelicIds[idx % Lib82016EvolvedRelicIds.Length];
-            }
-            assignments[p.Id] = pick;
-            idx++;
+            if (remaining.Count == 0) break;
+            assignments[actor.Id] = remaining[0];
+            remaining.RemoveAt(0);
         }
 
         // 0. 广播 RelicContendResultS2C (1125) 通知客户端最终分配映射
@@ -1367,13 +1362,14 @@ public sealed partial class GameRoom
         };
     }
 
-    private Task PublishLibraryCastAsync(Player monster, int skillId)
+    private async Task PublishLibraryCastAsync(Player monster, int skillId)
     {
-        int cd = Math.Max(1, _configs.Skill.InfoDict[skillId].Round);
+        int cd = Math.Max(1, _configs.Skill.InfoDict[skillId].Round + GetTermCoolDownFixLocked());
         _monsterSkillCd[monster.Id] = cd - 1;
         var notice = new UseEffectCardS2C { PlayerId = monster.Id, UseSkill = true, SkillId = skillId };
         notice.SkillCds[skillId] = cd;
-        return _sink.SendPushAsync(CmdIds.UseEffectCardS2C, notice);
+        await _sink.SendPushAsync(CmdIds.UseEffectCardS2C, notice);
+        await ResolveSpecialMonsterCastTermsAsync(monster);
     }
 
     /// <summary>
@@ -1609,7 +1605,7 @@ public sealed partial class GameRoom
         await ConsumeAbyssSlowAsync(monster);
         int turnMod = _turnMoveBonus.Remove(monster.Id, out int tv) ? tv : 0;
         int passiveMod = GetLibrary82016MonsterMoveBonusLocked(monster, alivePlayers);
-        int steps = Math.Max(0, baseSteps + turnMod + passiveMod - RoarPenalty(monster));
+        int steps = Math.Max(0, baseSteps + turnMod + passiveMod + GetTermMoveSpeedBonusLocked() - RoarPenalty(monster));
         mh.MovePoint = steps;
 
         var path = new List<int>();
@@ -1698,6 +1694,8 @@ public sealed partial class GameRoom
         }
 
         await PushMonsterPathAsync(monster, path);
+        OnTerm60006MoveFinishedLocked(monster, steps, null);
+        await ResolveMonsterCloudStopAsync(monster);
         await FinishSlimeSlowAsync(monster);
 
         Console.WriteLine($"[Lib82016/怪物移动] {monster.Nick}(Cfg={cfgId}) 骰={baseSteps}+加成({turnMod + passiveMod})={steps} 步, 仅罪证={crimeOnly}, 遭遇={collidedPlayer?.Nick ?? "无"}");

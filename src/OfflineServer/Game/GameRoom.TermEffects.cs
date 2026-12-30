@@ -22,10 +22,10 @@ public sealed partial class GameRoom
     private bool _term60111Checked;
     private bool _term60113RewardPending;
     private bool _term60113Rewarded;
-    private int _term60114OverloadStacks;
     private bool _term60114ApexTriggered;
     private int _term60251LastRound = -1;
-    private bool _term60252Rewarded;
+    private bool _term60252Rewarded, _resumeTurnAfterTermReward;
+    private readonly HashSet<long> _electedSpeed = new();
     private int _lastTermRound;
     private int _barrelTermAddedRound = -1;
 
@@ -46,10 +46,10 @@ public sealed partial class GameRoom
         _term60111Checked = false;
         _term60113RewardPending = false;
         _term60113Rewarded = false;
-        _term60114OverloadStacks = 0;
         _term60114ApexTriggered = false;
         _term60251LastRound = -1;
-        _term60252Rewarded = false;
+        _term60252Rewarded = _resumeTurnAfterTermReward = false;
+        _electedSpeed.Clear();
         _lastTermRound = -1;
         _barrelTermAddedRound = -1;
     }
@@ -124,8 +124,8 @@ public sealed partial class GameRoom
         if (Room == null) return 0;
         if (Room.RoomTerms.Contains(60106)) return 3003; // 化龙固定首领：天川真梦梓(3003)
         if (Room.RoomTerms.Contains(60107)) return 3004; // 不醉不归固定首领：天川苍鲤(3004)
-        if (Room.RoomTerms.Contains(60101)) return 3001; // 院长的茶会固定首领：代理院长(3001)
-        if (Room.RoomTerms.Contains(60102)) return 3002; // 安全官检查固定首领：学院安全官(3002)
+        if (Room.RoomTerms.Contains(60101)) return 3002; // 院长的茶会固定首领：代理院长
+        if (Room.RoomTerms.Contains(60102)) return 3001; // 安全官检查固定首领：学院安全官
         return 0;
     }
 
@@ -137,7 +137,6 @@ public sealed partial class GameRoom
         // 每轮重置轮内词条计数
         _term60005Triggered.Clear();
         _term60011DefReduced.Clear();
-        _term60009CopiesThisRound.Clear();
         _term60155CopyUsed.Clear();
         _term60155DiscardUsed.Clear();
 
@@ -253,6 +252,16 @@ public sealed partial class GameRoom
         // 60152 返还属性（击杀与非击杀离场均走同一入口）
         RestoreTermPenaltyForMonsterLocked(m, fx);
 
+        if (Room.RoomTerms.Contains(60101) && m.Hero.HeroId is 1023 or 1024 &&
+            killer?.Hero != null && !IsMonsterActor(killer))
+        {
+            // The description leaves the distribution unspecified. Use one point on one combat stat.
+            int delta = Random.Shared.Next(2) == 0 ? 1 : -1;
+            bool attack = Random.Shared.Next(2) == 0;
+            if ((attack ? killer.Hero.Attack : killer.Hero.Defense) == 0) delta = 1;
+            AdjustHeroStats(killer, attack ? delta : 0, attack ? 0 : delta, fx);
+        }
+
         // 60108 家有锦鲤：天川苍鲤被击败时清空真梦梓的化龙层数
         if (m.Hero.HeroId is 3006 or 3004 or 1027 && Room.RoomTerms.Contains(60108))
             foreach (var boss in LivingMonsters(3003,1026)) RemoveBuffByIdLocked(boss,6010602,fx);
@@ -277,31 +286,6 @@ public sealed partial class GameRoom
             }
         }
 
-        // 60202 魔法课堂：击倒果冻巫师(1022)推进任务 321300，达成后全员获得古老法杖(50050)
-        if (Room.RoomTerms.Contains(60202) && m.Hero.HeroId == 1022)
-        {
-            var mission = Room.MapMissions.FirstOrDefault(x => x.MissionId == 321300 && x.MissionState == MapMission.Types.State.Accept);
-            if (mission != null && mission.Targets.Count > 0)
-            {
-                mission.Targets[0].TargetNum = Math.Max(0, mission.Targets[0].TargetNum - 1);
-                if (killer != null) mission.LastProgressPlayerId = killer.Id;
-                if (mission.Targets[0].TargetNum <= 0)
-                {
-                    mission.MissionState = MapMission.Types.State.Complete;
-                    await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission.Clone() });
-                    foreach (var p in Room.Players.Where(x => x.Hero != null && !HasRelic(x, 50050)))
-                    {
-                        await _sink.SendPushAsync(CmdIds.SelectRelicS2C, new SelectRelicS2C { PlayerId = p.Id, RelicId = 50050 });
-                        await GrantAndApplyRelicLockedAsync(p, 50050);
-                    }
-                }
-                else
-                {
-                    await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mission.Clone() });
-                }
-            }
-        }
-
         // 50072 电击枪击倒精英加心智已在 ChipEffects.OnChipDeath 统一结算，此处不再重复叠加。
     }
 
@@ -322,9 +306,10 @@ public sealed partial class GameRoom
 
     private async Task<bool> OfferDragonRewardAsync()
     {
-        if (_dragonReward || Room.Round != 1 || !Room.RoomTerms.Contains(60106)) return false;
+        int term = Room.RoomTerms.FirstOrDefault(x => x is 60101 or 60102 or 60106 or 60107);
+        if (_dragonReward || Room.Round != 1 || term == 0) return false;
         _dragonReward = true;
-        return await BeginMissionChoicesAsync(60106, 1);
+        return await BeginMissionChoicesAsync(term, 1);
     }
 
     private async Task<bool> TryOfferTerm60113RewardAsync()
@@ -337,8 +322,11 @@ public sealed partial class GameRoom
     private async Task<bool> TryOfferTerm60252FirstRoundRewardAsync()
     {
         if (_term60252Rewarded || !Room.RoomTerms.Contains(60252)) return false;
+        var payout = _configs.GetRoundDistributeRewardForSeat(Room.MapType, Room.Round, Room.Difficulty, 0);
+        if (payout.Gold <= 0 && payout.Cards <= 0) return false;
         _term60252Rewarded = true;
-        return await BeginMissionChoicesAsync(60252, 1);
+        _resumeTurnAfterTermReward = await BeginMissionChoicesAsync(60252, 1);
+        return _resumeTurnAfterTermReward;
     }
 
     // 60111 量子时空：第 7 轮怪物行动前若任意角色心智 >= 5，进度 -1 并跳过本轮全部怪物行动；否则全员 -1 心智。
@@ -350,6 +338,8 @@ public sealed partial class GameRoom
         if (alive.Any(p => Mind(p) >= 5))
         {
             Room.GameProgress = Math.Max(0, Room.GameProgress - 1);
+            await _sink.SendPushAsync(CmdIds.GameProgressChangeS2C,
+                new GameProgressChangeS2C { Progress = Room.GameProgress, MaxProgress = Room.GameMaxProgress });
             Console.WriteLine("[Term/60111] 量子时空触发：存在角色心智>=5，进度-1并跳过本轮怪物行动");
             return true;
         }
@@ -363,11 +353,13 @@ public sealed partial class GameRoom
     private void EnhanceRefereeForTerm60113Locked(Player referee, List<HeroAttrEffect> fx)
     {
         if (Room == null || !Room.RoomTerms.Contains(60113) || referee?.Hero == null || referee.Hero.HeroId != 1061) return;
+        if (!_joinedBattle.Add(referee.Id) && HasStatus(referee, 6011301)) return;
         referee.Hero.NotSelect = false;
         int oriHp = referee.Hero.Hp;
         referee.Hero.MaxHp += 8;
         referee.Hero.Hp = referee.Hero.MaxHp;
-        AdjustHeroStats(referee, 2, 1, fx);
+        int gain = AnalysisStats(_mindLost);
+        AdjustHeroStats(referee, 2 + gain, 1 + gain, fx);
         PutHeroStatus(referee, 6011301, 60113, 1, 0, fx, buff_source.Types.source.Terms);
         fx.Add(new HeroAttrEffect
         {
@@ -395,9 +387,12 @@ public sealed partial class GameRoom
     {
         if (Room == null || !Room.RoomTerms.Contains(60114) || boss?.Hero == null) return;
         if (boss.Hero.MonsterType is not (Hero.Types.MonsterType.PveBoss or Hero.Types.MonsterType.Boss)) return;
-        _term60114OverloadStacks++;
-        PutHeroStatus(boss, 10651105, 60114, _term60114OverloadStacks, 0, fx, buff_source.Types.source.Terms);
-        if (!_term60114ApexTriggered && _term60114OverloadStacks >= 12)
+        TrackLostMind(1, fx);
+    }
+
+    private void ResolveAnalysisApex(Player boss, List<HeroAttrEffect> fx)
+    {
+        if (Room.RoomTerms.Contains(60114) && !_term60114ApexTriggered && _mindLost >= 12)
         {
             _term60114ApexTriggered = true;
             PutHeroStatus(boss, 6011402, 60114, 1, 0, fx, buff_source.Types.source.Terms);
@@ -423,6 +418,30 @@ public sealed partial class GameRoom
     }
 
     // 60001 精神混乱：记录发言并结算轮末未发言惩罚
+    private async Task ResolveSpecialMonsterCastTermsAsync(Player monster)
+    {
+        var fx = new List<HeroAttrEffect>();
+        OnTerm60011SkillUsedLocked(monster, fx);
+        OnTerm60114BossCastSkillLocked(monster, fx);
+        if (monster.Hero.MonsterType is Hero.Types.MonsterType.PveBoss or Hero.Types.MonsterType.Boss)
+            OnTerm60015BossCastSkillLocked(fx);
+        if (fx.Count > 0) await PushHeroAttrsLockedAsync(monster.Id, CauseOrigin.Types.source.RoomTerms, 60011, fx);
+    }
+
+    internal bool ValidExpression(int id) => _configs.IsExpression(id);
+    internal bool ValidShortChat(int index) => _configs.IsShortChat(index);
+
+    internal async Task RecordRoomSpeechAsync(long id)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (Room?.State == Room.Types.State.Running && GetPlayer(id)?.Hero != null)
+                MarkTerm60001PlayerSpoke(id);
+        }
+        finally { _gate.Release(); }
+    }
+
     private void MarkTerm60001PlayerSpoke(long playerId)
     {
         if (Room != null && Room.RoomTerms.Contains(60001))
@@ -468,7 +487,7 @@ public sealed partial class GameRoom
     private void OnTerm60103DeanAttackedProblemStudentLocked(Player dean, Player target, List<HeroAttrEffect> fx)
     {
         if (Room == null || !Room.RoomTerms.Contains(60103)) return;
-        if (dean?.Hero?.HeroId is not (3001 or 1019) || target?.Hero?.Hp is not > 0) return;
+        if (dean?.Hero?.HeroId is not (3002 or 1019) || target?.Hero?.Hp is not > 0) return;
         if (Layers(target, 2101001) > 0)
             HealWithOverflowLocked(target, 3, fx);
     }
@@ -491,6 +510,15 @@ public sealed partial class GameRoom
     }
 
     // 60005 百战精锐：首领与精英 MaxHp -20%；受到伤害后本轮受伤 -1、攻击力 +1（无法叠加）
+    private void ApplyMonsterSpawnTermsLocked(Player monster)
+    {
+        if (monster?.Hero?.HeroId == 1061 && Room.RoomTerms.Contains(60113))
+            EnhanceRefereeForTerm60113Locked(monster, new List<HeroAttrEffect>());
+        ApplyTerm60005OnMonsterSpawnLocked(monster);
+        ApplyTerm60015OnMonsterSpawnLocked(monster);
+        ApplyTerm60159OnActorSpawnLocked(monster, null);
+    }
+
     private void ApplyTerm60005OnMonsterSpawnLocked(Player m)
     {
         if (Room == null || !Room.RoomTerms.Contains(60005) || m?.Hero == null) return;
@@ -535,19 +563,33 @@ public sealed partial class GameRoom
     {
         if (Room == null || !Room.RoomTerms.Contains(60007) || player?.Hero?.Hp is not > 0) return;
         DealEventDamageLocked(player, 1, fx);
-        if (player.Hero.Hp > 0) TimedStats(player, 60007, 1, 0, 1, fx);
+        if (player.Hero.Hp > 0)
+        {
+            AdjustHeroStats(player, 1, 0, fx);
+            _turnTempAtk[player.Id] = _turnTempAtk.GetValueOrDefault(player.Id) + 1;
+        }
     }
 
     // 60009 灵光一闪：获得卡牌时 33% 概率复制该牌加入手牌（每回合最多 3 次）
-    private bool TryTerm60009CopyCardLocked(Player player, int cardId, List<HeroAttrEffect> fx)
+    private bool TryTerm60009CopyCardLocked(Player player, CardInfo source)
     {
-        if (Room == null || !Room.RoomTerms.Contains(60009) || player?.Hero == null || cardId <= 0) return false;
+        if (Room == null || !Room.RoomTerms.Contains(60009) || player?.Hero == null || source == null || source.CardId <= 0) return false;
         int used = _term60009CopiesThisRound.GetValueOrDefault(player.Id);
         if (used >= 3 || Random.Shared.Next(1000) >= 330) return false;
         _term60009CopiesThisRound[player.Id] = used + 1;
-        player.Hero.Cards.Add(CreateCardInfo(cardId));
-        fx.Add(BuildCardChangeEffect(player.Id, player.Hero));
+        player.Hero.Cards.Add(CopyCardInstance(source.CardId, source));
         return true;
+    }
+
+    private CardInfo CopyCardInstance(int id, CardInfo source)
+    {
+        var copy = CreateGeneratedCard(id);
+        if (source?.CardId == id)
+        {
+            copy.IsTemp = source.IsTemp;
+            copy.BattleCost = source.BattleCost;
+        }
+        return copy;
     }
 
     // 60010 敏捷：闪避成功后获得 1 层反击(10008)
@@ -574,6 +616,14 @@ public sealed partial class GameRoom
     private bool IsTerm60012ShopPriceFrozen() => Room != null && Room.RoomTerms.Contains(60012);
 
     // 60013 雷云：角色停留受 2 伤，智械怪物停留回 3 血
+    private async Task ResolveMonsterCloudStopAsync(Player monster)
+    {
+        if (!Room.RoomTerms.Contains(60013)) return;
+        var fx = new List<HeroAttrEffect>();
+        ResolveTerm60013StayLocked(monster, fx);
+        if (fx.Count > 0) await PushHeroAttrsLockedAsync(monster.Id, CauseOrigin.Types.source.RoomTerms, 60013, fx);
+    }
+
     private void ResolveTerm60013StayLocked(Player actor, List<HeroAttrEffect> fx)
     {
         if (Room == null || !Room.RoomTerms.Contains(60013) || actor?.Hero?.Hp is not > 0) return;
@@ -626,12 +676,12 @@ public sealed partial class GameRoom
     }
 
     // 60155 复制卡牌：一轮一次，手牌 < 4 复制第 1 张效果牌；手牌 > 5 用效果牌后随机丢弃 1 张
-    private void OnTerm60155EffectCardUsedLocked(Player player, int cardId, int preHandCount, List<HeroAttrEffect> fx)
+    private void OnTerm60155EffectCardUsedLocked(Player player, int cardId, int preHandCount, List<HeroAttrEffect> fx, CardInfo source)
     {
         if (Room == null || !Room.RoomTerms.Contains(60155) || player?.Hero == null) return;
         if (preHandCount < 4 && _term60155CopyUsed.Add(player.Id) && cardId > 0)
         {
-            player.Hero.Cards.Add(CreateCardInfo(cardId));
+            player.Hero.Cards.Add(CopyCardInstance(cardId, source));
             fx.Add(BuildCardChangeEffect(player.Id, player.Hero));
         }
         else if (preHandCount > 5 && _term60155DiscardUsed.Add(player.Id) && player.Hero.Cards.Count > 0)
@@ -665,13 +715,14 @@ public sealed partial class GameRoom
         if (Room == null || !Room.RoomTerms.Contains(60159) || actor?.Hero == null) return;
         int oriMark = actor.Hero.MarkNum;
         actor.Hero.MarkNum += 3;
-        fx.Add(new HeroAttrEffect { PlayerId = actor.Id, MarkNum = new HeroMarkNumChangeS2C { PlayerId = actor.Id, ChangeNum = 3, OriNum = oriMark, CurrNum = actor.Hero.MarkNum } });
+        fx?.Add(new HeroAttrEffect { PlayerId = actor.Id, MarkNum = new HeroMarkNumChangeS2C { PlayerId = actor.Id, ChangeNum = 3, OriNum = oriMark, CurrNum = actor.Hero.MarkNum } });
     }
 
     // 60203 竞选募款：选举结束后，获胜党每有 1 张选票全员 +5 币，当选首领永久 +1/+1/+1
     private void OnTerm60203ElectionEndedLocked(int winnerVotes, Player electedBoss, List<HeroAttrEffect> fx)
     {
         if (Room == null || !Room.RoomTerms.Contains(60203)) return;
+        if (electedBoss?.Hero != null && !_electedSpeed.Add(electedBoss.Id)) return;
         int goldGain = Math.Max(0, winnerVotes) * 5;
         if (goldGain > 0)
         {
@@ -741,9 +792,11 @@ public sealed partial class GameRoom
                 PutHeroStatus(m,attack ? 6015204 : 6015205,term,amount,0,fx,buff_source.Types.source.Terms);
                 if (Room.RoomTerms.Contains(60113)) ChangeMindStacksLocked(p, -1, fx);
             }
-            _refereeNextRound[term] = Room.Round + 3;
+            int cooldown = Math.Max(1, 3 + GetTermCoolDownFixLocked());
+            _refereeNextRound[term] = Room.Round + cooldown;
+            OnTerm60011SkillUsedLocked(referee, fx);
             var push = new UseEffectCardS2C { PlayerId = referee.Id, UseSkill = true, SkillId = skill };
-            push.SkillCds[skill] = 3;
+            push.SkillCds[skill] = cooldown;
             await _sink.SendPushAsync(CmdIds.UseEffectCardS2C,push);
             await PushHeroAttrsLockedAsync(referee.Id,CauseOrigin.Types.source.Skill,skill,fx);
         }

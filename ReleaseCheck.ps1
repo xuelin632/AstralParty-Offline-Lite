@@ -29,6 +29,20 @@ try {
             }
         }
     }
+    $upstreamPath=Join-Path $PSScriptRoot 'Payload\Loader\Upstream.json'
+    if($RuntimeRoot -and (Test-Path -LiteralPath $upstreamPath -PathType Leaf)){
+        $upstream=Get-Content -LiteralPath $upstreamPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach($item in $upstream.files){
+            $rel=[string]$item.target
+            if(!$rel -or [IO.Path]::IsPathRooted($rel) -or $rel.Contains('..') -or !$rel.StartsWith('Client\',[StringComparison]::OrdinalIgnoreCase)){
+                throw "上游组件清单路径无效 $rel"
+            }
+            $copy=Join-Path $RuntimeRoot $rel
+            if(!(Test-Path -LiteralPath $copy -PathType Leaf) -or (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $item.sha256){
+                throw "本地上游组件缺失或与发行清单不符 $rel"
+            }
+        }
+    }
 } catch {
     throw "发布包完整性检查失败，已停止启动。$($_.Exception.Message)。请从 GitHub Releases 重新下载，核对 SHA-256 并解压到新目录。"
 }

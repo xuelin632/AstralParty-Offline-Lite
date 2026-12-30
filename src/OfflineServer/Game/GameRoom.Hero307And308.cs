@@ -609,7 +609,7 @@ public sealed partial class GameRoom
     /// 战斗结束后检查是否属于 307 远程挑战，若是则返回掷骰前的出牌/移动阶段（不跳过本回合移动）。
     /// 返回 true 表示已接管后续流程。
     /// </summary>
-    private async Task<bool> TryResumeAfterHero307RemoteBattleLockedAsync(Player turnOwner)
+    private async Task<bool> TryResumeAfterHero307RemoteBattleLockedAsync(Player turnOwner, bool afterSkill = true)
     {
         if (!_returnToPreMovePhaseAfterRemoteBattle) return false;
         _returnToPreMovePhaseAfterRemoteBattle = false;
@@ -627,7 +627,7 @@ public sealed partial class GameRoom
         }
         else
         {
-            await PromptPostEffectCardNextActionLockedAsync(turnOwner);
+            await PromptCardsOrDiceLockedAsync(turnOwner, afterSkill);
         }
         return true;
     }
@@ -727,7 +727,7 @@ public sealed partial class GameRoom
             int skillId = ctx.SkillId;
             var candidates = ctx.CandidateCardIds;
             int chosenCardId = upSn == 0 ? PickBotBestDiscoverCardLocked(target, candidates)
-                : DecodeSelectedDiscoverCardId(payload, candidates);
+                : DecodeSelectedDiscoverCardId(payload, candidates, _pending.Sn);
             if (!candidates.Contains(chosenCardId))
             {
                 var retry = new PredictActionS2C { RoomRound = Room.Round };
@@ -751,8 +751,7 @@ public sealed partial class GameRoom
             if (await TryPromptAbandonCardIfOverflowLockedAsync(target, () => PromptPostEffectCardNextActionLockedAsync(caster)))
                 return;
 
-            // 选牌结算完成后衔接本回合后续出牌/掷骰阶段（对齐官服 152224 seq=223）
-            await PromptPostEffectCardNextActionLockedAsync(caster);
+            await PromptCardsOrDiceLockedAsync(caster, afterSkill: skillId == SkillEmaPveActive);
         }
         finally
         {
@@ -1133,7 +1132,7 @@ public sealed partial class GameRoom
     /// 从客户端上行 SelectCardC2S(5403) 原始字节中解析玩家选中的卡牌 ID（双 DLL 兼容）：
     /// 优先通过 12.08 原生 SelectCardC2S.Parser 解析 Idx，旧 DLL 兜底用 CodedInputStream 解析 field 3（同时兼容 0-based 下标与直接 CardId）。
     /// </summary>
-    private static int DecodeSelectedDiscoverCardId(byte[] payload, List<int> candidates)
+    private static int DecodeSelectedDiscoverCardId(byte[] payload, List<int> candidates, long expectedSn)
     {
         int fallback = candidates != null && candidates.Count > 0 ? candidates[0] : 0;
         if (payload == null || candidates == null || candidates.Count == 0) return 0;
@@ -1147,6 +1146,9 @@ public sealed partial class GameRoom
             if (parser != null)
             {
                 var parsed = parser.ParseFrom(payload);
+                // 旧请求可省略序号。当前客户端若回传了序号，只能确认对应的选牌。
+                if (c2sType.GetProperty("Info")?.GetValue(parsed) is ActionInfo info &&
+                    info.Sn != 0 && info.Sn != expectedSn) return 0;
                 if (c2sType.GetProperty("Idx")?.GetValue(parsed) is int idx)
                 {
                     if (idx >= 0 && idx < candidates.Count) return candidates[idx];

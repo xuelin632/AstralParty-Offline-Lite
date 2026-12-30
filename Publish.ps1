@@ -11,12 +11,14 @@ param(
 $ErrorActionPreference='Stop'
 $Workspace=[IO.Path]::GetFullPath($Workspace)
 if(Test-Path -LiteralPath $Workspace){throw "Choose an unused build directory."}
-if((Get-FileHash -LiteralPath $LoaderZip).Hash -ne 'A40E86752D0CE62DAAE219A0698DDC36D3DB6F182974A83F1F0C1E18C0D67B6B'){throw 'Expected the upstream cesium-loader-4.2.0.zip'}
+$upstreamUrl='https://github.com/higashitaniyume/CesiumLoader/releases/download/modloader-4.7.0/cesium-loader-4.7.0.zip'
+$upstreamHash='AED021A273F7605FC4B0D80C6BD1018DDCC380AB1AD6B413CD92A62BE85E15D5'
+if((Get-FileHash -LiteralPath $LoaderZip -Algorithm SHA256).Hash -ne $upstreamHash){throw 'Expected the upstream cesium-loader-4.7.0.zip'}
 $package=Join-Path $Workspace 'AstralParty-Offline-Lite'
 $dist="$package\Payload"
 $build="$Workspace\build"
 $loader="$Workspace\upstream"
-foreach($dir in 'Host','Loader','Mod','Loader\AstralParty_ModLoader\sdk','Loader\AstralParty_ModLoader\bootstrap','Notices'){
+foreach($dir in 'Host','Loader','Mod','Notices'){
     [void][IO.Directory]::CreateDirectory("$dist\$dir")
 }
 Expand-Archive -LiteralPath $LoaderZip -DestinationPath $loader
@@ -56,20 +58,51 @@ foreach($item in 'Server\Google.Protobuf.dll','Server\Google.Protobuf.Runtime.dl
     Copy-Item -LiteralPath "$build\$item" -Destination "$dist\Host"
 }
 Copy-Item -LiteralPath "$build\Mod\OfflineMod.dll","$PSScriptRoot\src\OfflineMod\OfflineMod.json" -Destination "$dist\Mod"
-# Ship only the named, unmodified helpers from the hash-pinned upstream archive.
+# Pin the unmodified upstream CesiumLoader 4.7.0 archive and selected helper mods by
+# SHA-256 instead of bundling upstream loader/mod binaries inside the release ZIP.
 $helpers=@('CombatOddsMod','ForkDirectionMod','MapPeekMod','ShopRelicPeekMod','SpeedHackMod','TurnClockMod')
-[IO.File]::WriteAllLines("$dist\Mod\Helpers.txt",[string[]]$helpers,[Text.Encoding]::ASCII)
+$upstreamSpecs=@()
+$loaderItems=@(
+    @{source='version.dll';target='Client\version.dll'},
+    @{source='CesiumLoader.dll';target='Client\CesiumLoader.dll'},
+    @{source='CesiumLoader-LICENSE.txt';target='Client\CesiumLoader-LICENSE.txt'},
+    @{source='CesiumLoader-NOTICE.txt';target='Client\CesiumLoader-NOTICE.txt'},
+    @{source='AstralParty_ModLoader/CesiumLoader-LICENSE.txt';target='Client\AstralParty_ModLoader\CesiumLoader-LICENSE.txt'},
+    @{source='AstralParty_ModLoader/CesiumLoader-NOTICE.txt';target='Client\AstralParty_ModLoader\CesiumLoader-NOTICE.txt'},
+    @{source='AstralParty_ModLoader/sdk/CesiumLoader.SDK.dll';target='Client\AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll'}
+)
+foreach($item in $loaderItems){
+    $srcPath=Join-Path $loader ($item.source.Replace('/','\'))
+    if(!(Test-Path -LiteralPath $srcPath -PathType Leaf)){throw "Missing upstream loader file: $($item.source)"}
+    $upstreamSpecs+=[ordered]@{
+        source=$item.source
+        target=$item.target
+        sha256=(Get-FileHash -LiteralPath $srcPath -Algorithm SHA256).Hash
+    }
+}
 foreach($id in $helpers){
     $src="$loader\AstralParty_ModLoader\mods\$id"
     $meta=Get-Content -LiteralPath "$src\$id.json" -Raw -Encoding UTF8 | ConvertFrom-Json
     if($meta.id -cne $id){throw "Unexpected upstream mod: $id"}
-    [void][IO.Directory]::CreateDirectory("$dist\Mod\$id")
-    Copy-Item -LiteralPath "$src\$id.dll","$src\$id.json" -Destination "$dist\Mod\$id"
+    foreach($ext in '.dll','.json'){
+        $file="$src\$id$ext"
+        if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Missing upstream mod file: $id$ext"}
+        $upstreamSpecs+=[ordered]@{
+            source="AstralParty_ModLoader/mods/$id/$id$ext"
+            target="Client\AstralParty_ModLoader\mods\$id\$id$ext"
+            sha256=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+        }
+    }
 }
-foreach($item in 'version.dll','CesiumLoader.dll','CesiumLoader-LICENSE.txt','CesiumLoader-NOTICE.txt','AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll','AstralParty_ModLoader\bootstrap\CesiumLoader.Bootstrap.dll'){
-    Copy-Item -LiteralPath "$loader\$item" -Destination "$dist\Loader\$item"
+$upstreamManifest=[ordered]@{
+    name='cesium-loader-4.7.0.zip'
+    version='4.7.0'
+    url=$upstreamUrl
+    sha256=$upstreamHash
+    files=@($upstreamSpecs)
 }
-foreach($name in 'AssetsTools.NET','CesiumLoader.SDK','Google.Protobuf','MinHook','fmt','nlohmann_json','spdlog'){
+[IO.File]::WriteAllText("$dist\Loader\Upstream.json",($upstreamManifest | ConvertTo-Json -Depth 4 -Compress),[Text.UTF8Encoding]::new($false))
+foreach($name in 'AssetsTools.NET','CesiumLoader.SDK','Google.Protobuf'){
     Copy-Item -LiteralPath "$NoticesDir\$name.txt" -Destination "$dist\Notices"
 }
 $pkgs=if($env:NUGET_PACKAGES){$env:NUGET_PACKAGES}else{"$env:USERPROFILE\.nuget\packages"}
@@ -84,11 +117,13 @@ foreach($name in 'Play.cmd','Play.ps1','Lan.cmd','Lan.ps1','Setup.ps1','Start.ps
 }
 # A local preference must never change the public default.
 [IO.File]::WriteAllText("$package\Appearance.txt","0`n")
-# Refuse to ship local protocol libraries, caches, game executables, symbols or saves.
+# Refuse to ship local protocol libraries, upstream loader/mod binaries, caches, game executables, symbols or saves.
 $private=Get-ChildItem "$build\src\Protocol" -Filter '*.dll' -File | ForEach-Object {(Get-FileHash $_.FullName).Hash}
+$forbiddenUpstream=@('version.dll','CesiumLoader.dll','CesiumLoader.SDK.dll') + ($helpers | ForEach-Object { "$_.dll" })
 foreach($f in Get-ChildItem -LiteralPath $package -Recurse -File){
     if($f.Name -match '^(AstralParty_CN|AstralParty\.Runtime|Unity|GameAssembly|player_save|catalog_|__data|__info)' -or $f.Extension -in '.bin','.bundle','.log','.pdb','.es3'){throw $f.Name}
-    if($f.Extension -eq '.dll' -and $f.Name -ne 'CesiumLoader.SDK.dll' -and $private -contains (Get-FileHash $f.FullName).Hash){throw $f.Name}
+    if($f.Name -in $forbiddenUpstream){throw "Forbidden upstream binary in package: $($f.Name)"}
+    if($f.Extension -eq '.dll' -and $private -contains (Get-FileHash $f.FullName).Hash){throw $f.Name}
 }
 & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy RemoteSigned -File "$PSScriptRoot\Test-Launcher.ps1"
 if($LASTEXITCODE -ne 0){throw "Launcher tests failed."}
@@ -98,6 +133,12 @@ if(!$TestServerData){$TestServerData=Join-Path (Split-Path (Split-Path $Protocol
 if(!(Test-Path -LiteralPath "$TestServerData\configs\Character.bin")){
     throw '请传入 -TestServerData，指向预检生成的 ServerData 目录。'
 }
+# Require all four appearance scenarios to be registered and passing in the normal suite.
+& "$build\BugRegressionTests\BugRegressionTests.exe" $TestServerData --server-data --appearance *> "$build\appearance-tests.log"
+if($LASTEXITCODE -ne 0 -or @(Select-String -LiteralPath "$build\appearance-tests.log" -Pattern '^PASS Appearance ').Count -lt 4){
+    throw "Appearance checks failed or missing. See $build\appearance-tests.log"
+}
+Write-Host 'APPEARANCE PASS'
 $lanTests="$build\LanTests"
 & dotnet publish "$build\src\LanTests" -c Release -r win-x64 --self-contained true -o $lanTests -v:q
 if($LASTEXITCODE){throw 'LAN test build failed'}
@@ -126,17 +167,11 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
         'Payload\Host\AstralParty.LanBridge.exe' {'Server\AstralParty.LanBridge.exe'}
         'Payload\Host\AstralParty.OfflineServer.dll' {'Server\AstralParty.OfflineServer.dll'}
         'Payload\Host\AstralParty.OfflineServer.exe' {'Server\AstralParty.OfflineServer.exe'}
-        { $_.StartsWith('Payload\Loader\') -and $_.EndsWith('.dll') } {
-            'Client\' + $_.Substring('Payload\Loader\'.Length)
-        }
-        { $_.StartsWith('Payload\Mod\') -and $_.Split('\').Count -eq 4 -and $_.Split('\')[2] -in $helpers } {
-            'Client\AstralParty_ModLoader\mods\' + $_.Substring('Payload\Mod\'.Length)
-        }
         default {''}
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.24';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.29';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

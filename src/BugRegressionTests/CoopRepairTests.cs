@@ -1012,7 +1012,7 @@ internal static partial class Program
         await Call(f.Game, "GrantAndApplyRelicLockedAsync", p, 50029);
         for (int i = 0; i < 3; i++)
             Invoke(f.Game, "OnRelicAfterEffectCardLocked", p, 21003, _configs.Card.InfoDict[21003], other,
-                new List<HeroAttrEffect>(), false);
+                new List<HeroAttrEffect>(), false, null);
         Require(p.Hero.Cards.Count == 9 && p.Hero.Cards.Last().CardId == 21003, "third effect not copied");
     }
 
