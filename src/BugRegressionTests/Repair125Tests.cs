@@ -16,6 +16,7 @@ internal static partial class Program
         yield return ("Repair125 bite and uncontested book choices", Repair125Battle);
         yield return ("Repair125 round rewards and stalled input", Repair125Rewards);
         yield return ("Repair125 card copies capped and counted once", Repair125Copies);
+        yield return ("Repair125 player mark decay on action end and KO", Repair125PlayerMarkDecay);
     }
 
     private static async Task Repair125Themes()
@@ -40,6 +41,54 @@ internal static partial class Program
         r.RoomTerms.Add(60159);
         var m = await (Task<Player>)Invoke(f.Game, "SpawnAtAsync", 1001, 4);
         Require(m.Hero.MarkNum == 3, "late spawn marks");
+    }
+
+    private static async Task Repair125PlayerMarkDecay()
+    {
+        using var f = new Fixture();
+        var r = f.Game.Room;
+        r.MapId = 83003;
+        r.MapType = 12;
+        r.RoomTerms.Add(60159);
+        Invoke(f.Game, "ApplyTerm60159OnActorSpawnLocked", f.Player, null);
+        Require(f.Player.Hero.MarkNum == 3, "expected 3 opening marks on player");
+
+        for (int expected = 2; expected >= 0; expected--)
+        {
+            int before = f.Sink.Pushes.Count();
+            Set(f.Game, "_currentTurnIndex", 0);
+            await Call(f.Game, "EndCurrentTurnLockedAsync");
+            Require(f.Player.Hero.MarkNum == expected, $"player mark should decay to {expected}, got {f.Player.Hero.MarkNum}");
+            var markFx = f.Sink.Pushes.Skip(before).OfType<UpdateHeroAttrS2C>()
+                .SelectMany(p => p.EffectDatas)
+                .Where(e => e.PlayerId == f.Player.Id && e.MarkNum != null)
+                .ToList();
+            Require(markFx.Count == 1 && markFx[0].MarkNum.ChangeNum == -1 && markFx[0].MarkNum.CurrNum == expected,
+                $"expected MarkNum -1 sync to {expected}");
+        }
+
+        int zeroBefore = f.Sink.Pushes.Count();
+        Set(f.Game, "_currentTurnIndex", 0);
+        await Call(f.Game, "EndCurrentTurnLockedAsync");
+        Require(f.Player.Hero.MarkNum == 0 && !f.Sink.Pushes.Skip(zeroBefore).OfType<UpdateHeroAttrS2C>().SelectMany(p => p.EffectDatas).Any(e => e.PlayerId == f.Player.Id && e.MarkNum != null),
+            "zero marks should not decay negative or emit extra push");
+
+        using var pvp = new Fixture();
+        var pr = pvp.Game.Room;
+        pr.MapType = 1;
+        pr.MapId = 81003;
+        pr.Monsters.Clear();
+        var bonnie = pvp.Player;
+        bonnie.Hero.HeroId = 127;
+        int bonnieCardsBefore = bonnie.Hero.Cards.Count;
+        var victim = Actor(2, 103, 4, false);
+        victim.Hero.MarkNum = 3;
+        pr.Players.Add(victim);
+        var koFx = new List<HeroAttrEffect>();
+        Invoke(pvp.Game, "HandleHeroKilledLocked", bonnie, victim, koFx);
+        Require(bonnie.Hero.Cards.Count == bonnieCardsBefore + 1, "Bonnie PvP kill on marked player must still draw before clearing marks");
+        Require(victim.Hero.MarkNum == 0 && koFx.Any(e => e.PlayerId == victim.Id && e.MarkNum?.ChangeNum == -3 && e.MarkNum.CurrNum == 0),
+            "KO must clear remaining player marks");
     }
 
     private static Task Publish125(Fixture f, List<HeroAttrEffect> fx) =>

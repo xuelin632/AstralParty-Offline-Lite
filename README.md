@@ -1,10 +1,10 @@
 # Astral Party Offline Lite
 
-> **最新公开发布版：`1.1.29-lan.1`**（单机 + 局域网联机，全量版与轻量版互通；房主与客机请使用同一版本）。
+> **最新公开发布版：`1.1.30-lan.1`**（单机 + 局域网联机，全量版与轻量版互通；房主与客机请使用同一版本）。
 >
-> 自 `1.1.24-lan.1` 以来累计完成 1.1.25–1.1.29 五轮修复与升级：涵盖 40 项畸变词条全核对、合作商店与连续战斗旧操作防错、艾玛与全角色技能后出牌流程修复、CesiumLoader 4.7.0 升级，以及**发行包不再内置上游加载器二进制、改为首次启动按固定 SHA-256 自动从上游获取**。
+> `1.1.30-lan.1` 修复人物身上的【标记】（含畸变组件 60159 广域标记）行动结束不掉层与倒地未清零的问题，并为首次运行自动拉取上游 `CesiumLoader 4.7.0` 升级了**官方直连 → 国内 HTTPS 镜像自动切换 → 离线拖拽文件三层兜底**及**可选关闭 6 项辅助模组**（`HelperMods.txt` / `-NoHelpers`）。
 
-[下载 1.1.29-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.29-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.30-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.30-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 > **二次创作与来源标注**：欢迎基于本项目进行二次开发、游玩视频、演示及教程创作。如公开发布相关内容，请在简介或正文中注明原项目及链接：[AstralParty-Offline-Lite](https://github.com/xuelin632/AstralParty-Offline-Lite)（维护者：[@xuelin632](https://github.com/xuelin632)，并感谢所有贡献者）。此为社区倡议，不构成对 AGPL-3.0 的额外限制。
 
@@ -19,7 +19,7 @@
 2. **下载免编译发行包**：从上方链接下载名称以 **`win-x64.zip`** 结尾的压缩包（代码页的 Download ZIP 和 Release 中的 Source code 都是源码）。  
    若 Windows 阻止运行脚本，请先核对发布页的 SHA-256 并确认来源，右键 ZIP 属性勾选**“解除锁定”**后再重新解压。
 3. **解压到独立目录**：把整个压缩包解压到与国服**相同的 NTFS 分区**，建议使用较短路径（例如 `D:\Games\APLite`）。请勿覆盖 Steam 目录，也不要在压缩包内直接运行。
-4. **双击启动**：双击 **`Play.cmd`** 即可。首次准备本地文件时会自动联网拉取上游原版 `cesium-loader-4.7.0.zip`（约 2.8 MB）并严格校验固定 SHA-256（若网络无法直连 GitHub，可按下方常见问题手动放进解压目录离线完成）；随后会弹出 Windows 管理员权限确认，仅用于给副本中的客户端、本地目录服务和游戏服务添加出站限制；游戏本身仍以普通用户权限运行。安装完成后以后每次游玩均可完全离线，直接双击同一文件即可。
+4. **双击启动**：双击 **`Play.cmd`** 即可。首次准备本地文件时会自动按 **GitHub 官方源 → 国内 HTTPS 镜像源 → 手动拖拽离线包** 三层顺序获取上游原版 `cesium-loader-4.7.0.zip`（约 2.8 MB）并严格校验固定 SHA-256；若不需要 6 项辅助模组，可在首次启动前将同目录 `HelperMods.txt` 改为 `0`（或使用 `.\Play.cmd -NoHelpers`）。随后会弹出 Windows 管理员权限确认，仅用于给副本中的客户端、本地目录服务和游戏服务添加出站限制；游戏本身仍以普通用户权限运行。安装完成后以后每次游玩均可完全离线，直接双击同一文件即可。
 
 > **常用快捷键 & 注意事项**
 > - 内置动画加速（来自上游 CesiumLoader 的 `SpeedHackMod`，初次运行默认 2 倍速）：按 **`Delete`** 切换原速 / 记忆倍率，按 **`Alt + =`** 加速、**`Alt + -`** 减速（每次 0.5 倍）。
@@ -45,6 +45,19 @@
 </details>
 
 ---
+
+## 1.1.30-lan.1 · 人物标记掉层修复、三层镜像自动兜底与可选辅助模组开关
+
+- **修复人物【标记】层数不衰减的问题**：
+  - 修复人物在行动结束时未扣减身上【标记】层数的问题（含畸变组件 `60159`「广域标记」开局赋予的 3 层标记及角色技能施加的标记），现在与怪物一致：人物每次行动结束自动 `-1` 层并实时同步客户端图标显示（`3 → 2 → 1 → 0`）。
+  - 人物倒地时在完成击杀触发判定（如 PVP 邦妮击杀带标记目标抽牌）后清零残留标记层数，复活后不再背着倒地前的旧层数。
+- **首次启动获取上游加载器升级为三层自动兜底**：
+  - 内置已签名校验的国内 HTTPS 备用镜像链（`GitHub 官方源 → gh-proxy.org → ghproxy.net → gh-proxy.com`），裸连直连超时后自动无缝切换，所有来源均强制核对同一 64 位 SHA-256（`AED021A2...E15D5`），防劫持防篡改。
+  - 若处于纯断网或极端网络环境导致全部自动源失败，窗口不再直接报错退出，而是允许直接将手动下载的 `cesium-loader-4.7.0.zip` **拖进窗口按回车**完成校验安装。
+- **新增可选关闭 6 项辅助模组开关**：
+  - 解压目录新增 `HelperMods.txt`（默认 `1` 安装全部 6 项辅助模组；改为 `0` 或启动时传 `.\Play.cmd -NoHelpers` / `AP_LITE_HELPER_MODS=0` 则仅安装核心加载器与 `OfflineMod`，保持最纯净原版界面）。
+
+联机请全员更新到 `1.1.30-lan.1`（旧版无法互搜或加入），解压到新目录后使用 `Lan.cmd`，单机使用 `Play.cmd`。
 
 ## 1.1.29-lan.1 · 发行包瘦身按 SHA-256 拉取上游、商店/战斗/技能防错与 40 项畸变词条全核对（含 1.1.25–1.1.29 累计更新）
 
@@ -243,10 +256,16 @@
 .\Play.cmd -GameRoot 'D:\SteamLibrary\steamapps\common\Astral Party'
 ~~~
 
-**首次准备无法自动下载上游加载器（网络或离线环境）**　用浏览器从 [CesiumLoader 4.7.0 官方发布页](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.7.0) 下载 `cesium-loader-4.7.0.zip`（固定 SHA-256：`AED021A273F7605FC4B0D80C6BD1018DDCC380AB1AD6B413CD92A62BE85E15D5`），直接放到本包解压目录（与 `Play.cmd` 同级），再重新双击 `Play.cmd` 或 `Lan.cmd` 即可自动识别并离线完成校验安装；也可显式指定路径或镜像地址：
+**首次准备无法自动下载上游加载器（网络或离线环境）**　首次启动会自动按 **GitHub 官方源 → 国内 HTTPS 镜像** 顺次尝试并严格核对固定 SHA-256（`AED021A273F7605FC4B0D80C6BD1018DDCC380AB1AD6B413CD92A62BE85E15D5`）。若全网不可达，可用浏览器从 [CesiumLoader 4.7.0 官方发布页](https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-4.7.0) 下载 `cesium-loader-4.7.0.zip`，直接拖进失败提示窗口按回车，或放到本包解压目录（与 `Play.cmd` 同级）再双击启动；也可显式指定路径：
 
 ~~~powershell
 .\Play.cmd -LoaderZip 'D:\Downloads\cesium-loader-4.7.0.zip'
+~~~
+
+**不想安装 6 项辅助模组（只要最纯净离线模式）**　首次运行前将解压目录里的 `HelperMods.txt` 改为 `0` 并保存，或直接运行：
+
+~~~powershell
+.\Play.cmd -NoHelpers
 ~~~
 
 **出现 Missing bundles**　检查国服资源是否更新完整。若已有同版本备份，可指定备份中包含哈希子目录的 AssetBundles 文件夹。程序只按标识寻找缺包，不会向服务器下载或替换成其他版本：
@@ -357,7 +376,7 @@
 
 ## 验证范围
 
-在国服 3.3.0 环境下，自动回归测试覆盖 65 组地图配置、375 行怪物难度配置以及局域网联机流程（当前轻量版全量回归 891 项 + 联机集成测试全通过）。自动测试不等同于逐个技能的官服对局复现，部分边界机制仍需实战样本继续对照完善。
+在国服 3.3.0 环境下，自动回归测试覆盖 65 组地图配置、375 行怪物难度配置以及局域网联机流程（当前轻量版全量回归 892 项 + 联机集成测试全通过）。自动测试不等同于逐个技能的官服对局复现，部分边界机制仍需实战样本继续对照完善。
 
 ## 从源码构建
 

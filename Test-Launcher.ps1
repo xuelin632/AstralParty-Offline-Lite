@@ -7,7 +7,7 @@ foreach ($script in Get-ChildItem -LiteralPath $source -Filter '*.ps1'){
     if($script.Name -notin 'Start.ps1','Setup.ps1'){continue}
     $funcs=$tree.FindAll({param($ast) $ast -is [Management.Automation.Language.FunctionDefinitionAst]},$true)
     foreach ($func in $funcs) {
-        if($func.Name -in "Get-ActiveFirewallMask","Assert-ActiveFirewallProfiles","Assert-SafeUpstreamEntry","Resolve-UpstreamArchive","Install-UpstreamFiles"){
+        if($func.Name -in "Get-ActiveFirewallMask","Assert-ActiveFirewallProfiles","Test-IncludeHelperMods","Assert-SafeUpstreamEntry","Resolve-UpstreamArchive","Install-UpstreamFiles"){
             . ([scriptblock]::Create($func.Extent.Text))
         }
     }
@@ -74,33 +74,56 @@ try {
         name='cesium-loader-4.7.0.zip'
         version='4.7.0'
         url='https://example.invalid/cesium-loader-4.7.0.zip'
+        mirrors=@('https://mirror.example.invalid/cesium-loader-4.7.0.zip')
         sha256=$zipHash
         files=@(
-            [pscustomobject]@{source='sample.dll';target='Client\sample.dll';sha256=$sampleHash},
-            [pscustomobject]@{source='AstralParty_ModLoader/mods/DemoMod/DemoMod.json';target='Client\AstralParty_ModLoader\mods\DemoMod\DemoMod.json';sha256=$modHash}
+            [pscustomobject]@{source='sample.dll';target='Client\sample.dll';sha256=$sampleHash;optional=$false},
+            [pscustomobject]@{source='AstralParty_ModLoader/mods/DemoMod/DemoMod.json';target='Client\AstralParty_ModLoader\mods\DemoMod\DemoMod.json';sha256=$modHash;optional=$true}
         )
     }
-    $res=Resolve-UpstreamArchive $manifest "$tmpRoot\pkg" '' ''
+    $res=Resolve-UpstreamArchive $manifest "$tmpRoot\pkg" '' '' $false
     if($res.Path -ne $miniZip -or $res.IsTemporary){throw 'local cached archive not resolved'}
     $cases++
-    $resDir=Resolve-UpstreamArchive $manifest "$tmpRoot\empty" "$tmpRoot\pkg" ''
+    $resDir=Resolve-UpstreamArchive $manifest "$tmpRoot\empty" "$tmpRoot\pkg" '' $false
     if($resDir.Path -ne $miniZip -or $resDir.IsTemporary){throw 'explicit directory loader zip not resolved'}
     $cases++
-    Install-UpstreamFiles $res.Path $manifest "$tmpRoot\runtime"
+    Install-UpstreamFiles $res.Path $manifest "$tmpRoot\runtime" $true
     if(!(Test-Path -LiteralPath "$tmpRoot\runtime\Client\sample.dll") -or
        !(Test-Path -LiteralPath "$tmpRoot\runtime\Client\AstralParty_ModLoader\mods\DemoMod\DemoMod.json") -or
        (Test-Path -LiteralPath "$tmpRoot\runtime\Client\extra.dll")){
         throw 'upstream whitelist extraction mismatch'
     }
     $cases++
-    $badManifest=[pscustomobject]@{name='cesium-loader-4.7.0.zip';version='4.7.0';url='http://example.invalid/a.zip';sha256=$zipHash;files=$manifest.files}
+    [void][IO.Directory]::CreateDirectory("$tmpRoot\runtime_nohelpers")
+    Install-UpstreamFiles $res.Path $manifest "$tmpRoot\runtime_nohelpers" $false
+    if(!(Test-Path -LiteralPath "$tmpRoot\runtime_nohelpers\Client\sample.dll") -or
+       (Test-Path -LiteralPath "$tmpRoot\runtime_nohelpers\Client\AstralParty_ModLoader\mods\DemoMod\DemoMod.json")){
+        throw 'optional helper mods were not skipped'
+    }
+    $cases++
+    [IO.File]::WriteAllText("$tmpRoot\pkg\HelperMods.txt","0`n",[Text.Encoding]::ASCII)
+    if((Test-IncludeHelperMods "$tmpRoot\pkg" $false '') -ne $false){throw 'HelperMods.txt=0 ignored'}
+    $cases++
+    [IO.File]::WriteAllText("$tmpRoot\pkg\HelperMods.txt","1`n",[Text.Encoding]::ASCII)
+    if((Test-IncludeHelperMods "$tmpRoot\pkg" $false '') -ne $true){throw 'HelperMods.txt=1 ignored'}
+    $cases++
+    if((Test-IncludeHelperMods "$tmpRoot\pkg" $true '') -ne $false){throw '-NoHelpers switch ignored'}
+    $cases++
+    if((Test-IncludeHelperMods "$tmpRoot\pkg" $false '0') -ne $false){throw 'AP_LITE_HELPER_MODS=0 ignored'}
+    $cases++
+    $badManifest=[pscustomobject]@{name='cesium-loader-4.7.0.zip';version='4.7.0';url='http://example.invalid/a.zip';mirrors=@();sha256=$zipHash;files=$manifest.files}
     $rejected=$false
-    try { $null=Resolve-UpstreamArchive $badManifest "$tmpRoot\empty" '' '' } catch { $rejected=$true }
+    try { $null=Resolve-UpstreamArchive $badManifest "$tmpRoot\empty" '' '' $false } catch { $rejected=$true }
     if(!$rejected){throw 'non-https url accepted'}
     $cases++
-    $wrongHashManifest=[pscustomobject]@{name='cesium-loader-4.7.0.zip';version='4.7.0';url='https://example.invalid/a.zip';sha256=$goodHash;files=$manifest.files}
+    $badMirrorManifest=[pscustomobject]@{name='cesium-loader-4.7.0.zip';version='4.7.0';url='https://example.invalid/a.zip';mirrors=@('http://mirror.invalid/a.zip');sha256=$zipHash;files=$manifest.files}
     $rejected=$false
-    try { $null=Resolve-UpstreamArchive $wrongHashManifest "$tmpRoot\pkg" '' '' } catch { $rejected=$true }
+    try { $null=Resolve-UpstreamArchive $badMirrorManifest "$tmpRoot\empty" '' '' $false } catch { $rejected=$true }
+    if(!$rejected){throw 'non-https mirror accepted'}
+    $cases++
+    $wrongHashManifest=[pscustomobject]@{name='cesium-loader-4.7.0.zip';version='4.7.0';url='https://example.invalid/a.zip';mirrors=@();sha256=$goodHash;files=$manifest.files}
+    $rejected=$false
+    try { $null=Resolve-UpstreamArchive $wrongHashManifest "$tmpRoot\pkg" '' '' $false } catch { $rejected=$true }
     if(!$rejected){throw 'mismatched local zip hash accepted'}
     $cases++
 } finally {

@@ -38,8 +38,13 @@ try {
                 throw "上游组件清单路径无效 $rel"
             }
             $copy=Join-Path $RuntimeRoot $rel
-            if(!(Test-Path -LiteralPath $copy -PathType Leaf) -or (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $item.sha256){
-                throw "本地上游组件缺失或与发行清单不符 $rel"
+            $isOptional=($item.PSObject.Properties['optional'] -and [bool]$item.optional)
+            if(!(Test-Path -LiteralPath $copy -PathType Leaf)){
+                if($isOptional){continue}
+                throw "本地上游组件缺失 $rel"
+            }
+            if((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $item.sha256){
+                throw "本地上游组件与发行清单不符 $rel"
             }
         }
     }

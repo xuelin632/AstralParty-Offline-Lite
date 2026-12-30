@@ -6,6 +6,7 @@ param(
     [string]$LoaderUrl=$env:AP_LITE_LOADER_URL,
     [string]$ExtraCache=$env:AP_LITE_CACHE,
     [string]$RuntimeRoot=$env:AP_LITE_HOME,
+    [switch]$NoHelpers,
     [switch]$Check
 )
 $ErrorActionPreference='Stop'
@@ -31,6 +32,16 @@ function Resolve-Game([string]$Given) {
 function Require-File([string]$Path){
     if(!(Test-Path -LiteralPath $Path -PathType Leaf)){throw "本机缺少 $Path"}
 }
+function Test-IncludeHelperMods([string]$PackageRoot,[bool]$NoHelpersSwitch,[string]$EnvFlag){
+    if($NoHelpersSwitch){return $false}
+    if($EnvFlag -and $EnvFlag.Trim() -match '^(0|false|no|off)$'){return $false}
+    $cfg=Join-Path $PackageRoot 'HelperMods.txt'
+    if(Test-Path -LiteralPath $cfg -PathType Leaf){
+        $val=([IO.File]::ReadAllText($cfg)).Trim()
+        if($val -match '^(0|false|no|off)$'){return $false}
+    }
+    return $true
+}
 function Assert-SafeUpstreamEntry([object]$Entry){
     $source=[string]$Entry.source
     $target=[string]$Entry.target
@@ -43,7 +54,7 @@ function Assert-SafeUpstreamEntry([object]$Entry){
     }
     if($sha -notmatch '^[0-9A-Fa-f]{64}$'){throw "上游文件校验值格式无效：$target"}
 }
-function Resolve-UpstreamArchive([object]$Manifest,[string]$PackageRoot,[string]$ExplicitZip,[string]$CustomUrl){
+function Resolve-UpstreamArchive([object]$Manifest,[string]$PackageRoot,[string]$ExplicitZip,[string]$CustomUrl,[bool]$AllowInteractive=$false){
     $archiveName=[string]$Manifest.name
     $expectedHash=[string]$Manifest.sha256
     if(!$archiveName -or $archiveName.IndexOfAny([char[]]@('\','/',':')) -ge 0 -or $archiveName.Contains('..')){
@@ -51,7 +62,7 @@ function Resolve-UpstreamArchive([object]$Manifest,[string]$PackageRoot,[string]
     }
     if($expectedHash -notmatch '^[0-9A-Fa-f]{64}$'){throw '上游压缩包校验值格式无效。'}
     if($ExplicitZip){
-        $candidate=$ExplicitZip
+        $candidate=$ExplicitZip.Trim().Trim('"').Trim("'")
         if(Test-Path -LiteralPath $candidate -PathType Container){$candidate=Join-Path $candidate $archiveName}
         if(!(Test-Path -LiteralPath $candidate -PathType Leaf)){throw "找不到指定的上游加载器压缩包：$ExplicitZip"}
         $actual=(Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
@@ -70,33 +81,79 @@ function Resolve-UpstreamArchive([object]$Manifest,[string]$PackageRoot,[string]
         Write-Host "已核验本机上游加载器：$localZip"
         return [pscustomobject]@{Path=(Get-Item -LiteralPath $localZip).FullName;IsTemporary=$false}
     }
-    $downloadUrl=if($CustomUrl){$CustomUrl.Trim()}else{[string]$Manifest.url}
-    $uri=$null
-    if(![Uri]::TryCreate($downloadUrl,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -cne 'https'){
-        throw "上游下载地址必须使用 HTTPS：$downloadUrl"
+    $urls=@()
+    if($CustomUrl){
+        $urls+=@($CustomUrl.Trim())
+    }else{
+        $urls+=@([string]$Manifest.url)
+        if($Manifest.PSObject.Properties['mirrors'] -and $Manifest.mirrors){
+            foreach($m in @($Manifest.mirrors)){
+                if($m){$urls+=@(([string]$m).Trim())}
+            }
+        }
     }
-    $tempZip=Join-Path ([IO.Path]::GetTempPath()) ('aplite-upstream-'+[guid]::NewGuid().ToString('N')+'.zip')
-    Write-Host "正在从上游获取 CesiumLoader $($Manifest.version)（约 2.8 MB），仅首次准备需要联网..."
+    foreach($u in $urls){
+        $uri=$null
+        if(![Uri]::TryCreate($u,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -cne 'https'){
+            throw "上游下载地址必须使用 HTTPS：$u"
+        }
+    }
+    Write-Host "正在获取上游 CesiumLoader $($Manifest.version)（约 2.8 MB），仅首次准备需要联网..."
+    $errors=@()
     $prevProgress=$ProgressPreference
     try {
         [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $ProgressPreference='SilentlyContinue'
-        Invoke-WebRequest -Uri $downloadUrl -OutFile $tempZip -UseBasicParsing -TimeoutSec 60
-    } catch {
-        if(Test-Path -LiteralPath $tempZip){Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue}
-        throw "无法自动下载上游加载器 $archiveName（$($_.Exception.Message)）。请检查网络或代理后重试，也可手动从 $($Manifest.url) 下载后放到 `"$localZip`" 再重新启动。"
+        for($i=0; $i -lt $urls.Count; $i++){
+            $downloadUrl=$urls[$i]
+            $label=if($CustomUrl){'指定源'}elseif($i -eq 0){'GitHub 官方源'}else{"国内镜像源 $i"}
+            $tempZip=Join-Path ([IO.Path]::GetTempPath()) ('aplite-upstream-'+[guid]::NewGuid().ToString('N')+'.zip')
+            Write-Host "  尝试 [$($i+1)/$($urls.Count)] $label..."
+            try {
+                Invoke-WebRequest -Uri $downloadUrl -OutFile $tempZip -UseBasicParsing -TimeoutSec 20
+                $actual=(Get-FileHash -LiteralPath $tempZip -Algorithm SHA256).Hash
+                if($actual -eq $expectedHash){
+                    Write-Host "上游加载器下载并校验通过（来源：$label，SHA-256 匹配）。"
+                    return [pscustomobject]@{Path=$tempZip;IsTemporary=$true}
+                }
+                Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue
+                $errors+="$label 校验不匹配"
+                Write-Host "  $label 文件校验未通过，自动切换下一个源..."
+            } catch {
+                if(Test-Path -LiteralPath $tempZip){Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue}
+                $errors+="$label ($($_.Exception.Message))"
+                if($i + 1 -lt $urls.Count){Write-Host "  $label 连接失败，自动切换备用镜像..."}
+            }
+        }
     } finally {
         $ProgressPreference=$prevProgress
     }
-    $actual=(Get-FileHash -LiteralPath $tempZip -Algorithm SHA256).Hash
-    if($actual -ne $expectedHash){
-        Remove-Item -LiteralPath $tempZip -Force -ErrorAction SilentlyContinue
-        throw "下载的上游加载器 $archiveName 校验失败（期望 $expectedHash，实际 $actual），已删除临时文件。"
+    if($AllowInteractive -and ![Console]::IsInputRedirected){
+        Write-Host ""
+        Write-Host "自动下载上游加载器未成功。你可以用浏览器打开下方任一地址下载 $archiveName（约 2.8 MB）：" -ForegroundColor Yellow
+        foreach($u in $urls){ Write-Host "  $u" }
+        Write-Host "下载后，可将文件直接拖进此窗口按回车，或复制到 `"$localZip`" 后重新双击启动。"
+        while($true){
+            $typed=Read-Host "请拖入 $archiveName 并按回车（直接回车取消退出）"
+            if([string]::IsNullOrWhiteSpace($typed)){break}
+            $candidate=$typed.Trim().Trim('"').Trim("'")
+            if(Test-Path -LiteralPath $candidate -PathType Container){$candidate=Join-Path $candidate $archiveName}
+            if(!(Test-Path -LiteralPath $candidate -PathType Leaf)){
+                Write-Host "找不到文件：$candidate，请重新拖入。" -ForegroundColor Red
+                continue
+            }
+            $actual=(Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
+            if($actual -ne $expectedHash){
+                Write-Host "文件 SHA-256 校验不匹配（期望 $expectedHash），请确认是原版 $archiveName。" -ForegroundColor Red
+                continue
+            }
+            Write-Host "已核验手动提供的上游加载器：$candidate"
+            return [pscustomobject]@{Path=(Get-Item -LiteralPath $candidate).FullName;IsTemporary=$false}
+        }
     }
-    Write-Host "上游加载器下载并校验通过（SHA-256 匹配）。"
-    return [pscustomobject]@{Path=$tempZip;IsTemporary=$true}
+    throw "无法自动下载上游加载器 $archiveName（$($errors -join '；')）。请手动从 $($Manifest.url) 或备用镜像下载后放到 `"$localZip`"，再重新启动。"
 }
-function Install-UpstreamFiles([string]$ArchivePath,[object]$Manifest,[string]$TargetRuntimeRoot){
+function Install-UpstreamFiles([string]$ArchivePath,[object]$Manifest,[string]$TargetRuntimeRoot,[bool]$IncludeHelpers=$true){
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $clientRoot=[IO.Path]::GetFullPath((Join-Path $TargetRuntimeRoot 'Client')).TrimEnd('\') + '\'
     $zip=[IO.Compression.ZipFile]::OpenRead($ArchivePath)
@@ -107,6 +164,8 @@ function Install-UpstreamFiles([string]$ArchivePath,[object]$Manifest,[string]$T
         }
         foreach($spec in $Manifest.files){
             Assert-SafeUpstreamEntry $spec
+            $isOptional=($spec.PSObject.Properties['optional'] -and [bool]$spec.optional)
+            if($isOptional -and !$IncludeHelpers){continue}
             $key=([string]$spec.source).Replace('\','/').ToLowerInvariant()
             if(!$index.ContainsKey($key)){throw "上游压缩包缺少必需文件：$($spec.source)"}
             $dest=[IO.Path]::GetFullPath((Join-Path $TargetRuntimeRoot ([string]$spec.target)))
@@ -199,8 +258,10 @@ foreach($base in @($game,$online,$loader,$PSScriptRoot)){
 }
 if(Test-Path -LiteralPath $build){throw "运行目录已存在且未完成安装。请保留并改名后重试，或解压到新目录。 $build"}
 $upstreamArchive=$null
+$includeHelpers=$true
 if($prebuilt){
-    $upstreamArchive=Resolve-UpstreamArchive $upstreamManifest $PSScriptRoot $LoaderZip $LoaderUrl
+    $includeHelpers=Test-IncludeHelperMods $PSScriptRoot ([bool]$NoHelpers) ([string]$env:AP_LITE_HELPER_MODS)
+    $upstreamArchive=Resolve-UpstreamArchive $upstreamManifest $PSScriptRoot $LoaderZip $LoaderUrl (!$Check)
 }
 try {
 Write-Host "本地运行目录 $build"
@@ -254,7 +315,8 @@ $bootstrap=[ordered]@{
 [IO.File]::WriteAllText($bootstrapPath,($bootstrap | ConvertTo-Json -Compress),[Text.Encoding]::ASCII)
 # Extract only the signed upstream file whitelist, never other mods or configs from Steam.
 if($prebuilt){
-    Install-UpstreamFiles $upstreamArchive.Path $upstreamManifest $build
+    Install-UpstreamFiles $upstreamArchive.Path $upstreamManifest $build $includeHelpers
+    if(!$includeHelpers){Write-Host '已按配置跳过 6 项辅助模组，仅安装核心加载器与 OfflineMod。'}
     $sdkFile=[Diagnostics.FileVersionInfo]::GetVersionInfo("$build\Client\AstralParty_ModLoader\sdk\CesiumLoader.SDK.dll")
     $sdkActual=[Version]::new($sdkFile.FileMajorPart,$sdkFile.FileMinorPart,$sdkFile.FileBuildPart,$sdkFile.FilePrivatePart)
     if($sdkActual -lt [version]'4.7.0'){throw "上游 SDK 文件版本过低：$sdkActual"}

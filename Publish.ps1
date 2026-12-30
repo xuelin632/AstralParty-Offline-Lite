@@ -12,6 +12,11 @@ $ErrorActionPreference='Stop'
 $Workspace=[IO.Path]::GetFullPath($Workspace)
 if(Test-Path -LiteralPath $Workspace){throw "Choose an unused build directory."}
 $upstreamUrl='https://github.com/higashitaniyume/CesiumLoader/releases/download/modloader-4.7.0/cesium-loader-4.7.0.zip'
+$upstreamMirrors=@(
+    "https://gh-proxy.org/$upstreamUrl",
+    "https://ghproxy.net/$upstreamUrl",
+    "https://gh-proxy.com/$upstreamUrl"
+)
 $upstreamHash='AED021A273F7605FC4B0D80C6BD1018DDCC380AB1AD6B413CD92A62BE85E15D5'
 if((Get-FileHash -LiteralPath $LoaderZip -Algorithm SHA256).Hash -ne $upstreamHash){throw 'Expected the upstream cesium-loader-4.7.0.zip'}
 $package=Join-Path $Workspace 'AstralParty-Offline-Lite'
@@ -78,6 +83,7 @@ foreach($item in $loaderItems){
         source=$item.source
         target=$item.target
         sha256=(Get-FileHash -LiteralPath $srcPath -Algorithm SHA256).Hash
+        optional=$false
     }
 }
 foreach($id in $helpers){
@@ -91,6 +97,7 @@ foreach($id in $helpers){
             source="AstralParty_ModLoader/mods/$id/$id$ext"
             target="Client\AstralParty_ModLoader\mods\$id\$id$ext"
             sha256=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            optional=$true
         }
     }
 }
@@ -98,6 +105,7 @@ $upstreamManifest=[ordered]@{
     name='cesium-loader-4.7.0.zip'
     version='4.7.0'
     url=$upstreamUrl
+    mirrors=@($upstreamMirrors)
     sha256=$upstreamHash
     files=@($upstreamSpecs)
 }
@@ -112,11 +120,12 @@ foreach($framework in $runtime.includedFrameworks){
         Copy-Item -LiteralPath "$pkgs\$($framework.name).Runtime.win-x64\$($framework.version)\$name" -Destination "$dist\Notices\$($framework.name)-$name"
     }
 }
-foreach($name in 'Play.cmd','Play.ps1','Lan.cmd','Lan.ps1','Setup.ps1','Start.ps1','Firewall.ps1','README.md','LICENSE','Appearance.txt'){
+foreach($name in 'Play.cmd','Play.ps1','Lan.cmd','Lan.ps1','Setup.ps1','Start.ps1','Firewall.ps1','README.md','LICENSE','Appearance.txt','HelperMods.txt'){
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination $package
 }
 # A local preference must never change the public default.
 [IO.File]::WriteAllText("$package\Appearance.txt","0`n")
+[IO.File]::WriteAllText("$package\HelperMods.txt","1`n")
 # Refuse to ship local protocol libraries, upstream loader/mod binaries, caches, game executables, symbols or saves.
 $private=Get-ChildItem "$build\src\Protocol" -Filter '*.dll' -File | ForEach-Object {(Get-FileHash $_.FullName).Hash}
 $forbiddenUpstream=@('version.dll','CesiumLoader.dll','CesiumLoader.SDK.dll') + ($helpers | ForEach-Object { "$_.dll" })
@@ -157,7 +166,7 @@ Write-Host 'LAN IDENTITY PASS'
 # trusted reference for downloads. No private signing key is written to disk.
 $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | Sort-Object FullName){
     $relative=$file.FullName.Substring($package.Length+1)
-    if($relative -in 'Appearance.txt','README.md' -or $relative.StartsWith('Payload\Notices\')){continue}
+    if($relative -in 'Appearance.txt','HelperMods.txt','README.md' -or $relative.StartsWith('Payload\Notices\')){continue}
     $installed=switch($relative){
         'Payload\Mod\OfflineMod.dll' {'Client\AstralParty_ModLoader\mods\OfflineMod\OfflineMod.dll'}
         'Payload\Mod\OfflineMod.json' {'Client\AstralParty_ModLoader\mods\OfflineMod\OfflineMod.json'}
@@ -171,7 +180,7 @@ $records=foreach($file in Get-ChildItem -LiteralPath $package -File -Recurse | S
     }
     [ordered]@{path=$relative;hash=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash;installed=$installed}
 }
-$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.29';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
+$manifest=[Text.Encoding]::UTF8.GetBytes(([ordered]@{version='1.1.30';build=$ReleaseId;files=@($records)}|ConvertTo-Json -Depth 4 -Compress))
 $rsa=[Security.Cryptography.RSACng]::new(3072)
 try {
     $sig=$rsa.SignData($manifest,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)

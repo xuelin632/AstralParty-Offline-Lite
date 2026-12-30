@@ -4740,6 +4740,8 @@ public sealed partial class GameRoom
             DecayLanDestinyOnActionEndLocked(curPlayer, endEffects);
             DecayKingPowerOnActionEndLocked(curPlayer, endEffects);
             DecayCurrentActionMonsterAndCardStatusesOnActionEndLocked(curPlayer, endEffects);
+            if (curPlayer.Hero?.Hp > 0 && curPlayer.Hero.MarkNum > 0)
+                AddMarkStacksLocked(curPlayer, -1, endEffects);
             OnRelicTurnEndLocked(curPlayer, endEffects);
             OnTerm60156TurnEndLocked(curPlayer, endEffects);
             if (_lastMovePointByPlayer.Remove(curPlayer.Id, out int movedSteps) && ShouldPlaceTerm60014Trap(movedSteps) && curPlayer.Hero?.Hp > 0)
@@ -4771,6 +4773,8 @@ public sealed partial class GameRoom
         if (!victimIsMonster)
         {
             victim.Hero.ReviveRoundNum = 2;
+            if (victim.Hero.MarkNum > 0)
+                AddMarkStacksLocked(victim, -victim.Hero.MarkNum, effects);
             if (!IsPveRoom)
             {
                 if (_vulnerableCaster.Remove(victim.Id, out long ownerId))
