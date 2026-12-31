@@ -117,7 +117,8 @@ internal static partial class Program
         var board = Get<BoardMap>(g, "_board");
         Require(g.Room.MapIndex == 1 && board.AssetName == "Map_013",
             $"extreme election did not switch to MapIndex=1(Map_013), got {g.Room.MapIndex}({board.AssetName})");
-        Require(v1.Hero.Hp == 0 && v2.Hero.Hp == 0 && v3.Hero.Hp == 0, "stage1 election monsters remained alive");
+        Require(new[] { v1, v2, v3 }.All(m => m.Hero.Hp > 0 && g.Room.Monsters.Any(x => ReferenceEquals(x, m))
+            && board.GetNode(m.Hero.NodeId) != null), "lost or replaced living voters during election");
         var frames = f.Sink.Frames.Skip(mark).ToList();
         int idxElection = frames.FindIndex(x => x.CmdId == CmdIds.S4ElectionResultS2C);
         int idxSwitch = frames.FindIndex(x => x.Message is MapIndexChangeS2C m && m.MapId == 82012 && m.NewIndex == 1);

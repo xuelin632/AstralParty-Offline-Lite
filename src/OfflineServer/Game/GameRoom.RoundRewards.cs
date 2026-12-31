@@ -38,7 +38,7 @@ public sealed partial class GameRoom
             await PushPredictActionLockedAsync(CmdIds.SelectRewardCardC2S, id, _rewardOffer.Sn, _rewardOffer.Prompt());
             return true;
         }
-        return await TryOfferTerm60252FirstRoundRewardAsync();
+        return !AcademyElection && await TryOfferTerm60252FirstRoundRewardAsync();
     }
 
     private async Task GrantRoundRewardLockedAsync(Player p, int card, long up)

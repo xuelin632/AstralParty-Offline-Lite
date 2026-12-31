@@ -226,7 +226,7 @@ private int collected, dragonMilestone;
         }
         var players=Room.Players.Where(p=>p.Hero?.Hp>0).ToList();
         bool Has(int id)=>HasMonsterPassive(m,id);
-        if(Has(102011) && !_hurtJelly.Remove(m.Id)) AdjustHeroStats(m,1,0,fx);
+        if(!AcademyElection && Has(102011) && !_hurtJelly.Remove(m.Id)) AdjustHeroStats(m,1,0,fx);
         if(Has(107111)||Has(107113))
         {
             bool low=h.Hp*5<=h.MaxHp*3;
@@ -274,6 +274,9 @@ private int collected, dragonMilestone;
     {
         var h=m.Hero;
         bool Has(int id)=>HasMonsterPassive(m,id);
+        // 受击标志在轮初统一清理，移动中的战斗也算入本轮。
+        if (AcademyElection && Has(102011) && !_hurtJelly.Contains(m.Id))
+            AdjustHeroStats(m, 1, 0, fx);
         if(Has(102611)) ClearChainArmor(m,fx);
         if(Has(104011)) CountDownModification(m,fx);
         if (Has(104611))
@@ -310,7 +313,18 @@ private int collected, dragonMilestone;
             if(Has(101812) && targets.Count>=(h.Hp*2<h.MaxHp?2:3))
                 foreach(var p in targets) _monsterChallenges.Enqueue((m.Id,p.Id));
             if(Has(107711) && targets.Count>0 && LivingMonsters(1018).FirstOrDefault() is Player boss)
-                ChangeMonsterHp(boss,boss.Hero.Hp+5*targets.Count,fx);
+            {
+                int heal = 5 * targets.Count;
+                ChangeMonsterHp(boss, boss.Hero.Hp + heal, fx);
+                if (AcademyElection)
+                {
+                    // 消息保留请求治疗值，实际生命仍受上限约束。
+                    var hp = fx[^1].Hp;
+                    hp.ChangeHp = hp.RealChangeHp = heal;
+                    hp.DamageType = 1;
+                    hp.RealHp = 0;
+                }
+            }
         }
         // 疾驰 10430101 改为在受加速怪物自身行动结束时递减 KeepRound。
         var swift = h.Buffs.Values.FirstOrDefault(b => b.BuffId == 10430101);
@@ -339,6 +353,12 @@ private int collected, dragonMilestone;
                 Layers(p,2101001)==0 || p.Hero.Buffs.Values.Any(b=>b.BuffId==1270202)) continue;
             await StartFightLockedAsync(m,p,allowCounter:HasMosesWeakness(m,p));
             return true;
+        }
+        if (_academyCurfew != 0)
+        {
+            long source = _academyCurfew;
+            _academyCurfew = 0;
+            await SendCurfewAsync(source, 2);
         }
         return false;
     }

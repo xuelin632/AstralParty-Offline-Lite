@@ -414,8 +414,10 @@ internal static partial class Program
             var boss = RepairMonster(f, hp.TargetId[0], 3);
             boss.Hero.Hp = hp.TargetId[2] + gap;
             await Call(g, "OfferRoundMissionRewardsLockedAsync");
-            var expected = round > 7 ? MapMission.Types.State.Failed :
-                gap < 0 ? MapMission.Types.State.Complete : MapMission.Types.State.Accept;
+            var expected = round > 7 && id == 321040 ? MapMission.Types.State.Failed :
+                round <= 7 && gap < 0 ? MapMission.Types.State.Complete : MapMission.Types.State.Accept;
+            if (id != 321040 && round >= 7 && expected == MapMission.Types.State.Accept)
+                Require(m.Targets.All(t => t.TargetNum == 1), "expired Academy objective must remain unmet");
             Require(m.MissionState == expected, $"{id}, round {round}, delta {gap}: {m.MissionState}, expected {expected}");
         }
     }

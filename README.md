@@ -1,10 +1,10 @@
 # Astral Party Offline Lite
 
-> **最新公开发布版：`1.1.30-lan.1`**（单机 + 局域网联机，全量版与轻量版互通；房主与客机请使用同一版本）。
+> **最新公开发布版：`1.1.31-lan.1`**（单机 + 局域网联机，全量版与轻量版互通；房主与客机请统一升级至 `1.1.31`）。
 >
-> `1.1.30-lan.1` 修复人物身上的【标记】（含畸变组件 60159 广域标记）行动结束不掉层与倒地未清零的问题，并为首次运行自动拉取上游 `CesiumLoader 4.7.0` 升级了**官方直连 → 国内 HTTPS 镜像自动切换 → 离线拖拽文件三层兜底**及**可选关闭 6 项辅助模组**（`HelperMods.txt` / `-NoHelpers`）。
+> `1.1.31-lan.1` 完成魔法学院极限双线（甜点党 / 剑盾党）与异变词条机制修复：选人阶段即可查看本局词条、第 3 轮末保留存活旧怪及赛克斯永久触须切图、按获胜票数结算「竞选募款」、修正双线波次坐标/顺位/锁血召唤/无目标空放与破甲护甲时机，并修复「敏捷」闪避反击与词条状态同步。请解压至新目录，单机双击 `Play.cmd`，联机双击 `Lan.cmd`。
 
-[下载 1.1.30-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.30-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[下载 1.1.31-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.31-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 > **二次创作与来源标注**：欢迎基于本项目进行二次开发、游玩视频、演示及教程创作。如公开发布相关内容，请在简介或正文中注明原项目及链接：[AstralParty-Offline-Lite](https://github.com/xuelin632/AstralParty-Offline-Lite)（维护者：[@xuelin632](https://github.com/xuelin632)，并感谢所有贡献者）。此为社区倡议，不构成对 AGPL-3.0 的额外限制。
 
@@ -45,6 +45,15 @@
 </details>
 
 ---
+
+## 1.1.31-lan.1 · 魔法学院极限双线修复
+
+- 选人时即可查看本局词条。首轮先给「特化防御」额外护卫授盾，再刷常规首波。「争分夺秒」在第 2 轮末先选筹码，再结算下一轮奖励。
+- 第 3 轮末按存活怪物计票。切图保留旧怪的身份、血量和状态，重建赛克斯的永久触须。「竞选募款」按获胜票数发星币并强化首领。
+- 修正已核实波次的落点、顺序和进度预告。触发后移除相应预告，最后一波清空。限时压血任务超时后保持未达成，不能补领。
+- 修正首领、副手、护卫等的行动先后和状态显示。补齐锁血、召唤、解锁、戒严及治疗消息。战士行动结束才结算未受伤加攻，破甲保留全局防御。
+- 修正已确认的无目标施法和冷却、宝藏桶待机、安全官新一轮首步折返。普通效果牌先扣牌，再结算「暴雨」「复制卡牌」，最后执行牌面。追击到已有同类陷阱的格子时，「晕船」不再重复放置。
+- 修正「敏捷」闪避成功后增加反击层数并在零层时立即获得反击机会；补齐「能量紊乱」「敏捷」「海盗王的号令」「接力棒」的状态同步，放开赛克斯切图重建触须的出生格落点限制。
 
 ## 1.1.30-lan.1 · 人物标记掉层修复、三层镜像自动兜底与可选辅助模组开关
 

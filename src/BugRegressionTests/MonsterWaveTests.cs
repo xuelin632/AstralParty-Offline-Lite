@@ -664,11 +664,12 @@ internal static partial class Program
                     Require(electionFrames.OfType<S4ElectionResultS2C>().Count() == 1 && resultIndex < waveIndex,
                         "Academy must show one election result before the winning branch");
                     var forecast = f.Sink.Pushes.Skip(election).OfType<DelayProgressMapEventS2C>().Single().DelayProgressMapEvent;
-                    Require(forecast.Count == 4 && room.DelayProgressMapEvent.Count == 4, "Missing or double election branch");
+                    Require(forecast.Count == 3 && room.DelayProgressMapEvent.Count == 3 && !forecast.ContainsKey(basis),
+                        "Election preview should include only future events");
                     for (int i = 0; i < offsets.Length; i++)
                     {
                         int id = basis + i, step = start + offsets[i];
-                        Require(events.Contains(id) && forecast[id] == step && room.DelayProgressMapEvent[id] == step,
+                        Require(events.Contains(id) && (i == 0 || forecast[id] == step && room.DelayProgressMapEvent[id] == step),
                             $"Preview and room snapshot disagree on {id} at {step}");
                         int marker = election;
                         if (i > 0)
@@ -681,6 +682,10 @@ internal static partial class Program
                         var pushed = f.Sink.Pushes.Skip(marker).ToArray();
                         Require(pushed.OfType<MapEventS2C>().Single().EventId == id && room.GameProgress == step, "Wrong preview event");
                         CheckCard(id, pushed.OfType<MonsterRefreshS2C>().Select(x => x.Monster), roster[i]);
+                        var current = pushed.OfType<DelayProgressMapEventS2C>().Single().DelayProgressMapEvent;
+                        Require(current.Count == 3 - i && room.DelayProgressMapEvent.Count == current.Count &&
+                            current.All(kv => kv.Key > id && forecast[kv.Key] == kv.Value && room.DelayProgressMapEvent[kv.Key] == kv.Value),
+                            "Consumed wave still forecast or snapshot differs");
                     }
                     int old = room.Monsters.Count;
                     room.GameProgress = start;

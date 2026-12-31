@@ -41,7 +41,14 @@ public sealed partial class GameRoom
             var rounds = m.Targets.FirstOrDefault(t => t.TargetType == MapMissionTarget.Types.Type.GameRoundRange);
             if (hp?.TargetId.Count != 3 || rounds?.TargetId.Count != 2 || hp.TargetNum == 0) continue;
             if (Room.Round < rounds.TargetId[0]) continue;
-            if (Room.Round > rounds.TargetId[1])
+            bool academy = AcademyElection && m.MissionId is 321430 or 321530;
+            // 超时后保持接取态且不再接受压血，重复结算或补发选择都不会补领奖励。
+            if (academy && rounds.TargetNum > 0) continue;
+            if (academy && Room.Round > rounds.TargetId[1])
+            {
+                rounds.TargetNum = 1;
+            }
+            else if (Room.Round > rounds.TargetId[1])
             {
                 m.MissionState = MapMission.Types.State.Failed;
             }
@@ -85,6 +92,18 @@ public sealed partial class GameRoom
             await CheckDragonHealthAsync();
         }
         await ObserveBossDeadlinesAsync(0);
+        if (AcademyElection)
+        {
+            foreach (var m in Room.MapMissions.Where(m => m.MissionId is 321430 or 321530 &&
+                m.MissionState == MapMission.Types.State.Accept))
+            {
+                var rounds = m.Targets.FirstOrDefault(t => t.TargetType == MapMissionTarget.Types.Type.GameRoundRange);
+                if (rounds?.TargetId.Count != 2 || rounds.TargetNum != 0 || Room.Round != rounds.TargetId[1] ||
+                    !m.Targets.Any(t => t.TargetType == MapMissionTarget.Types.Type.BossHpChanged && t.TargetNum > 0)) continue;
+                rounds.TargetNum = 1;
+                await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = m.Clone() });
+            }
+        }
         // Some story events queue their choice immediately. The remaining missions are
         // still Accept with zero targets. Visit both in list order, resuming after each batch.
         foreach (var m in Room.MapMissions.ToArray())

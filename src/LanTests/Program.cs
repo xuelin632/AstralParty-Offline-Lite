@@ -257,7 +257,10 @@ internal sealed class Peer : IDisposable
             await guest.Call(CmdIds.RoomReadyC2S, new RoomReadyC2S { IsReady = true });
             var mix = (await host.Call(CmdIds.StartGameC2S, new StartGameC2S())).Parse(StartGameS2C.Parser).Room;
             Check(mix.Players.Count(x => x.IsBot) == 2, "two humans + two bots");
-            await guest.Read(CmdIds.StartGameS2C);
+            var guestSelect = (await guest.Read(CmdIds.StartGameS2C)).Parse(StartGameS2C.Parser).Room;
+            if (identityScenario)
+                Check(mix.State == Room.Types.State.ChoiceHero && mix.RoomTerms.Count > 0 &&
+                    guestSelect.RoomTerms.SequenceEqual(mix.RoomTerms), "Academy terms visible to both seats at selection");
             await guest.Call(CmdIds.ApplyChangeSlotC2S, new ApplyChangeSlotC2S { TargetId = host.Id });
             await host.Call(CmdIds.OpsChangeSlotC2S, new OpsChangeSlotC2S { ApplyId = guest.Id, IsAgree = true });
             await guest.Call(CmdIds.ChoiceHeroC2S2, new ChoiceHeroC2S2 { HeroId = identityScenario ? 308 : 101 });
@@ -267,6 +270,7 @@ internal sealed class Peer : IDisposable
             await guest.Call(CmdIds.ChooseSkinC2S, new ChooseSkinC2S { Affirmed = true });
             var phase = (await guest.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
             Check(phase.State == Room.Types.State.ChoiceSkin, "skin barrier");
+            if (identityScenario) Check(phase.RoomTerms.SequenceEqual(mix.RoomTerms), "Academy terms retained after hero lock");
             await host.Call(CmdIds.ChooseSkinC2S, new ChooseSkinC2S { Affirmed = true });
             await host.Read(CmdIds.RoomNotifyS2C);
             await guest.Read(CmdIds.RoomNotifyS2C);
@@ -274,13 +278,20 @@ internal sealed class Peer : IDisposable
             phase = (await host.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
             Check(phase.State == Room.Types.State.Ready1 && phase.Players[0].Id == guest.Id, "loading barrier + seat exchange");
             var initialIds = phase.Monsters.Select(m => m.Id).ToArray();
-            Check(initialIds.Length > 0 && initialIds.Distinct().Count() == initialIds.Length &&
+            // 极限学院的常规首波在第 1 轮授盾后刷新，加载快照只含词条额外怪物。
+            bool validOpening = identityScenario
+                ? initialIds.Length == mix.RoomTerms.Distinct().Count(t => t is 60201 or 60202 or 60008)
+                : initialIds.Length > 0;
+            Check(validOpening && initialIds.Distinct().Count() == initialIds.Length &&
                 phase.Monsters.All(m => m.RoomId == phase.Id && m.Id == m.Hero.PlayerId && m.Id is >= 200000 and <= 724287) &&
                 phase.Players.All(p => !initialIds.Contains(p.Id)), "opening monster identities");
             var guestPhase = (await guest.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
             Check(guestPhase.Id == phase.Id && guestPhase.Monsters.Select(m => m.Id).SequenceEqual(initialIds) &&
                 guestPhase.Monsters.All(m => m.RoomId == guestPhase.Id && m.Id == m.Hero.PlayerId),
                 "both seats see the same monster identities");
+            if (identityScenario)
+                Check(phase.RoomTerms.SequenceEqual(mix.RoomTerms) && guestPhase.RoomTerms.SequenceEqual(mix.RoomTerms),
+                    "Academy terms retained at loading and sync");
             var rollback = (await host.Call(CmdIds.RefreshRoomStateC2S,
                 new RefreshRoomStateC2S { Progress = 65 })).Parse(RefreshRoomStateS2C.Parser);
             Check(rollback.Progress == 100 && (await guest.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S()))
@@ -292,14 +303,13 @@ internal sealed class Peer : IDisposable
             var hand = game.Room.Players.First(p => p.Id == guest.Id).Hero.Cards;
             hand.Clear();
             hand.Add(new CardInfo { CardId = 21001, UniqueId = 898989 });
-            // 身份测试要精确检查一次赠牌和一次成长。排除灵光一闪的额外随机复制。
-            if (identityScenario) game.Room.RoomTerms.Remove(60009);
             const int sharedSkill = 999999;
             for (int i = 0; i < game.Room.Players.Count; i++)
                 game.Room.Players[i].Hero.SkillCds[sharedSkill] = 2 + i;
             await guest.Call(CmdIds.RefreshRoomStateC2S, new RefreshRoomStateC2S { Progress = 100 });
             await guest.Read(CmdIds.RunningGameS2C);
-            await host.Read(CmdIds.RunningGameS2C);
+            var running = (await host.Read(CmdIds.RunningGameS2C)).Parse(RunningGameS2C.Parser).Room;
+            if (identityScenario) Check(running.RoomTerms.SequenceEqual(mix.RoomTerms), "Academy terms retained at game start");
             foreach (var peer in new[] { host, guest })
             {
                 var begin = (await peer.Read(CmdIds.RoundStartS2C)).Parse(RoundStartS2C.Parser);
@@ -316,6 +326,17 @@ internal sealed class Peer : IDisposable
             Check(preview.Gold == 5 && preview.CardNum == 1, "first round reward reflects mode");
             if (identityScenario)
             {
+                var hostNow = (await host.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
+                var guestNow = (await guest.Call(CmdIds.SyncRoomC2S, new SyncRoomC2S())).Parse(SyncRoomS2C.Parser).Room;
+                var ids = hostNow.Monsters.Select(m => m.Id).ToArray();
+                Check(hostNow.RoomTerms.SequenceEqual(mix.RoomTerms) && guestNow.RoomTerms.SequenceEqual(mix.RoomTerms) &&
+                    ids.Length == initialIds.Length + 5 && ids.Distinct().Count() == ids.Length &&
+                    initialIds.All(ids.Contains) && guestNow.Monsters.Select(m => m.Id).SequenceEqual(ids) &&
+                    hostNow.Monsters.Concat(guestNow.Monsters).All(m => m.Id == m.Hero.PlayerId && m.RoomId == mix.Id &&
+                        m.Id is >= 200000 and <= 724287 && !mix.Players.Any(p => p.Id == m.Id)),
+                    "Academy first wave and room terms match on both seats");
+                // 身份测试要精确检查一次赠牌和一次成长。此时才排除灵光一闪的额外随机复制。
+                game.Room.RoomTerms.Remove(60009);
                 var emma = game.Room.Players.Single(p => p.Id == guest.Id);
                 var hiro = game.Room.Players.Single(p => p.Id == host.Id);
                 Check(hiro.Hero.Buffs.Values.Any(b => b.BuffId == 3071301 && b.Progress == 1), "Hiro revive ready with Emma");

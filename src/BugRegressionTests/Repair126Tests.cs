@@ -181,7 +181,7 @@ internal static partial class Program
         Invoke(g,"OnTerm60004TurnStartLocked",f.Player,fx);
         Require(battle.BattleCost is >=0 and <=4 && other.BattleCost==12,"random battle price");
         Invoke(g,"OnTerm60010DodgeSucceededLocked",f.Player,fx);
-        Require(Status(f.Player,10008)?.Progress==1,"dodge reward");
+        Require(f.Player.Hero.CounterNum==1 && Status(f.Player,10008)==null,"dodge reward");
         Require(!(bool)Invoke(g,"ShouldPlaceTerm60014Trap",8) && (bool)Invoke(g,"ShouldPlaceTerm60014Trap",9),"trap threshold");
         return Task.CompletedTask;
     }
@@ -330,7 +330,7 @@ internal static partial class Program
             Invoke(g,"OnTerm60203ElectionEndedLocked",3,boss,fx);
             Invoke(g,"ApplyMonsterSpawnTermsLocked",rf);
         }
-        Require((int)Invoke(g,"MonsterSpeed",boss)==speed+1 && f.Player.Hero.Gold==initial+15, "election applied incorrectly");
+        Require((int)Invoke(g,"MonsterSpeed",boss)==speed+3 && f.Player.Hero.Gold==initial+15, "election applied incorrectly");
         Require(Get<HashSet<long>>(g,"_joinedBattle").Contains(rf.Id) && !rf.Hero.NotSelect,"referee not active");
         int atk=rf.Hero.Attack;
         Invoke(g,"TrackLostMind",9,fx);

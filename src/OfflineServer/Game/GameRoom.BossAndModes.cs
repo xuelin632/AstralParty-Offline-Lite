@@ -299,6 +299,11 @@ public sealed partial class GameRoom
         {
             await PushHeroAttrsLockedAsync(monster.Id, skillId > 0 ? CauseOrigin.Types.source.Skill : CauseOrigin.Types.source.Unknown, skillId, effects);
         }
+        else if (AcademyElection && skillId is 107701 or 107801)
+        {
+            // 无合法目标仍会施法并计入冷却，巫师 102201 只有施法通知。
+            await SendHeroAttrsAsync(monster.Id, CauseOrigin.Types.source.Skill, skillId, effects);
+        }
         if (summonBatch.Count > 0)
         {
             await SpawnBossSummonsBatchLockedAsync(summonBatch, "Boss召唤");
@@ -634,7 +639,7 @@ public sealed partial class GameRoom
                              (_configs.MapSupportsMutator(Room.MapId, Room.MapDifficultyId, Room.Difficulty) || Room.MapType == 12);
         if (enableMutator)
         {
-            SelectInitialRoomTermsByComposeLocked();
+            if (!AcademyElection || Room.RoomTerms.Count == 0) SelectInitialRoomTermsByComposeLocked();
             InitTermStartRoundTrackingLocked();
             // The opening wave was created before we knew the terms.
             foreach (var player in Room.Players) ApplyTerm60159OnActorSpawnLocked(player, initFx);

@@ -33,7 +33,7 @@ public sealed partial class GameRoom
     {
         int id = h.HeroId;
         if (Room.MapId == 82013) return DragonWeight(id, h.MonsterType == Hero.Types.MonsterType.PveBoss);
-        if (Room.MapId == 82016) return h.ActionWeight;
+        if (Room.MapId == 82016 || AcademyElection) return h.ActionWeight;
         if (id == 1001) return -1;
         if (Room.MapId == 82007 && Room.Difficulty >= 3)
         {
@@ -95,7 +95,7 @@ public sealed partial class GameRoom
         bool mixed = (Room.MapId,rank) is (82012,40) or (82013,10 or 20 or 50) or
             (82015,80 or 100) or (82016,10 or 20 or 50) or (82017,20);
         long appearance = _monsterSpawnOrder.GetValueOrDefault(monster.Id, monster.Id);
-        return (late.Group, late.Batch, rank, mixed ? appearance : monster.Hero.MonsterIndex, appearance);
+        return (late.Group, late.Batch, rank, AcademyElection || mixed ? appearance : monster.Hero.MonsterIndex, appearance);
     }
 
     private IEnumerable<Player> EncounterOrderAt(int nodeId) =>
@@ -107,12 +107,14 @@ public sealed partial class GameRoom
         (Room.MapId == 82007 && m.Hero.HeroId == 1004 || Room.MapId == 82008 && m.Hero.HeroId == 1011);
 
     private bool EligibleForMonsterPhase(Player monster) =>
-        monster?.Hero?.Hp > 0 && monster.Hero.HeroId is not (1050 or 1059) && (IsLibrary82016Room || _bossAwakened || IsDormantBoss(monster) ||
+        monster?.Hero?.Hp > 0 && monster.Hero.HeroId != 1050 && (AcademyElection || monster.Hero.HeroId != 1059) && (IsLibrary82016Room || _bossAwakened || IsDormantBoss(monster) ||
             monster.Hero.MonsterType != Hero.Types.MonsterType.PveBoss);
 
     private void RegisterLateMonster(Player monster, int batch = 0, int position = 0)
     {
         if (!IsPveRoom || monster?.Hero == null) return;
+        // 轮初宝藏桶和玩家事件 30203 的小偷按常规权重参战，倒地增援仍保留独立批次。
+        if (AcademyElection && !_inMonsterPhase && batch == 0 && monster.Hero.HeroId is 1001 or 1059) return;
         if (_lateOrderRound != Room.Round)
         {
             _lateMonsterOrder.Clear();

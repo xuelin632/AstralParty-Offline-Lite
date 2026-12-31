@@ -494,6 +494,7 @@ public sealed partial class GameRoom
 
         // PvE gates use the same encounter prompt as walking. The destination land does not trigger.
         _skipLandingAfterBattle = true;
+        if (AcademyElection && isMonsterPursuit) _academyPursuit = (player.Id, destNodeId);
         _ = RunDelayedAsync(1300, async () =>
         {
             await _gate.WaitAsync();

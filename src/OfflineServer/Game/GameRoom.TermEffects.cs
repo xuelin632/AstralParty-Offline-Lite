@@ -25,7 +25,7 @@ public sealed partial class GameRoom
     private bool _term60114ApexTriggered;
     private int _term60251LastRound = -1;
     private bool _term60252Rewarded, _resumeTurnAfterTermReward;
-    private readonly HashSet<long> _electedSpeed = new();
+    private readonly Dictionary<long, int> _electedSpeed = new();
     private int _lastTermRound;
     private int _barrelTermAddedRound = -1;
 
@@ -165,24 +165,26 @@ public sealed partial class GameRoom
             }
         }
 
-        // 60157 接力棒：每轮结束传递给下一顺位玩家（+2 攻/+2 防/+2 移速）
+        // 60157 接力棒：每轮结束传递给下一顺位玩家（+2 攻/+2 防/+2 移速），同步转移 6015701 与 6015702
         if (Room.RoomTerms.Contains(60157))
         {
             var order = Room.Players.Where(p => p.Hero != null).ToList();
-            int last = order.FindIndex(p => HasStatus(p,6015702));
+            int last = order.FindIndex(p => HasStatus(p, 6015702) || HasStatus(p, 6015701));
             if (last >= 0)
             {
                 var prev = order[last];
-                RemoveBuffByIdLocked(prev,6015702,fx);
-                AdjustHeroStats(prev,-2,-2,fx);
-                AppendAddMoveSyncEffectLocked(prev,fx);
+                RemoveBuffByIdLocked(prev, 6015701, fx);
+                RemoveBuffByIdLocked(prev, 6015702, fx);
+                AdjustHeroStats(prev, -2, -2, fx);
+                AppendAddMoveSyncEffectLocked(prev, fx);
             }
             if (order.Count > 0)
             {
-                var next = order[(last+1)%order.Count];
-                PutHeroStatus(next,6015702,60157,1,0,fx,buff_source.Types.source.Terms);
-                AdjustHeroStats(next,2,2,fx);
-                AppendAddMoveSyncEffectLocked(next,fx);
+                var next = order[(last + 1) % order.Count];
+                PutHeroStatus(next, 6015701, 60157, 1, 0, fx, buff_source.Types.source.Terms);
+                PutHeroStatus(next, 6015702, 60157, 1, 0, fx, buff_source.Types.source.Terms);
+                AdjustHeroStats(next, 2, 2, fx);
+                AppendAddMoveSyncEffectLocked(next, fx);
             }
         }
 
@@ -592,11 +594,22 @@ public sealed partial class GameRoom
         return copy;
     }
 
-    // 60010 敏捷：闪避成功后获得 1 层反击(10008)
+    // 60010 敏捷：玩家闪避成功后获得 1 层反击(Hero.CounterNum)
+    private bool ShouldEnableCounterFromTerm60010PreviewLocked(Player attacker, Player defender, bool dodgeSucceeded, bool defAlive)
+    {
+        return dodgeSucceeded && defAlive && Room != null && Room.RoomTerms.Contains(60010)
+            && IsPveRoom && _battle != null && !_battle.IsFightBackPhase
+            && attacker?.Hero != null && defender?.Hero != null
+            && IsMonsterActor(attacker) && !IsMonsterActor(defender)
+            && defender.Hero.CanCounter
+            && !_battle.Proto.Attacker.CanNotFightBack
+            && !IsAlanaDamageImmuneLocked(attacker);
+    }
+
     private void OnTerm60010DodgeSucceededLocked(Player player, List<HeroAttrEffect> fx)
     {
-        if (Room == null || !Room.RoomTerms.Contains(60010) || player?.Hero?.Hp is not > 0) return;
-        PutHeroStatus(player, 10008, 60010, Layers(player, 10008) + 1, 0, fx, buff_source.Types.source.Terms);
+        if (Room == null || !Room.RoomTerms.Contains(60010) || player?.Hero?.Hp is not > 0 || IsMonsterActor(player)) return;
+        AddCounterStacksLocked(player, 1, fx);
     }
 
     // 60011 过载模式：CD -1，使用主动技能后本轮防 -1；出牌数 +1（最大限制为 3）
@@ -718,12 +731,12 @@ public sealed partial class GameRoom
         fx?.Add(new HeroAttrEffect { PlayerId = actor.Id, MarkNum = new HeroMarkNumChangeS2C { PlayerId = actor.Id, ChangeNum = 3, OriNum = oriMark, CurrNum = actor.Hero.MarkNum } });
     }
 
-    // 60203 竞选募款：选举结束后，获胜党每有 1 张选票全员 +5 币，当选首领永久 +1/+1/+1
+    // 60203 竞选募款：选举结束后，每张获胜票给全员 5 币，给当选首领永久增加 1 攻、1 防、1 移速
     private void OnTerm60203ElectionEndedLocked(int winnerVotes, Player electedBoss, List<HeroAttrEffect> fx)
     {
         if (Room == null || !Room.RoomTerms.Contains(60203)) return;
-        if (electedBoss?.Hero != null && !_electedSpeed.Add(electedBoss.Id)) return;
-        int goldGain = Math.Max(0, winnerVotes) * 5;
+        if (winnerVotes <= 0 || electedBoss?.Hero == null || !_electedSpeed.TryAdd(electedBoss.Id, winnerVotes)) return;
+        int goldGain = winnerVotes * 5;
         if (goldGain > 0)
         {
             foreach (var p in Room.Players.Where(x => x.Hero != null))
@@ -735,7 +748,7 @@ public sealed partial class GameRoom
         }
         if (electedBoss?.Hero != null)
         {
-            AdjustHeroStats(electedBoss, 1, 1, fx);
+            AdjustHeroStats(electedBoss, winnerVotes, winnerVotes, fx);
             SyncMonsterSpeed(electedBoss, fx);
         }
     }

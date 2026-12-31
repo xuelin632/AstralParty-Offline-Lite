@@ -163,18 +163,20 @@ public sealed partial class GameRoom
             case 102201:
             case 107601:
                 var far = Highest(players.Where(x=>D(x)>(id==102201 ? 5 : 6)));
-                if (far==null) return false;
+                if (far==null) return AcademyElection && id == 102201;
                 hit(far, id == 102201 ? 3 : Math.Max(1, 6 - far.Hero.CrimeNum));
                 break;
             case 107701:
                 var close = Near(6).MinBy(D);
-                if (close==null) return false;
+                if (close==null) return AcademyElection;
                 hit(close,2);
                 if (close.Hero.Hp>0 && Layers(close,2101001)>0) _monsterChallenges.Enqueue((m.Id,close.Id));
                 break;
             case 107801:
                 var mage = Highest(players.Where(x=>D(x)>5));
-                if (mage==null) return false;
+                // 仅核实了无远端目标、无存活茶壶、未达到放逐层数的空放。
+                // 其余无目标分支沿用原先的跳过逻辑，等待对局证据。
+                if (mage == null) return AcademyElection && Layers(m, 10781102) < 5 && !LivingMonsters(1023).Any();
                 await SpawnAtAsync(1023,mage.Hero.NodeId);
                 foreach(var p in players.Where(x=>Distance(x,mage)<=3)) hit(p,2);
                 int stacks = Layers(m,10781102);

@@ -310,6 +310,21 @@ public sealed partial class GameRoom
         if (monster?.Hero == null || monster.Hero.Hp <= 0) return;
         var effects = new List<HeroAttrEffect>();
         EndMapMonster(monster,effects);
+        if (AcademyElection && HasMonsterPassive(monster, 101812))
+        {
+            bool active = _monsterChallenges.Any(c => c.Source == monster.Id);
+            if (active) _academyCurfew = monster.Id;
+            await SendCurfewAsync(monster.Id, active ? 1 : 3);
+        }
+        if (AcademyElection && HasMonsterPassive(monster, 107711))
+        {
+            var heals = effects.Where(e => e.Hp != null && e.PlayerId != monster.Id).ToList();
+            if (heals.Count > 0)
+            {
+                effects.RemoveAll(e => heals.Contains(e));
+                await PushHeroAttrsLockedAsync(monster.Id, CauseOrigin.Types.source.Skill, 107711, heals);
+            }
+        }
         DecayCurrentActionMonsterAndCardStatusesOnActionEndLocked(monster, effects);
         if (monster.Hero.MarkNum > 0) AddMarkStacksLocked(monster, -1, effects);
         if (_vulnerableTargets.TryGetValue(monster.Id, out int remaining))

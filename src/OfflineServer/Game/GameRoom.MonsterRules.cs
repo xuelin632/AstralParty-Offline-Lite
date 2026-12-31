@@ -295,7 +295,9 @@ public sealed partial class GameRoom
         if(HasMonsterPassive(m,102011) || HasMonsterPassive(m,102111))
         {
             if(HasMonsterPassive(m,102011)) _hurtJelly.Add(m.Id);
-            AdjustHeroStats(m,0,-Math.Min(2,m.Hero.Defense),fx);
+            // 不稳定护甲、脆弱护甲只削减基础防御，不能消耗本局的全局强化。
+            int floor = AcademyElection ? Math.Max(0, Room.MonsterDefAdd) : 0;
+            AdjustHeroStats(m, 0, -Math.Clamp(m.Hero.Defense - floor, 0, 2), fx);
         }
         if(HasMonsterPassive(m,102811)) AdjustHeroStats(m,1,0,fx);
         if(HasMonsterPassive(m,102611))

@@ -253,6 +253,9 @@ public sealed partial class GameRoom
             Room.Players.Add(_accounts.BuildBotPlayer(slot, botIdx++));
         }
 
+        // 选人前公开本局词条。仅在新局抽取，锁定英雄和加载不重抽。
+        if (AcademyElection && (Room.State != Room.Types.State.ChoiceHero || Room.RoomTerms.Count == 0))
+            SelectInitialRoomTermsByComposeLocked();
         Room.State = Room.Types.State.ChoiceHero;
         Room.Box = new HeroBarBox();
 
@@ -662,10 +665,12 @@ public sealed partial class GameRoom
 
         // 若为 PVE 房间，初始化开局地图任务、地图进度上限与首批怪物
         InitializeForest();
-        Room.RoomTerms.Clear();
+        if (!AcademyElection) Room.RoomTerms.Clear();
+        _academyOpeningPending = AcademyElection;
         InitPveMissionsAndMonstersLocked();
         // 初始化隐藏模式专属规则（非对称 1v3 / 幸运星 / 异变运动会词条）
         InitSpecialModeRulesOnMatchStartLocked();
+        if (AcademyElection) AttachAcademyPlayerTerms();
         // 初始化 307 二阶堂希罗 / 308 樱羽艾玛开局被动与羁绊
         InitHero307And308PassivesOnMatchStartLocked();
 
@@ -904,12 +909,18 @@ public sealed partial class GameRoom
             if (Room.State == Room.Types.State.Finish) return;
 
             // PVE 房间每回合同步进度/任务并动态补怪
+            // 学院的轮初授盾和副手先于进度波次，避免把普通首波列入首轮授盾候选。
+            if (AcademyElection)
+            {
+                await MapRoundAsync();
+                await BranchRoundStartAsync();
+            }
             await MaintainPveMonstersOnRoundStartLockedAsync();
             if (Room.State == Room.Types.State.Finish) return;
             await FestivalRoundStartLockedAsync();
-            await BranchRoundStartAsync();
+            if (!AcademyElection) await BranchRoundStartAsync();
             await FuseLionAsync();
-            await MapRoundAsync();
+            if (!AcademyElection) await MapRoundAsync();
 
             _currentTurnIndex = 0;
             if (await OfferRoundRewardsLockedAsync()) return;
@@ -1284,6 +1295,10 @@ public sealed partial class GameRoom
         if (!skipQuickCardCheck && await TryInterceptWithQuickCardLockedAsync(caster, targetPlayer, req, cardItem, preHandCount,
             returnToCasterTurnPrompt: !caster.IsBot, alreadySentEnterReverse: alreadySentEnterReverse))
             return true;
+
+        // 反制放行只到达此处一次。学院普通效果牌先扣手牌，再结算词条，最后执行牌面。
+        if (AcademyElection && cfg?.CardType == CardType.Effect)
+            await ApplyAcademyCardTermsAsync(caster, req.CardId, preHandCount, cardItem);
 
         bool startQuickFight = false;
         Player quickFightMonster = null;
@@ -1783,7 +1798,7 @@ public sealed partial class GameRoom
         }
 
         await FlushPendingTrapTasksLockedAsync();
-        if (cfg?.CardType == CardType.Effect)
+        if (!AcademyElection && cfg?.CardType == CardType.Effect)
         {
             OnTerm60007EffectCardUsedLocked(caster, effects);
             OnTerm60155EffectCardUsedLocked(caster, req.CardId, preHandCount, effects, cardItem);
@@ -3562,6 +3577,10 @@ public sealed partial class GameRoom
             {
                 needFightBack = true;
             }
+            if (!needFightBack && mayReply && ShouldEnableCounterFromTerm60010PreviewLocked(curAtk, curDef, dodge && _battle.DodgeSucceeded, defAlive))
+            {
+                needFightBack = true;
+            }
 
             _battle.PendingDamage = damage;
             _battle.PendingChainDamage = chainDmg;
@@ -3680,7 +3699,16 @@ public sealed partial class GameRoom
             {
                 TryTriggerDamagedPassiveLocked(curDef, effects);
             }
-            if (dodgedSuccess) OnTerm60010DodgeSucceededLocked(curDef, effects);
+            var term60010Fx = new List<HeroAttrEffect>();
+            if (dodgedSuccess)
+            {
+                OnTerm60010DodgeSucceededLocked(curDef, term60010Fx);
+                if (term60010Fx.Count > 0 && !needFightBack &&
+                    ShouldEnableCounterFromTerm60010PreviewLocked(curAtk, curDef, dodgedSuccess, defAlive))
+                {
+                    needFightBack = true;
+                }
+            }
             if (realDmg > 0 && !IsMonsterActor(curAtk)) await OnLuckyStarPlayerDamagedLockedAsync(curAtk, realDmg);
             if (realDmg > 0)
             {
@@ -3751,6 +3779,13 @@ public sealed partial class GameRoom
             bool fromBlueSoul = _blueSoulAttacker != 0;
             if (finished) EndFestivalBattle(curAtk, curDef, effects);
             await PushHeroAttrsLockedAsync(curAtk.Id, CauseOrigin.Types.source.Battle, 0, effects);
+            if (term60010Fx.Count > 0)
+            {
+                var agilityBuff = curDef.Hero.Buffs.Values.FirstOrDefault(b => b.BuffId == 6001001);
+                await PushHeroAttrsLockedAsync(curDef.Id,
+                    agilityBuff != null ? CauseOrigin.Types.source.HeroBuff : CauseOrigin.Types.source.RoomTerms,
+                    agilityBuff?.UniqueId ?? 60010L, term60010Fx);
+            }
             if (splash.Count > 0)
                 await PushHeroAttrsLockedAsync(curAtk.Id, CauseOrigin.Types.source.Skill, 11314, splash);
             if (finished)
@@ -4744,9 +4779,14 @@ public sealed partial class GameRoom
                 AddMarkStacksLocked(curPlayer, -1, endEffects);
             OnRelicTurnEndLocked(curPlayer, endEffects);
             OnTerm60156TurnEndLocked(curPlayer, endEffects);
+            var pursuit = _academyPursuit;
+            _academyPursuit = null;
             if (_lastMovePointByPlayer.Remove(curPlayer.Id, out int movedSteps) && ShouldPlaceTerm60014Trap(movedSteps) && curPlayer.Hero?.Hp > 0)
             {
-                await PlaceLandTrapLockedAsync(curPlayer.Hero.NodeId, 2005, curPlayer.Id);
+                int tile = curPlayer.Hero.NodeId;
+                if (!AcademyElection || pursuit != (curPlayer.Id, tile) ||
+                    !_landTraps.TryGetValue(tile, out var traps) || !traps.Any(t => t.SummonId == 2005))
+                    await PlaceLandTrapLockedAsync(tile, 2005, curPlayer.Id);
             }
             if (endEffects.Count > 0)
             {
@@ -5195,7 +5235,10 @@ public sealed partial class GameRoom
         await PushOnArrivalAsync(CmdIds.UpdateHeroAttrS2C, msg);
         await FlushLuckyStarEventsLockedAsync();
         if (Room?.Difficulty == 4 && Room.MapId is 82010 or 82012 && effList.Any(x => x.Hp != null))
+        {
+            await ObserveAcademyHpFloorAsync(effList);
             await ObserveBossDeadlinesAsync(playerId, effList);
+        }
     }
 
     private async Task RunDelayedAsync(int delayMs, Func<Task> action)

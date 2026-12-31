@@ -171,6 +171,7 @@ public sealed partial class GameRoom
         if (player?.Hero == null || IsMonsterActor(player)) return;
         var hero = player.Hero;
         var effects = new List<HeroAttrEffect>();
+        _academyPursuit = null;
         _lastMovePointByPlayer[player.Id] = finalMovePoint;
         OnTerm60006MoveFinishedLocked(player, finalMovePoint, effects);
         bool refresh = Room.MapId == 82017 && RemoveBuffByIdLocked(player, 8000101, effects);
@@ -608,7 +609,7 @@ public sealed partial class GameRoom
         }
 
         // 2. 初始化开局地图怪物（严格按本图当前难度的进度 1 官方事件刷怪，绝不私自刷出小偷）
-        SpawnInitialPveMonstersLocked(diffItem);
+        if (!AcademyElection || !_academyOpeningPending) SpawnInitialPveMonstersLocked(diffItem);
         PlaceWaveObjects();
 
         Console.WriteLine($"[PVE] 初始化完成: MapId={Room.MapId}, Progress={Room.GameProgress}/{_pveProgressLimit}(MaxReached={Room.GameMaxProgress}), BossAwakened={_bossAwakened}, 初始怪物={Room.Monsters.Count}只, 初始任务={Room.MapMissions.Count}条(待触发={_pendingMissionIds.Count})");
@@ -639,7 +640,8 @@ public sealed partial class GameRoom
                 if (HasBossDeadline(missionId) && kv.Key is 2 or 15)
                 {
                     target.TargetType = kv.Key == 2 ? MapMissionTarget.Types.Type.BossHpChanged : MapMissionTarget.Types.Type.GameRoundRange;
-                    target.TargetNum = 1;
+                    // 学院在有效期内轮次条件为 0，超时才变为未达成。
+                    target.TargetNum = AcademyElection && missionId is 321430 or 321530 && kv.Key == 15 ? 0 : 1;
                     target.TargetId.AddRange(vals);
                     mission.Targets.Add(target);
                     continue;
@@ -948,7 +950,8 @@ public sealed partial class GameRoom
             BackNodeId = -1,
             Round = Room?.Round ?? 1,
             Gold = Math.Max(0, mon.Gold),
-            ActionWeight = Room.MapId == 82013 ? DragonWeight(mon.Id, mon.MonsterType == MonsterType.Boss) : SpawnActionWeight(mon.Id, mon.MonsterType == MonsterType.Boss),
+            ActionWeight = AcademyElection ? AcademyWeight(mon.Id, mon.MonsterType == MonsterType.Boss) :
+                Room.MapId == 82013 ? DragonWeight(mon.Id, mon.MonsterType == MonsterType.Boss) : SpawnActionWeight(mon.Id, mon.MonsterType == MonsterType.Boss),
             Hp = hp,
             MaxHp = hp,
             Attack = atk,
@@ -1085,9 +1088,17 @@ public sealed partial class GameRoom
                 Progress = Room.GameProgress,
                 MaxProgress = Room.GameMaxProgress
             });
-            // First-wave actors are already present in RunningGameS2C.
-            foreach (int id in Room.MapEventIds.Where(id => _triggeredProgressEvents.Contains(id)))
-                await _sink.SendPushAsync(CmdIds.MapEventS2C, new MapEventS2C { EventId = id });
+            if (AcademyElection && _academyOpeningPending)
+            {
+                _academyOpeningPending = false;
+                await RunWaveEventLockedAsync(32141);
+            }
+            else
+            {
+                // 其他地图首波已在 RunningGameS2C 内。
+                foreach (int id in Room.MapEventIds.Where(id => _triggeredProgressEvents.Contains(id)))
+                    await _sink.SendPushAsync(CmdIds.MapEventS2C, new MapEventS2C { EventId = id });
+            }
             foreach (var mm in Room.MapMissions)
             {
                 await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mm.Clone() });
@@ -1530,6 +1541,13 @@ public sealed partial class GameRoom
                     }
                     if (Room.MapId == 82014 && monster.Hero.HeroId == 1033)
                         await ReviveCreationAsync(monster);
+                    if (AcademyElection)
+                    {
+                        await _sink.SendPushAsync(CmdIds.ActionStartNotifyS2C,
+                            new ActionStartNotifyS2C { PlayerId = monster.Id });
+                        // 宝藏桶有行动通知，但不进行施法、掷骰和接战。
+                        if (monster.Hero.HeroId == 1059) { _actingMonsterId = 0; continue; }
+                    }
                     await StartMapMonsterAsync(monster);
                     if (monster.Hero.Hp > 0 && monster.Hero.HeroId == 1061) await RefereeSkillsAsync(monster);
                     if (monster.Hero.Hp>0) await TryCastMonsterActiveSkillLockedAsync(monster);
@@ -1576,6 +1594,12 @@ public sealed partial class GameRoom
             Player collidedPlayer = null;
             var mh = monster.Hero;
             mh.MovePoint = steps;
+            // 新掷骰首步允许安全官折返，保留初登场朝向与同一次移动遭遇后的来路。
+            if (AcademyElection && mh.HeroId == 1018 && steps > 0 && mh.BackNodeId >= 0)
+            {
+                mh.BackNodeId = -1;
+                mh.FrontNodeIds.Clear();
+            }
 
             // 友方、偷窃和路过伤害单位能移动，但不主动接战；82013 友方 2027 苍鲤允许主动攻击敌方怪物。
             bool branchAllyAttack = CanBranchAllyInitiateAttack(monster);
@@ -1600,8 +1624,9 @@ public sealed partial class GameRoom
                 }
             }
 
-            await _sink.SendPushAsync(CmdIds.ActionStartNotifyS2C,
-                new ActionStartNotifyS2C { PlayerId = monster.Id });
+            if (!AcademyElection)
+                await _sink.SendPushAsync(CmdIds.ActionStartNotifyS2C,
+                    new ActionStartNotifyS2C { PlayerId = monster.Id });
             var dicePush = new ThrowDiceS2C
             {
                 PlayerId = monster.Id,
@@ -1639,6 +1664,11 @@ public sealed partial class GameRoom
         if (Room.MapId == 82013 && await OfferBranchVoteAsync()) return;
         if (await OfferDragonRewardAsync()) return;
         if (await TryOfferTerm60113RewardAsync()) return;
+        if (AcademyElection && Room.Round == 2 && !_term60252Rewarded && Room.RoomTerms.Contains(60252))
+        {
+            _term60252Rewarded = true;
+            if (await BeginMissionChoicesAsync(60252, 1)) return;
+        }
         await ResolveTerm60001RoundEndLockedAsync(new List<HeroAttrEffect>());
         if (Room.MapId == 82017) await EndForestGuardAsync();
         await TickRoundEventsLockedAsync();
@@ -1655,6 +1685,8 @@ public sealed partial class GameRoom
             else await FinishGameByScoreLockedAsync();
             return;
         }
+        if (AcademyElection && _academyWinner == 0 && Room.Round + 1 >= _configs.PVEMission.S4ConfigDict[1].Params[0])
+            await FinishAcademyElectionAsync();
         Room.Round++;
         _ = RunDelayedAsync(800, StartRoundAsync);
     }

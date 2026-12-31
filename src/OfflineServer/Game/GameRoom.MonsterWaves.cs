@@ -119,6 +119,16 @@ public sealed partial class GameRoom
             case 32132: Fixed((1071, 4),(1073, 38),(1074, 52)); break;
             case 32133: Fixed((1075, 31),(1073, 15),(1072, 23)); break;
             case 32134: Fixed((1072, 37),(1075, 9),(1072, 19),(1073, 27)); break;
+            // 只固定多局重复出现的学院极限事件落点。32164 只有一局实刷，沿用原规则。
+            case 32141 when AcademyElection: Fixed((1021,34),(1022,3),(1023,22),(1023,24),(1023,29)); break;
+            case 32142 when AcademyElection: Fixed((1022,19),(1021,26)); break;
+            case 32151 when AcademyElection: Fixed((1018,16)); break;
+            case 32152 when AcademyElection: Fixed((1021,9),(1021,28)); break;
+            case 32153 when AcademyElection: Fixed((1020,0),(1022,12)); break;
+            case 32154 when AcademyElection: Fixed((1020,31),(1021,25)); break;
+            case 32161 when AcademyElection: Fixed((1019,16)); break;
+            case 32162 when AcademyElection: Fixed((1022,12),(1021,31)); break;
+            case 32163 when AcademyElection: Fixed((1022,6),(1023,25),(1022,46),(1023,34)); break;
             case 32141: Units(1021, 1022, 1023, 1023, 1023); break;
             case 32152: Units(1021, 1021); break;
             case 32142: case 32162: Units(1021, 1022); break;
@@ -229,11 +239,9 @@ public sealed partial class GameRoom
 
     private void AddTermSpawns()
     {
-        if (Room.RoomTerms.Contains(60008) && !LivingMonsters(1059).Any())
+        if (!AcademyElection && Room.RoomTerms.Contains(60008) && !LivingMonsters(1059).Any())
         {
-            var nodes = PickFreeMonsterSpawnNodes(1);
-            if (nodes.Count > 0 && CreateMonsterActor(1059, nodes[0]) is Player barrel)
-                Room.Monsters.Add(barrel);
+            AddOpeningBarrel();
         }
         foreach (int term in Room.RoomTerms.Distinct())
         {
@@ -243,6 +251,15 @@ public sealed partial class GameRoom
             if (free.Count == 0) continue;
             var extra = CreateMonsterActor(term == 60201 ? 1021 : 1022,free[0]);
             if (extra != null) Room.Monsters.Add(extra);
+        }
+        if (AcademyElection && Room.RoomTerms.Contains(60008) && !LivingMonsters(1059).Any())
+            AddOpeningBarrel();
+
+        void AddOpeningBarrel()
+        {
+            var nodes = PickFreeMonsterSpawnNodes(1);
+            if (nodes.Count > 0 && CreateMonsterActor(1059, nodes[0]) is Player barrel)
+                Room.Monsters.Add(barrel);
         }
     }
 
@@ -268,6 +285,8 @@ public sealed partial class GameRoom
         _pirateBossChaseTargetId = 0;
         _pendingGardenEggPickupNodes.Clear();
         _investigatingPhoenix = _deputySummoned = false;
+        _academyCurfew = 0;
+        _academyPursuit = null;
         ResetCrabEventState();
         Room.CampId = 0;
         Room.VoteIds.Clear();
@@ -308,7 +327,7 @@ public sealed partial class GameRoom
         if (IsBranchAlly(target) || IsProtectedScientist(target) ||
             HasMonsterPassive(target,106111) && !_joinedBattle.Contains(target.Id)) return 0;
         if (!AcademyElection || _deputySummoned || target.Hero.HeroId is not (1018 or 1019)) return amount;
-        int floor = target.Hero.MaxHp * (target.Hero.HeroId == 1018 ? 70 : 60) / 100;
+        int floor = AcademyHpFloor(target.Hero);
         return Math.Clamp(target.Hero.Hp - floor, 0, amount);
     }
 
@@ -705,7 +724,6 @@ public sealed partial class GameRoom
     {
         int start = _waveStart[electedEvent];
         var message = new DelayProgressMapEventS2C();
-        message.DelayProgressMapEvent[electedEvent] = start;
         foreach (int id in Room.MapEventIds)
         {
             if (!_configs.MapEvent.InfoDict.TryGetValue(id, out var evt)) continue;
@@ -719,48 +737,52 @@ public sealed partial class GameRoom
         await _sink.SendPushAsync(CmdIds.DelayProgressMapEventS2C, message);
     }
 
+    // 在第三轮末结清奖励后投票，按推进下一轮前的实际进度安排增援。
+    private async Task FinishAcademyElectionAsync()
+    {
+        if (!AcademyElection || _academyWinner != 0) return;
+        int Votes(int id) => Room.Monsters.Count(m => m.Hero?.HeroId == id && m.Hero.Hp > 0);
+        // Client ElectionWindow gives a tie to the dessert party.
+        _academyWinner = Votes(1021) > Votes(1022) ? 1021 : 1022;
+        int winnerVotes = Votes(_academyWinner);
+        var config = _configs.PVEMission.S4ConfigDict[_academyWinner].RewardConfigs;
+        await _sink.SendPushAsync(CmdIds.S4ElectionResultS2C,new S4ElectionResultS2C());
+        await SwitchAcademyMapIndexLockedAsync(_academyWinner == 1021 ? 1 : 2);
+        foreach (int id in config[12].Values)
+        {
+            await RunWaveEventLockedAsync(id);
+            await ScheduleAcademyWavesLockedAsync(id);
+        }
+        foreach (int id in config[13].Values) await ActivateBranchMissionAsync(id);
+        if (Room.RoomTerms.Contains(60203))
+        {
+            var electBoss = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId is 1018 or 1019 && m.Hero.Hp > 0);
+            var electFx = new List<HeroAttrEffect>();
+            OnTerm60203ElectionEndedLocked(winnerVotes, electBoss, electFx);
+            if (electFx.Count > 0)
+                await PushHeroAttrsLockedAsync(electFx[0].PlayerId, CauseOrigin.Types.source.RoomTerms, 60203, electFx);
+        }
+    }
+
     private async Task BranchRoundStartAsync()
     {
         if (Room.Round > 7 && Room.Difficulty == 4) await ObserveBossDeadlinesAsync(0);
         if (!AcademyElection) return;
-        var rules = _configs.PVEMission.S4ConfigDict;
-        if (_academyWinner == 0 && Room.Round >= rules[1].Params[0])
-        {
-            int Votes(int id) => Room.Monsters.Count(m => m.Hero?.HeroId == id && m.Hero.Hp > 0);
-            // Client ElectionWindow gives a tie to the dessert party.
-            _academyWinner = Votes(1021) > Votes(1022) ? 1021 : 1022;
-            var config = rules[_academyWinner].RewardConfigs;
-            await _sink.SendPushAsync(CmdIds.S4ElectionResultS2C,new S4ElectionResultS2C());
-            await SwitchAcademyMapIndexLockedAsync(_academyWinner == 1021 ? 1 : 2);
-            foreach (int id in config[13].Values) await ActivateBranchMissionAsync(id);
-            int winnerVotes = Votes(_academyWinner);
-            foreach (int id in config[12].Values)
-            {
-                await RunWaveEventLockedAsync(id);
-                await ScheduleAcademyWavesLockedAsync(id);
-            }
-            if (Room.RoomTerms.Contains(60203))
-            {
-                var electBoss = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId is 1018 or 1019 && m.Hero.Hp > 0);
-                var electFx = new List<HeroAttrEffect>();
-                OnTerm60203ElectionEndedLocked(winnerVotes, electBoss, electFx);
-                if (electFx.Count > 0)
-                    await PushHeroAttrsLockedAsync(electFx[0].PlayerId, CauseOrigin.Types.source.RoomTerms, 60203, electFx);
-            }
-        }
+        if (_academyWinner == 0 && Room.Round >= _configs.PVEMission.S4ConfigDict[1].Params[0])
+            await FinishAcademyElectionAsync();
         if (_deputySummoned || _academyWinner == 0) return;
         var boss = Room.Monsters.FirstOrDefault(m => m.Hero?.HeroId is 1018 or 1019 && m.Hero.Hp > 0);
         if (boss == null) return;
         bool shield = boss.Hero.HeroId == 1018;
-        if (Room.Round < 8 && boss.Hero.Hp > boss.Hero.MaxHp * (shield ? 70 : 60) / 100) return;
+        if (Room.Round < 8 && !boss.Hero.IsLockHp && boss.Hero.Hp > AcademyHpFloor(boss.Hero)) return;
         int tile = PickFreeMonsterSpawnNodes(1).FirstOrDefault(-1);
         if (tile < 0) return;
         var deputy = CreateMonsterActor(shield ? 1077 : 1078,tile);
         if (deputy == null) return;
         _deputySummoned = true;
         Room.Monsters.Add(deputy);
-        RegisterLateMonster(deputy);
-        await PublishMonsterSpawnLockedAsync(deputy);
+        // 轮初副手进入常规队列。只有行动中的召唤物才排在常规队列之后。
+        await PublishAcademyDeputyAsync(boss, deputy);
     }
 
     // Each spirit grants a separate, removable bonus, even when several have the same type.
@@ -1102,6 +1124,13 @@ public sealed partial class GameRoom
         // SYS-85: 82012 非极限代理院长路线 32045 切图刷怪后补发空的 DelayProgressMapEventS2C
         if (Room.MapId == 82012 && !AcademyElection && eventId == 32045)
             await _sink.SendPushAsync(CmdIds.DelayProgressMapEventS2C, new DelayProgressMapEventS2C());
+        if (AcademyElection && Room.DelayProgressMapEvent.Remove(eventId))
+        {
+            var update = new DelayProgressMapEventS2C();
+            foreach (var pair in Room.DelayProgressMapEvent)
+                update.DelayProgressMapEvent[pair.Key] = pair.Value;
+            await _sink.SendPushAsync(CmdIds.DelayProgressMapEventS2C, update);
+        }
         if (Room.MapId == 82015) await ScheduleDependentWavesLockedAsync(eventId);
     }
 

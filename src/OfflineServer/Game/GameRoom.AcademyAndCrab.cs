@@ -110,9 +110,9 @@ public sealed partial class GameRoom
         if (!IsPveRoom || Room == null || Room.MapId != 82012 || newIndex is not (1 or 2) || Room.MapIndex == newIndex)
             return;
 
-        // 1. 清理阶段一可能仍存活的旧怪（例如极限选举胜出时的残留投票怪），防止切到 42 格新图时节点越界
+        // 极限选举只迁移存活实体。其他难度沿用原先的清场流程。
         var oldMonsters = Room.Monsters.Where(m => m.Hero?.Hp > 0).ToList();
-        if (oldMonsters.Count > 0)
+        if (!AcademyElection && oldMonsters.Count > 0)
         {
             var clearFx = new List<HeroAttrEffect>();
             foreach (var mon in oldMonsters)
@@ -135,6 +135,9 @@ public sealed partial class GameRoom
         _board = new BoardMap(_configs.GetMapTopology(Room.MapId, Room.MapIndex));
 
         // 3. 清空旧图场地陷阱与地块覆写
+        var tentacles = AcademyElection
+            ? _landTraps.Values.SelectMany(list => list).Where(t => t.SummonId == 12912).Select(t => t.OwnerId).ToArray()
+            : Array.Empty<long>();
         _landTraps.Clear();
         Room.LandBuffs.Clear();
         Room.LandTypeOverride.Clear();
@@ -161,6 +164,7 @@ public sealed partial class GameRoom
                 }
             });
         }
+        if (AcademyElection) MoveAcademySurvivors(oldMonsters, placeEffects);
         if (placeEffects.Count > 0)
         {
             await PushHeroAttrsLockedAsync(0, CauseOrigin.Types.source.Unknown, 0, placeEffects);
@@ -173,6 +177,7 @@ public sealed partial class GameRoom
             MapId = Room.MapId,
             NewIndex = newIndex
         });
+        await RestoreAcademyTentaclesAsync(tentacles);
         Console.WriteLine($"[Map/82012] 魔法学院二阶段切图完成 -> MapIndex={newIndex} ({_board.AssetName}, 节点数={_board.Nodes.Count})");
     }
 }
