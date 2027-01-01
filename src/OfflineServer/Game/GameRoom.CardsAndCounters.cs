@@ -546,13 +546,14 @@ public sealed partial class GameRoom
                 {
                     bool grows = hero.HeroId == 121 && req.CardId == 20031 && IsPveRoom;
                     int bonus = grows ? Layers(caster, 1211201) : 0;
+                    int marks = targetPlayer.Hero.MarkNum; // 已含前置筹码效果，书页自身的标记不计入本次判定。
                     applyDamage(targetPlayer, 2 + bonus);
                     if (grows) PutHeroStatus(caster, 1211201, 12112, bonus + 1, 0, effects);
-                    int marks = AddMarkStacksLocked(targetPlayer, 1, effects);
                     if (req.CardId == 20031 && marks >= 3)
                     {
                         GrantExtraCardPlayThisTurnLocked(caster, 1, effects);
                     }
+                    AddMarkStacksLocked(targetPlayer, 1, effects);
                 }
                 return true;
 

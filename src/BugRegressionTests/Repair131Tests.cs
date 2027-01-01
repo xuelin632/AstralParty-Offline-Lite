@@ -737,13 +737,11 @@ internal static partial class Program
         // 60157 接力棒每轮同步增删 6015701 与 6015702
         var fx1 = new List<HeroAttrEffect>();
         r.Round = 1;
-        await Call(g, "ProcessTermRoundAsync", true, fx1);
+        Invoke(g, "ApplyOpeningTermEffectsLocked", fx1);
         Require(Buff131(r.Players[0], 6015701) && Buff131(r.Players[0], 6015702), "holder 0 missing 6015701/6015702");
         Require(r.Players.Skip(1).All(p => !Buff131(p, 6015701) && !Buff131(p, 6015702)), "non-holder has 60157");
 
-        var fx2 = new List<HeroAttrEffect>();
-        r.Round = 2;
-        await Call(g, "ProcessTermRoundAsync", true, fx2);
+        await Call(g, "TransferRelayAtRoundEndAsync");
         Require(!Buff131(r.Players[0], 6015701) && !Buff131(r.Players[0], 6015702), "previous holder kept 6015701/6015702");
         Require(Buff131(r.Players[1], 6015701) && Buff131(r.Players[1], 6015702), "next holder missing 6015701/6015702");
     }

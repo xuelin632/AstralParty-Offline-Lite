@@ -897,14 +897,16 @@ public sealed partial class GameRoom
         }
     }
 
-    private List<int> PickFreeMonsterSpawnNodes(int needed)
+    private List<int> PickFreeMonsterSpawnNodes(int needed) => PickMonsterTiles(needed, false);
+
+    private List<int> PickMonsterTiles(int needed, bool includeBorn)
     {
         if (needed <= 0) return new();
         var occupied = Room.Players.Concat(Room.Monsters)
             .Where(x => x.Hero?.Hp > 0).Select(x => x.Hero.NodeId).ToHashSet();
         // Unspecified wave locations include ordinary tiles. Sample without replacement.
         var available = _board.Nodes.Values
-            .Where(n => n.LandType != (int)LandType.Born && !occupied.Contains(n.Id))
+            .Where(n => (includeBorn || n.LandType != (int)LandType.Born) && !occupied.Contains(n.Id))
             .Select(n => n.Id).ToArray();
         Random.Shared.Shuffle(available);
         return available.Take(needed).ToList();
@@ -1078,7 +1080,11 @@ public sealed partial class GameRoom
     private async Task MaintainPveMonstersOnRoundStartLockedAsync()
     {
         if (!IsPveRoom) return;
-        if (await TryMaintainLibrary82016OnRoundStartLockedAsync()) return;
+        if (await TryMaintainLibrary82016OnRoundStartLockedAsync())
+        {
+            await FlushRobberyProgressAsync();
+            return;
+        }
 
         // 第 1 回合补推一次进度与活跃任务，确保 HUD 立即显示（开局进度 1 已刷好首波主题怪）
         if (Room.Round == 1)
@@ -1103,6 +1109,7 @@ public sealed partial class GameRoom
             {
                 await _sink.SendPushAsync(CmdIds.MapMissionNotifyS2C, new MapMissionNotifyS2C { Mission = mm.Clone() });
             }
+            await FlushRobberyProgressAsync();
             return;
         }
 
@@ -1687,6 +1694,7 @@ public sealed partial class GameRoom
         }
         if (AcademyElection && _academyWinner == 0 && Room.Round + 1 >= _configs.PVEMission.S4ConfigDict[1].Params[0])
             await FinishAcademyElectionAsync();
+        await TransferRelayAtRoundEndAsync();
         Room.Round++;
         _ = RunDelayedAsync(800, StartRoundAsync);
     }

@@ -19,6 +19,8 @@ public sealed partial class GameRoom
     private readonly HashSet<int> _term60013Nodes = new();
     private bool _dragonReward;
     private bool _term60012Opened;
+    private bool _term60012ProgressPending;
+    private int _relayTransferredRound = -1;
     private bool _term60111Checked;
     private bool _term60113RewardPending;
     private bool _term60113Rewarded;
@@ -43,6 +45,8 @@ public sealed partial class GameRoom
         _term60013Nodes.Clear();
         _dragonReward = false;
         _term60012Opened = false;
+        _term60012ProgressPending = false;
+        _relayTransferredRound = -1;
         _term60111Checked = false;
         _term60113RewardPending = false;
         _term60113Rewarded = false;
@@ -63,6 +67,9 @@ public sealed partial class GameRoom
     {
         if (Room == null) return;
 
+        if (Room.RoomTerms.Contains(60157) && !Room.Players.Any(IsRelayHolder))
+            MoveRelayLocked(fx);
+
         // 60012 打劫：开局所有角色额外获得 6 星币、进度 +1；商店价格不会上涨
         if (Room.RoomTerms.Contains(60012) && !_term60012Opened)
         {
@@ -77,10 +84,7 @@ public sealed partial class GameRoom
                     Gold = new HeroGoldChangeS2C { PlayerId = p.Id, ChangeGold = 6, OriGold = ori, CurrGold = p.Hero.Gold }
                 });
             }
-            int limit = _pveProgressLimit > 0 ? _pveProgressLimit : 10;
-            Room.GameProgress = Math.Min(limit, Room.GameProgress + 1);
-            if (Room.GameProgress > Room.GameMaxProgress)
-                Room.GameMaxProgress = Room.GameProgress;
+            _term60012ProgressPending = true;
         }
 
         // 60013 雷云：随机 2 个区域（节点）出现雷云
@@ -129,6 +133,50 @@ public sealed partial class GameRoom
         return 0;
     }
 
+    private async Task FlushRobberyProgressAsync()
+    {
+        if (!_term60012ProgressPending) return;
+        _term60012ProgressPending = false;
+        await AdvancePveProgressLockedAsync(1);
+    }
+
+    private bool IsRelayHolder(Player p) =>
+        p.Hero != null && (HasStatus(p, 6015702) || HasStatus(p, 6015701));
+
+    // 按原顺位查找，持棒人即使倒地也不能先从队列删掉。
+    private void MoveRelayLocked(List<HeroAttrEffect> fx)
+    {
+        var order = Room.Players.ToList();
+        int last = order.FindIndex(IsRelayHolder);
+        var prev = last < 0 ? null : order[last];
+        var next = Enumerable.Range(1, order.Count)
+            .Select(i => order[(last + i) % order.Count])
+            .FirstOrDefault(p => p.Hero?.Hp > 0);
+        if (prev == next) return;
+        if (prev != null)
+        {
+            bool boosted = HasStatus(prev, 6015702);
+            RemoveBuffByIdLocked(prev, 6015701, fx);
+            RemoveBuffByIdLocked(prev, 6015702, fx);
+            if (boosted) AdjustHeroStats(prev, -2, -2, fx);
+            AppendAddMoveSyncEffectLocked(prev, fx);
+        }
+        if (next == null) return;
+        PutHeroStatus(next, 6015701, 60157, 1, 0, fx, buff_source.Types.source.Terms);
+        PutHeroStatus(next, 6015702, 60157, 1, 0, fx, buff_source.Types.source.Terms);
+        AdjustHeroStats(next, 2, 2, fx);
+        AppendAddMoveSyncEffectLocked(next, fx);
+    }
+
+    private async Task TransferRelayAtRoundEndAsync()
+    {
+        if (!Room.RoomTerms.Contains(60157) || _relayTransferredRound == Room.Round) return;
+        _relayTransferredRound = Room.Round;
+        var fx = new List<HeroAttrEffect>();
+        MoveRelayLocked(fx);
+        if (fx.Count > 0) await PushHeroAttrsLockedAsync(fx[0].PlayerId, CauseOrigin.Types.source.RoomTerms, 60157, fx);
+    }
+
     private async Task ProcessTermRoundAsync(bool hadBarrelTerm, List<HeroAttrEffect> fx)
     {
         if (_lastTermRound == Room.Round) return;
@@ -160,31 +208,8 @@ public sealed partial class GameRoom
             }
             if (shouldSpawn)
             {
-                var nodes = PickFreeMonsterSpawnNodes(1);
+                var nodes = PickMonsterTiles(1, AcademyElection);
                 if (nodes.Count > 0) await SpawnAtAsync(1059, nodes[0]);
-            }
-        }
-
-        // 60157 接力棒：每轮结束传递给下一顺位玩家（+2 攻/+2 防/+2 移速），同步转移 6015701 与 6015702
-        if (Room.RoomTerms.Contains(60157))
-        {
-            var order = Room.Players.Where(p => p.Hero != null).ToList();
-            int last = order.FindIndex(p => HasStatus(p, 6015702) || HasStatus(p, 6015701));
-            if (last >= 0)
-            {
-                var prev = order[last];
-                RemoveBuffByIdLocked(prev, 6015701, fx);
-                RemoveBuffByIdLocked(prev, 6015702, fx);
-                AdjustHeroStats(prev, -2, -2, fx);
-                AppendAddMoveSyncEffectLocked(prev, fx);
-            }
-            if (order.Count > 0)
-            {
-                var next = order[(last + 1) % order.Count];
-                PutHeroStatus(next, 6015701, 60157, 1, 0, fx, buff_source.Types.source.Terms);
-                PutHeroStatus(next, 6015702, 60157, 1, 0, fx, buff_source.Types.source.Terms);
-                AdjustHeroStats(next, 2, 2, fx);
-                AppendAddMoveSyncEffectLocked(next, fx);
             }
         }
 

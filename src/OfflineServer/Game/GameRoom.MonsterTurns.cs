@@ -175,6 +175,7 @@ private int collected, dragonMilestone;
                 else
                     AddTermEvent(term.MutatorId);
                 ApplyOpeningTermEffectsLocked(fx);
+                await FlushRobberyProgressAsync();
                 if (term.MutatorId == 60113)
                     foreach (var rf in LivingMonsters(1061)) EnhanceRefereeForTerm60113Locked(rf, fx);
             }

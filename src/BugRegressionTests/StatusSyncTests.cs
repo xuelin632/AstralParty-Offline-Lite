@@ -151,6 +151,7 @@ internal static partial class Program
             (int)Invoke(g,"PreviewMonsterDamage",barrel,7)==1,"barrel properties");
         var fx=new List<HeroAttrEffect>();
         int atk=f.Player.Hero.Attack;
+        Invoke(g,"ApplyOpeningTermEffectsLocked",fx);
         await Call(g,"ProcessTermRoundAsync",true,fx);
         Require(f.Player.Hero.Attack==atk+2 && Status(f.Player,6015702)!=null,"relay start");
         g.Room.Round=6;

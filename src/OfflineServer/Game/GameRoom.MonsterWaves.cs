@@ -247,7 +247,7 @@ public sealed partial class GameRoom
         {
             AddTermEvent(term);
             if (!AcademyElection || term is not (60201 or 60202)) continue;
-            var free = PickFreeMonsterSpawnNodes(1);
+            var free = PickMonsterTiles(1, term == 60201);
             if (free.Count == 0) continue;
             var extra = CreateMonsterActor(term == 60201 ? 1021 : 1022,free[0]);
             if (extra != null) Room.Monsters.Add(extra);
@@ -257,7 +257,7 @@ public sealed partial class GameRoom
 
         void AddOpeningBarrel()
         {
-            var nodes = PickFreeMonsterSpawnNodes(1);
+            var nodes = PickMonsterTiles(1, AcademyElection);
             if (nodes.Count > 0 && CreateMonsterActor(1059, nodes[0]) is Player barrel)
                 Room.Monsters.Add(barrel);
         }
@@ -775,7 +775,7 @@ public sealed partial class GameRoom
         if (boss == null) return;
         bool shield = boss.Hero.HeroId == 1018;
         if (Room.Round < 8 && !boss.Hero.IsLockHp && boss.Hero.Hp > AcademyHpFloor(boss.Hero)) return;
-        int tile = PickFreeMonsterSpawnNodes(1).FirstOrDefault(-1);
+        int tile = PickMonsterTiles(1, shield).FirstOrDefault(-1);
         if (tile < 0) return;
         var deputy = CreateMonsterActor(shield ? 1077 : 1078,tile);
         if (deputy == null) return;

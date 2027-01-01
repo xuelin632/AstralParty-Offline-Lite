@@ -20,6 +20,8 @@ public sealed partial class GameRoom
     {
         var h = p.Hero;
         int old = h.Hp;
+        // 学院党魁锁血期间治疗仍需发包，实际恢复量为零。
+        if (h.IsLockHp && h.HeroId is 1018 or 1019 && value > old) value = old;
         h.Hp = Math.Clamp(value, 0, h.MaxHp);
         fx.Add(new HeroAttrEffect { PlayerId = p.Id, Hp = new HeroHpChangeS2C
         {
@@ -81,10 +83,14 @@ public sealed partial class GameRoom
         _drankTea.Remove(m.Id);
         if (extreme)
         {
-            int node = low ? m.Hero.NodeId : PickFreeMonsterSpawnNodes(_board.Nodes.Count)
+            int node = low ? m.Hero.NodeId : PickMonsterTiles(_board.Nodes.Count, AcademyElection)
                 .FirstOrDefault(i => _board.GetDistance(m.Hero.NodeId,i) > 5, -1);
             if (node >= 0) await SpawnAtAsync(1023,node);
-            if (low) await SpawnAtAsync(1024,m.Hero.NodeId);
+            if (low)
+            {
+                int extra = PickFreeMonsterSpawnNodes(1).FirstOrDefault(-1);
+                if (extra >= 0) await SpawnAtAsync(1024, extra);
+            }
         }
         var nearby = LivingMonsters(1023,1024).Where(t => (!extreme || t.Hero.HeroId == 1023)
             && Distance(m,t) <= 5).OrderBy(t => Distance(m,t)).Take(extreme ? int.MaxValue : 1).ToArray();

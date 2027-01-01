@@ -58,7 +58,7 @@ public sealed partial class GameRoom
             _knownHands.TryGetValue(id, out var before);
             var added = p.Hero.Cards.Where(c => before == null || !before.Contains(c.UniqueId)).ToArray();
             int gained = added.Length;
-            if (Room.RoomTerms.Contains(60009) && p.Hero.Hp > 0)
+            if (Room.RoomTerms.Contains(60009))
             {
                 foreach (var card in added)
                     if (TryTerm60009CopyCardLocked(p, card)) gained++;

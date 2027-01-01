@@ -172,6 +172,7 @@ public sealed partial class GameRoom
                 break;
             case 101901:
             case 101902:
+                if (skillId == 101902) await PublishCastAsync();
                 await TeaTimeAsync(monster,skillId,effects);
                 break;
             case 102601:
@@ -288,7 +289,9 @@ public sealed partial class GameRoom
         {
             OnTerm60015BossCastSkillLocked(effects);
         }
-        if (skillId > 0)
+        if (skillId > 0 && skillId != 101902) await PublishCastAsync();
+
+        async Task PublishCastAsync()
         {
             var skillPush = new UseEffectCardS2C { PlayerId = monster.Id, UseSkill = true, SkillId = skillId };
             skillPush.SkillCds[skillId] = nextCd;

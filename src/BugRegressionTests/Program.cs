@@ -480,7 +480,7 @@ internal static partial class Program
         else if (args.Contains("--review-only")) tests = FollowupCases().ToArray();
         else if (args.Contains("--hero-audit")) tests = HeroAuditCases;
         else tests = tests.Concat(CoopCases).Concat(PanelTests()).Concat(FollowupCases()).Concat(HeroAuditCases).Concat(IssueFiveCases())
-            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).Concat(Release122Cases()).Concat(Release123Cases()).Concat(Audit124Cases()).Concat(Repair125Cases()).Concat(Repair126Cases()).Concat(Repair131Cases()).ToArray();
+            .Concat(CoopTransportCases()).Concat(CoopHeadingCases()).Concat(SportsAndRewardCases()).Concat(CoopRepairCases()).Concat(Release121Cases()).Concat(Release122Cases()).Concat(Release123Cases()).Concat(Audit124Cases()).Concat(Repair125Cases()).Concat(Repair126Cases()).Concat(Repair131Cases()).Concat(Repair132Cases()).ToArray();
         if (args.Contains("--transport-forest"))
             tests = tests.Where(t => t.Name.StartsWith("Transport ") || t.Name.StartsWith("Card20 ") || t.Name.StartsWith("Forest20 ")).ToArray();
         if (args.Contains("--pve-report"))
@@ -495,6 +495,7 @@ internal static partial class Program
         if (args.Contains("--repair126")) tests = Repair126Cases().ToArray();
         if (args.Contains("--skill-followup")) tests = tests.Where(t => t.Name.StartsWith("Skill continuation ", StringComparison.Ordinal)).ToArray();
         if (args.Contains("--monster-ids")) tests = tests.Where(t => t.Name.StartsWith("Monster IDs ", StringComparison.Ordinal)).ToArray();
+        if (args.Contains("--repair132")) tests = Repair132Cases().ToArray();
         if (args.Contains("--repair131")) tests = Repair131Cases().Append(("Academy preview", (Func<Task>)(() => MonsterWaveTest("AcademyPreview")))).ToArray();
         if (args.Contains("--repair129"))
             tests = tests.Where(t => t.Name.StartsWith("Monster IDs ", StringComparison.Ordinal) ||

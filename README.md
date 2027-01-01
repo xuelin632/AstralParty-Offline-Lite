@@ -1,10 +1,10 @@
 # Astral Party Offline Lite
 
-> **最新公开发布版：`1.1.31-lan.1`**（单机 + 局域网联机，全量版与轻量版互通；房主与客机请统一升级至 `1.1.31`）。
+> **当前版本 1.1.32-lan.1**（单机和局域网，全量版与轻量版互通。房主与客机请统一升级至 1.1.32 后新开房间。）
 >
-> `1.1.31-lan.1` 完成魔法学院极限双线（甜点党 / 剑盾党）与异变词条机制修复：选人阶段即可查看本局词条、第 3 轮末保留存活旧怪及赛克斯永久触须切图、按获胜票数结算「竞选募款」、修正双线波次坐标/顺位/锁血召唤/无目标空放与破甲护甲时机，并修复「敏捷」闪避反击与词条状态同步。请解压至新目录，单机双击 `Play.cmd`，联机双击 `Lan.cmd`。
+> 本次修复活体书页、接力棒、打劫、灵光一闪、学院首领锁血和茶话会等问题。请解压至新目录，单机双击 `Play.cmd`，联机双击 `Lan.cmd`。
 
-[下载 1.1.31-lan.1 局域网联机版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/tag/v1.1.31-lan.1) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
+[查看最新公开版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest) · [下载 Windows x64 单机稳定版](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/download/v1.0.9/AstralParty-Offline-Lite-win-x64.zip) · [发布记录与校验值](https://github.com/xuelin632/AstralParty-Offline-Lite/releases/latest)
 
 > **二次创作与来源标注**：欢迎基于本项目进行二次开发、游玩视频、演示及教程创作。如公开发布相关内容，请在简介或正文中注明原项目及链接：[AstralParty-Offline-Lite](https://github.com/xuelin632/AstralParty-Offline-Lite)（维护者：[@xuelin632](https://github.com/xuelin632)，并感谢所有贡献者）。此为社区倡议，不构成对 AGPL-3.0 的额外限制。
 
@@ -45,6 +45,13 @@
 </details>
 
 ---
+
+## 1.1.32-lan.1 · 战斗与词条修正
+
+- 凛的活体书页按本次附加标记前的层数返还出牌次数。倒地获牌也可触发灵光一闪。
+- 接力棒开局发放，轮末跳过倒地角色。打劫额外进度会同步并结算相应事件。
+- 学院极限锁血期间阻止治疗，修正纵享茶话会的技能和召唤顺序、变异茶壶位置及部分出生格召唤。
+- PVE 升星带来移速变化时同步界面。
 
 ## 1.1.31-lan.1 · 魔法学院极限双线修复
 

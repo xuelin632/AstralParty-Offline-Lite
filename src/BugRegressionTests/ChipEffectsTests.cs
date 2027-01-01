@@ -121,7 +121,7 @@ internal static partial class Program
             Require(f.Player.Hero.Cards.Count == 1 && f.Player.Hero.Cards[0].CardId == 21012, "Quiver+Dart did not return laser");
         }
         // 3) 凛(121) 活体书页(20031) + 魔法箭袋(50047) + 忍术飞镖(50045) 命中 1 层标记怪：
-        //    箭袋先 +1 -> 2 层，书页打 2(基础) + 1(标记易伤) + 2(飞镖2层) = 5 伤，书页再 +1 -> 3 层并当场触发出牌上限 +1
+        //    箭袋先 +1 -> 2 层，书页打 2(基础) + 1(标记易伤) + 2(飞镖2层) = 5 伤，书页自身加到 3 层不返还出牌次数
         using (var f = new Fixture(14))
         {
             f.Player.Hero.HeroId = 121;
@@ -132,8 +132,8 @@ internal static partial class Program
             await PlayChipCard(f, 20031, f.First);
             Require(f.First.Hero.MarkNum == 3, $"Rin+Quiver expected 3 marks, got {f.First.Hero.MarkNum}");
             Require(f.First.Hero.Hp == 15, $"Rin+Quiver+Dart expected 5 dmg (hp=15), got hp={f.First.Hero.Hp}");
-            Require(f.Player.Hero.UseCardMaxNum == beforeMax + 1,
-                $"Rin+Quiver expected +1 card play ({beforeMax + 1}), got {f.Player.Hero.UseCardMaxNum}");
+            Require(f.Player.Hero.UseCardMaxNum == beforeMax,
+                $"Rin+Quiver expected no refund ({beforeMax}), got {f.Player.Hero.UseCardMaxNum}");
             Require(f.Player.Hero.Cards.Count == 1 && f.Player.Hero.Cards[0].CardId == 20031, "Quiver did not return 20031");
         }
     }

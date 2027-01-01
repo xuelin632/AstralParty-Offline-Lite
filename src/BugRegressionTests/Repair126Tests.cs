@@ -42,7 +42,7 @@ internal static partial class Program
         }
     }
 
-    private static Task Gold126()
+    private static async Task Gold126()
     {
         using var f=new Fixture();
         var g=f.Game;
@@ -54,6 +54,9 @@ internal static partial class Program
         r.GameProgress=1;
         Invoke(g,"ApplyOpeningTermEffectsLocked",fx);
         Invoke(g,"ApplyOpeningTermEffectsLocked",fx);
+        Require(r.GameProgress==1,"robbery skipped initial wave");
+        await Call(g,"FlushRobberyProgressAsync");
+        await Call(g,"FlushRobberyProgressAsync");
         Require(h.Gold==19 && r.GameProgress==2 && (bool)Invoke(g,"IsTerm60012ShopPriceFrozen"),"opening bonus");
         Invoke(g,"OnTerm60156TurnEndLocked",f.Player,fx);
         Require(h.Gold==20,"income was not floored");
@@ -66,7 +69,6 @@ internal static partial class Program
         Require(h.Gold==0,"negative gold");
         for(int n=0;n<150 && h.Gold==0;n++) Invoke(g,"OnTerm60154TransferLocked",f.Player,fx);
         Require(h.Gold==8,"transfer payout");
-        return Task.CompletedTask;
     }
 
     private static async Task Pirates126()

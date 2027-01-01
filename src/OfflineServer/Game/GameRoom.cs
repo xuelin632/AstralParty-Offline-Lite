@@ -4263,6 +4263,7 @@ public sealed partial class GameRoom
                 var nurtProfile = _configs.GetHeroPveNurturanceProfile(hero.HeroId, pveLv);
                 if (nurtProfile.StarBonuses.TryGetValue(hero.Lv, out var sb))
                 {
+                    if (sb.MoveSpeed != 0) AppendAddMoveSyncEffectLocked(player, effects);
                     if (sb.Gold > 0)
                     {
                         int gOri = hero.Gold;
